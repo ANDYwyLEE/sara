@@ -2116,9 +2116,113 @@ def stream_line(cid, reply):
     return "\n".join(lines + [f"{cid}  ! {note}" for note in reply.get("notes") or []])
 
 
+CLOSED = "the reader closed its end of the stream"
+
+
+class _Leave(Exception):
+    """nova stream is to end now: its reader told it so (SIGINT, SIGTERM)."""
+
+
+class _Closed(Exception):
+    """The reader closed its end of nova stream's standard output."""
+
+
+class _Stopper:
+    """SIGINT and SIGTERM end `nova stream` as its reader means them: between two pictures, never inside one (a
+    reader of the Matroska stream sees it end after a whole picture), with its last line.  A signal that comes
+    while a picture is being written lets that write finish; one that the reader does not take within LEAVE_S
+    (it has stopped reading) is cut off then.  A SIGINT that the caller had ignored (a background job of a
+    script) stays ignored."""
+    LEAVE_S = 2.0
+
+    def __init__(self):
+        self.asked, self.message, self.writing, self.old, self.done = None, "", False, {}, False
+
+    def leave(self, f, message):
+        """End the stream after the picture being written: no more is read from the camera (`f`, the stream's
+        connection: its read ends)."""
+        self.asked, self.message = "leave", message
+        with contextlib.suppress(OSError, AttributeError):
+            f.s.shutdown(socket.SHUT_RD)
+
+    def when(self, event, f, message):
+        """(A thread of its own) nova serve: when `event` (its stop) is set, the stream ends."""
+        while not self.done:
+            if event.wait(0.25):
+                return self.leave(f, message)
+
+    def watch(self, fd, f):
+        """(A thread of its own) a reader that closes its end of the pipe ends the stream at once, also while the
+        camera sends nothing (a reconnect): it would hold one of the camera's few streams until the next picture.
+        poll() reports it on Linux; where it does not, the next write does."""
+        import select
+        if not hasattr(select, "poll"):
+            return
+        p = select.poll()
+        p.register(fd, 0)                       # (POLLERR and POLLHUP come without being asked for)
+        while not self.done:
+            try:
+                ready = p.poll(250)
+            except (OSError, ValueError):
+                return
+            if any(ev & (select.POLLERR | select.POLLHUP | select.POLLNVAL) for _, ev in ready):
+                return self.leave(f, CLOSED)
+
+    def install(self):
+        if WINDOWS or threading.current_thread() is not threading.main_thread():
+            return self
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGALRM):
+            old = signal.getsignal(sig)
+            if sig == signal.SIGINT and old == signal.SIG_IGN:
+                continue
+            self.old[sig] = old
+            signal.signal(sig, self._signal)
+        return self
+
+    def _signal(self, sig, frame):
+        if sig == signal.SIGALRM:
+            if self.writing:
+                raise _Leave()
+            return
+        self.asked = signal.Signals(sig).name
+        self.message = f"the reader ended the stream ({self.asked})"
+        if not self.writing:
+            raise _Leave()
+        signal.setitimer(signal.ITIMER_REAL, self.LEAVE_S)
+
+    def check(self):
+        if self.asked:
+            raise _Leave(self.message)
+
+    def restore(self):
+        self.done = True
+        if signal.SIGALRM in self.old:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        for sig, old in self.old.items():
+            signal.signal(sig, old)
+        self.old = {}
+
+
+def _fileno(f):
+    try:
+        return f.fileno()
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _cut_off(cid):
+    """The end of a stream the camera gave no reason for: its process went, or it runs and cut the stream off (a
+    reader that took nothing for relay.SEND_S, 30 s, after it fell behind)."""
+    if cid in _running():
+        return {"ended": "fell_behind", "message": "the camera cut the stream off: its reader took nothing for 30 s; "
+                                                   "open the stream again"}
+    return {"ended": "stopped", "message": "the camera's process ended"}
+
+
 def cmd_stream(values, defaults, env, cams, as_json):
     """The camera's video on standard output (or where DOOR.video writes: nova serve), its first and last line
-    on standard error (or DOOR.emit)."""
+    on standard error (or DOOR.emit).  However it ends, it ends with its last line and exit 0: the camera ended it
+    (its reason), or its reader did (`closed`: SIGINT, SIGTERM, or the reader closed its end of the pipe)."""
     import api
     import relay
     cid = values["camera"][0]
@@ -2127,48 +2231,84 @@ def cmd_stream(values, defaults, env, cams, as_json):
     def say(reply):
         _put("stream", reply, as_json, lambda r: stream_line(cid, r))
 
-    if out is None:
+    stdout = out is None
+    if stdout:
         out = sys.stdout.buffer
         if out.isatty():
             say(api.failure("bad_parameter", "nova stream writes video to standard output: give it to a program "
                                              "(`nova stream ID | ffplay -`) or a file (`> ID.mkv`), not a terminal.",
                             cid, hint=f"nova api stream"))
             return 2
-    entry = _running().get(cid)
-    if not entry:
-        say(_not_running("stream", cid, values))
-        return 1
-    req = {"cmd": "stream"}
-    if values.get("from") is not None:
-        req["from"] = values["from"]
-    reply, f = control_stream(entry.get("control"), req)
-    if f is None:
-        reply = _from_camera("stream", cid, reply, values, STREAM_WAIT_S)
-        say(reply)
-        return api.exit_code([reply])
-    say({"ok": True, "camera": cid, "start": api.moment(reply["start"]),
-         **{k: reply[k] for k in ("codec", "width", "height", "notes")}})
-    end, pieces = None, 0
+    stop = _Stopper().install() if stdout else _Stopper()
+    f, end, start, pictures, last_ms = None, None, None, 0, None
     try:
-        for kind, body in relay.read_pieces(f):
-            if kind == "D":
-                out.write(body)
-                out.flush()
-                pieces += 1
-            else:
-                end = body
-    except (BrokenPipeError, ConnectionError, ValueError, OSError):
-        if out is getattr(sys.stdout, "buffer", None):
-            with contextlib.suppress(OSError, ValueError):     # (no "Broken pipe" from Python's exit flush)
-                os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-        return 0                                # whoever read it has gone: that is its end
+        try:
+            entry = _running().get(cid)
+            if not entry:
+                say(_not_running("stream", cid, values))
+                return 1
+            req = {"cmd": "stream"}
+            if values.get("from") is not None:
+                req["from"] = values["from"]
+            reply, f = control_stream(entry.get("control"), req)
+            if f is None:
+                reply = _from_camera("stream", cid, reply, values, STREAM_WAIT_S)
+                say(reply)
+                return api.exit_code([reply])
+            start = reply["start"]
+            say({"ok": True, "camera": cid, "start": api.moment(start),
+                 **{k: reply[k] for k in ("codec", "width", "height", "notes")}})
+            stopping = getattr(DOOR, "stopping", None)
+            if stopping is not None:            # nova serve: its stop ends the stream as a reader's signal does
+                threading.Thread(target=stop.when, args=(stopping, f, "nova serve was stopped"), daemon=True).start()
+            elif stdout and _fileno(out) is not None:
+                threading.Thread(target=stop.watch, args=(_fileno(out), f), daemon=True).start()
+            first = True
+            for kind, body in relay.read_pieces(f):
+                if kind == "E":
+                    end = body
+                    break
+                stop.writing = True
+                try:
+                    out.write(body)
+                    out.flush()
+                except (OSError, ValueError):
+                    raise _Closed()
+                stop.writing = False
+                if first:
+                    first = False                       # (the first piece is the header)
+                else:
+                    pictures += 1
+                    last_ms = relay.cluster_ms(body)
+                stop.check()
+            if stop.asked:
+                raise _Leave(stop.message)
+            if end is None:
+                end = _cut_off(cid)
+        except _Leave as e:
+            stop.writing = False
+            end = {"ended": "closed", "message": str(e) or stop.message}
+        except _Closed:
+            stop.writing = False
+            end = {"ended": "closed", "message": CLOSED}
+        except (ValueError, OSError):           # (the camera's side: its process went, or it cut the stream off)
+            end = {"ended": "closed", "message": stop.message} if stop.asked else _cut_off(cid)
     finally:
-        f.close()
-    if end is None:
-        end = {"ended": "stopped", "message": "the camera's process ended", "to": None,
-               "pictures": max(0, pieces - 1)}                 # (the first piece is the header)
-    say({"ok": True, "camera": cid, "ended": end["ended"], "message": end["message"], "to": api.moment(end["to"]),
-         "pictures": end["pictures"]})
+        stop.restore()
+        if f is not None:
+            f.close()
+    if stdout:
+        with contextlib.suppress(OSError, ValueError):
+            # the pipe is closed here (the reader sees the stream's end at once), and Python's own flush at exit
+            # finds nothing to say "Broken pipe" about
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    if end.get("to") is None and last_ms is not None and start is not None:
+        end["to"] = start + last_ms / 1000.0
+    if end["ended"] != "closed" and "pictures" in end:
+        pictures = end["pictures"]
+    with contextlib.suppress(OSError, ValueError):      # (standard error may have gone with the reader)
+        say({"ok": True, "camera": cid, "ended": end["ended"], "message": end["message"],
+             "to": api.moment(end.get("to")), "pictures": pictures})
     return 0
 
 

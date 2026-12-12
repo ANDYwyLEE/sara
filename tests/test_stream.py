@@ -268,6 +268,35 @@ def test_a_reconnect_with_other_video_ends_the_stream_with_changed(cam, tmp_path
     s2.all()
 
 
+@pytest.mark.parametrize("start", [None, "before", "after"])
+def test_a_stream_asked_for_between_a_changed_reconnect_and_its_first_key_picture_waits_for_it(cam, tmp_path, start,
+                                                                                            monkeypatch):
+    """A camera reconnects with other video and its first packets are not a key picture (a server sends from where
+    its stream is): memory holds the old video's key pictures and the new one's packets before its first.  A
+    stream asked for then (`--from` just before the reconnect, just after it, or now) waits for the new video's key
+    picture and begins with it.  It used to find no key picture to begin with: IndexError in the camera's log, and
+    the caller waited for a reply until its time ran out (the first real client met it, 2026-12-12)."""
+    monkeypatch.setattr(relay, "WAIT_KEY_S", 5)
+    r = Recent(60.0)
+    begin(r, cam)
+    feed(r, packets(cam)[:30], T0)
+    other = camera(tmp_path, name="big.ts", n=40, size=(W * 2, H * 2))
+    pk = packets(other)
+    begin(r, other)
+    feed(r, pk[31:34], T0 + 5.0)                         # (a key picture every GOP = 10: 31..33 are not)
+    at = {None: None, "before": T0 + 4.9, "after": T0 + 5.05}[start]
+    t = threading.Timer(0.3, lambda: feed(r, pk[:10], T0 + 6.0))
+    t.start()
+    s = Stream(r, start=at)
+    t.join()
+    assert s.reply["ok"], s.reply
+    assert (s.reply["width"], s.reply["height"]) == (W * 2, H * 2)
+    assert s.reply["start"] == pytest.approx(T0 + 6.0, abs=0.002)          # the new video's first key picture
+    r.relay.end_all("stopped", relay.STOPPED, wait=5)
+    data, end = s.all()
+    assert end["ended"] == "stopped" and len(decoded(data)[1]) == 10
+
+
 # ---------------------------------------------------------------- the camera never waits
 
 def test_a_reader_that_stops_reading_is_dropped_and_the_camera_does_not_wait(cam, monkeypatch):
@@ -309,6 +338,23 @@ def test_a_reader_that_goes_away_is_forgotten(cam):
     deadline = time.monotonic() + 10
     while r.relay.count() and time.monotonic() < deadline:
         feed(r, pkts[20:30], T0 + 1)
+        time.sleep(0.05)
+    assert r.relay.count() == 0
+
+
+def test_a_reader_that_goes_away_while_the_camera_sends_nothing_is_forgotten_too(cam):
+    """The camera is in a reconnect (no packets for minutes): a reader that leaves gives its place back within
+    about a second, not at the camera's next picture; else readers that come and go meanwhile fill the camera's
+    four places and the next is told `busy` (the hammering of 2026-12-12 met it 900 times in 980)."""
+    r = Recent(60.0)
+    begin(r, cam)
+    feed(r, packets(cam)[:20], T0)
+    s = Stream(r, start=T0)
+    assert caught_up(r)
+    s.f.close()
+    s.theirs.close()
+    deadline = time.monotonic() + 5
+    while r.relay.count() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert r.relay.count() == 0
 
@@ -485,3 +531,116 @@ def which_t(r, t):
     """The picture memory holds at moment t (its packet's index in this file)."""
     times = [k.t for k in r._kept]
     return max(i for i, x in enumerate(times) if x <= t)
+
+
+# ---------------------------------------------------------------- the manual's program
+
+FAKE_NOVA = '''#!{python}
+"""`nova` for the manual's program: the real launcher (cams.main) against the made-up cameras of api_world, in a
+process of its own as `nova stream` is.  Its streams end with the reasons the test gives, one per call."""
+import json, os, sys
+sys.path[:0] = [{root!r}, {tests!r}]
+import api_world, cams, relay
+here = os.environ["FAKE_NOVA_DIR"]
+calls = os.path.join(here, "calls")
+n = len(open(calls).read().splitlines()) if os.path.exists(calls) else 0
+ends = json.loads(os.environ.get("FAKE_NOVA_ENDS") or "[]")
+reason = ends[n] if n < len(ends) else "stopped"
+os.makedirs(os.path.join(here, f"world{{n}}"))
+w = api_world.World(os.path.join(here, f"world{{n}}"))
+w.stop_streams = not os.environ.get("FAKE_NOVA_OPEN")       # (open: the camera goes on sending nothing new)
+if reason == "not_running":
+    w.pids.pop("gate")
+end_all = relay.Relay.end_all
+relay.Relay.end_all = lambda self, code, message, wait=0.0: end_all(self, reason, f"the test ends it: {{reason}}", wait)
+said = []
+write = sys.stderr.write
+sys.stderr.write = lambda text: (said.append(text), write(text))[1]
+with w.patched():
+    code = cams.main(["-c", w.ini] + sys.argv[1:])
+with open(calls, "a") as f:
+    f.write(json.dumps({{"args": sys.argv[1:], "said": "".join(said), "exit": code}}) + "\\n")
+sys.exit(code)
+'''
+
+
+def fake_nova(tmp_path):
+    """A `nova` of the made-up cameras (FAKE_NOVA) in tmp_path/bin -> its path."""
+    import stat
+    import sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    fake = bin_ / "nova"
+    fake.write_text(FAKE_NOVA.format(python=sys.executable, root=root, tests=os.path.join(root, "tests")))
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    return fake
+
+
+@pytest.mark.parametrize("as_json", [True, False])
+@pytest.mark.parametrize("how", ["SIGINT", "SIGTERM", "close"])
+def test_nova_stream_ended_by_its_reader_ends_quietly_with_its_last_line(tmp_path, how, as_json):
+    """A client stops its reader with SIGINT or SIGTERM, or closes the pipe: nova stream ends after a whole
+    picture, its last line says `closed`, nothing else is on standard error (no traceback, no "Broken pipe"), exit
+    0, and the video read up to then decodes to its end.  A closed pipe is noticed while the camera sends nothing
+    (it would hold one of the camera's streams).  (The first client met a traceback for SIGINT and no last line
+    for SIGTERM, 2026-12-12.)"""
+    import signal
+    import subprocess
+    if os.name == "nt":
+        pytest.skip("nova stream is not on Windows yet")
+    env = dict(os.environ, FAKE_NOVA_DIR=str(tmp_path), FAKE_NOVA_OPEN="1", QT_QPA_PLATFORM="offscreen")
+    p = subprocess.Popen([str(fake_nova(tmp_path)), "stream", "gate"] + ["--json"] * as_json, env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        first = p.stderr.readline().decode()
+        time.sleep(0.5)                         # (what memory holds is sent: the stream waits for the camera)
+        if how == "close":
+            p.stdout.close()
+            video = None
+        else:
+            p.send_signal(getattr(signal, how))
+            video = p.stdout.read()
+        rest = p.stderr.read().decode()
+        code = p.wait(10)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    said = (first + rest).splitlines()
+    assert code == 0 and len(said) == 2, first + rest
+    why = cams.CLOSED if how == "close" else f"the reader ended the stream ({how})"
+    if as_json:
+        last = json.loads(said[1])
+        assert api.check_reply("stream", json.loads(said[0])) == [] and api.check_reply("stream", last) == []
+        assert last["ended"] == "closed" and last["message"] == why and last["pictures"] == 20
+    else:
+        assert said[1].startswith("gate  stream ended (closed) after 20 pictures") and said[1].endswith(why)
+    if video is not None:
+        assert len(decoded(video)[1]) == 20
+
+
+def test_the_manual_s_program_for_reading_a_stream_runs_as_it_is_written(tmp_path, monkeypatch):
+    """The program of "Reading a stream" in the manual, run as the text stands, against the real launcher in a
+    process of its own (the made-up cameras of api_world): it reads the first line from standard error, decodes
+    every picture with its moment, reads the last line, and does what the reason asks: again from its last picture
+    after `fell_behind`, again after `changed`, and it gives up where the camera is not running."""
+    import re
+    if os.name == "nt":
+        pytest.skip("nova stream is not on Windows yet")
+    code = re.search(r"```python\n(.*?)```", api.STREAM_TEXT, re.S).group(1)
+    fake = fake_nova(tmp_path)
+    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_NOVA_DIR", str(tmp_path))
+    monkeypatch.setenv("FAKE_NOVA_ENDS", json.dumps(["fell_behind", "changed", "not_running"]))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    ns = {"__name__": "__manual__"}
+    exec(compile(code, "the manual's program", "exec"), ns)
+    calls = [json.loads(x) for x in (tmp_path / "calls").read_text().splitlines()]
+    assert [c["exit"] for c in calls] == [0, 0, 1]
+    lines = [[json.loads(x) for x in c["said"].splitlines()] for c in calls]
+    assert [x[-1].get("ended") or x[-1].get("error") for x in lines] == ["fell_behind", "changed", "not_running"]
+    to = lines[0][-1]["to"]["t"]
+    assert calls[0]["args"] == ["stream", "gate", "--json"] and calls[2]["args"] == ["stream", "gate", "--json"]
+    assert calls[1]["args"][:4] == ["stream", "gate", "--json", "--from"]
+    assert abs(float(calls[1]["args"][4]) - to) < 0.0015          # its last picture's moment, decoded
+    assert lines[0][-1]["pictures"] == 20 and ns["why"] == "not_running"      # (from the newest key picture)

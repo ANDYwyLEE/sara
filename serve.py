@@ -29,6 +29,7 @@ import os
 import secrets
 import select
 import shutil
+import signal
 import socket
 import ssl
 import sys
@@ -47,6 +48,7 @@ FILES_KEPT = 4096               # names of handed-out files remembered (Nova rem
 TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".mp4": "video/mp4", ".mkv": "video/x-matroska",
          ".mov": "video/quicktime"}
 NDJSON = "application/x-ndjson"
+STREAMS_END_S = 2.0             # a server that stops waits this long for its `stream` replies to end with their trailer
 FORM = "application/x-www-form-urlencoded"
 BODY_BYTES = 16384              # a POST's body at most: a note is 4000 bytes, which percent-encoding can triple
 
@@ -124,6 +126,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.slots = threading.BoundedSemaphore(api.HTTP_AT_ONCE)
         self.files, self.files_lock = {}, threading.Lock()
         self.stopping = threading.Event()
+        self.streams, self.streams_lock = 0, threading.Lock()      # `stream` replies being written
         super().__init__(address, Handler)
 
     def token_ok(self, given):
@@ -159,6 +162,14 @@ class Server(http.server.ThreadingHTTPServer):
         self.stopping.set()
         self.shutdown()
         self.server_close()
+        self.let_streams_end()
+
+    def let_streams_end(self, wait=STREAMS_END_S):
+        """The server stops: each `stream` reply ends after the picture it is writing, with its trailer (`closed`,
+        cams.cmd_stream); wait for them that long at most."""
+        deadline = time.monotonic() + wait
+        while self.streams and time.monotonic() < deadline:
+            time.sleep(0.02)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -396,20 +407,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
             def isatty(_):
                 return False
 
-        cams.DOOR.emit, cams.DOOR.video = emit, Video()
+        cams.DOOR.emit, cams.DOOR.video, cams.DOOR.stopping = emit, Video(), self.server.stopping
+        with self.server.streams_lock:
+            self.server.streams += 1            # (a server that stops waits a moment for their trailers)
         try:
-            cams.answer("stream", values, self.server.config, True)
-        except SystemExit:
-            emit("stream", api.failure("failed", "nova serve cannot read its cameras.ini now; its owner sees why with "
-                                                 "`nova list`."))
+            try:
+                cams.answer("stream", values, self.server.config, True)
+            except SystemExit:
+                emit("stream", api.failure("failed", "nova serve cannot read its cameras.ini now; its owner sees why "
+                                                     "with `nova list`."))
+            finally:
+                cams.DOOR.emit = cams.DOOR.video = cams.DOOR.stopping = None
+            if not state["started"]:
+                return self.send_replies("stream", [state["failure"] or api.failure("failed",
+                                                                                    "the stream gave nothing.")])
+            if chunked:
+                trailer = f"X-Nova-End: {json.dumps(state['end'])}\r\n" if state["end"] else ""
+                with_suppressed(lambda: (self.wfile.write(f"0\r\n{trailer}\r\n".encode()), self.wfile.flush()))
+            self.close_connection = True
         finally:
-            cams.DOOR.emit = cams.DOOR.video = None
-        if not state["started"]:
-            return self.send_replies("stream", [state["failure"] or api.failure("failed", "the stream gave nothing.")])
-        if chunked:
-            trailer = f"X-Nova-End: {json.dumps(state['end'])}\r\n" if state["end"] else ""
-            with_suppressed(lambda: (self.wfile.write(f"0\r\n{trailer}\r\n".encode()), self.wfile.flush()))
-        self.close_connection = True
+            with self.server.streams_lock:
+                self.server.streams -= 1
 
     # ------------------------------------------------------------------ what goes back
     def send_replies(self, cmd, replies):
@@ -615,6 +633,8 @@ def main(tokens, config):
                          else "refused (it only reads; --notes takes them)"), flush=True)
     threading.Thread(target=keep_rules, args=(server, config), name="keep", daemon=True).start()
     print("  keep: the `nova keep` rules of cameras that do not run are enforced from here every hour", flush=True)
+    if os.name != "nt":
+        signal.signal(signal.SIGTERM, _interrupt)     # SIGTERM ends it as Ctrl-C does: quietly, streams with a trailer
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -622,4 +642,9 @@ def main(tokens, config):
     finally:
         server.stopping.set()
         server.server_close()
+        server.let_streams_end()
     return 0
+
+
+def _interrupt(sig, frame):
+    raise KeyboardInterrupt

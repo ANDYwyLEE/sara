@@ -4,6 +4,7 @@ venv
 # runtime output
 videos/
 snapshots/
+events/
 .uri_cache.json
 *.log
 # python

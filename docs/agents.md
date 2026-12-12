@@ -68,7 +68,7 @@ With `--json` every line a command prints is one JSON object (more lines come wh
 | `forbidden` |  | 403 | Over HTTP: the server takes no notes (its owner allows them by starting it with `nova serve --notes`), or the request would set a `keep` rule, which is set on the computer itself. |
 | `refused` | 1 | 409 | Nova will not delete this camera's files: its folder is shared with another camera's (the same folder, or one inside the other), or is a folder such as the home folder; the message says which. Its owner gives the camera a folder of its own in cameras.ini. |
 
-The exit code is 0 when every reply is ok, 2 when the request itself is wrong, else 1. Every reply goes to standard output. Over HTTP the status says the same (below).
+The exit code is 0 when every reply is ok, 2 when the request itself is wrong, else 1. Every reply goes to standard output, but `stream`'s (standard error: its standard output is the video). Over HTTP the status says the same (below).
 
 Objects inside replies:
 
@@ -479,7 +479,7 @@ Over HTTP: `GET /v1/cameras/{camera}/stream`, the options as query parameters.
 | `--from` | WHEN | `now` | It begins with the key picture at or before this moment that memory holds (`now`: the newest key picture, at most a key picture interval ago), sends what memory holds from there as fast as it is read, then goes on live. |
 | `--json` |  |  | One JSON object a line, as the reply tables say; without it short lines for a person. (command line alone) |
 
-**Reply.** The video on standard output, until the reader stops reading or the stream ends. On standard error one line when it begins and one when it ends (over HTTP: the header `X-Nova-Reply` and the trailer `X-Nova-End`). Besides `ok` and `camera`:
+**Reply.** The video on standard output, until the stream ends. **Every reply line of `stream` is on standard error**, not standard output (that is the video): one line when it begins and one when it ends, and a failure's one line in their place (then nothing is on standard output), with `--json` one JSON object each. Over HTTP: the header `X-Nova-Reply` and the trailer `X-Nova-End`; a failure is the usual JSON body. Besides `ok` and `camera`:
 
 | field | type | meaning |
 |---|---|---|
@@ -488,7 +488,7 @@ Over HTTP: `GET /v1/cameras/{camera}/stream`, the options as query parameters.
 | `width` | integer | The camera's picture: its width. In the first line. |
 | `height` | integer | The camera's picture: its height. In the first line. |
 | `notes` | list of string | Where it begins later than asked (memory begins later); usually empty. In the first line. |
-| `ended` | string | Why it ended: fell_behind (the reader was more than 10 s behind), changed (the camera's video changed at a reconnect), stopped (the camera was stopped). In the last line. |
+| `ended` | string | Why it ended: `changed` (the camera's video changed at a reconnect: open it again), `fell_behind` (the reader was more than 10 s behind: open it again, or again from `to`), `stopped` (the camera was stopped: its owner starts it), `closed` (the reader ended it: SIGINT, SIGTERM, its end of the pipe closed, or `nova serve` stopped). In the last line. |
 | `message` | string | The same in a sentence. In the last line. |
 | `to` | moment or null | When its last picture came; null when it sent none. In the last line. |
 | `pictures` | integer | Pictures it sent. In the last line. |
@@ -497,7 +497,7 @@ Over HTTP: `GET /v1/cameras/{camera}/stream`, the options as query parameters.
 
 - Whatever FFmpeg opens can read it (`nova stream gate | ffplay -`, PyAV, OpenCV): a program opens it in place of the camera's address and keeps its code, and the camera keeps one connection, Nova's. One video track, nothing decoded or encoded: as many bits a second as the camera sends. "Reading a stream" below has a program.
 - **Times**: a timestamp is milliseconds from the start (time base 1/1000). A picture's moment, when its packet came to Nova, is t = START_T + its timestamp: the moment `look --at t` shows. START_T is `start.t`, written in the stream as the Matroska tag `START_T` (seconds since 1970) and as its date (`creation_time`), both in whole milliseconds. A hole in the camera's stream (it reconnected) is a hole in the timestamps.
-- **Ends**: across a reconnect of the camera the stream waits and goes on with the camera's next key picture when its video is the same, and ends with `changed` when it is not. A reader more than 10 s behind the camera (beyond where it asked to begin) ends with `fell_behind`: the camera never waits for a reader (one that takes nothing for 30 s is cut off without its last line). `stopped`: the camera was stopped. After any end a reader opens it again. Exit 0 (also when the reader stops reading).
+- **Ends**: across a reconnect of the camera the stream waits and goes on with the camera's next key picture when its video is the same, and ends with `changed` when it is not (a stream asked for during the reconnect waits for the new video's first key picture, up to 10 s, then `no_pictures`). A reader more than 10 s behind the camera (beyond where it asked to begin) ends with `fell_behind`: the camera never waits for a reader (one that then takes nothing for 30 s more is cut off, also `fell_behind`). `stopped`: the camera was stopped. `closed`: the reader ended it, and `nova stream` ends quietly after a whole picture: SIGINT or SIGTERM (a SIGINT its caller ignores, as a script's background job does, stays ignored), or the reader closed its end of the pipe. Every end has its last line on standard error and exit 0; nothing else is written there, and the Matroska stream ends after a whole picture (a reader sees a clean end). Only a camera's process that is killed mid-stream leaves no reason of its own: then the last line says `stopped`. A `--from` before what memory holds is no error: it begins where memory begins, with a note.
 - Four streams per camera at once (one more: `busy`). On the camera's own computer it adds about 1 ms between a packet's arrival and the reader, through a pipe and over HTTP alike; a reader costs the camera's process 0.25 % of a core at 1080p and 10 pictures a second, 0.6 % at 2160p and 25.
 
 The last ten seconds and then live, into a file; the lines are standard error. Here the camera was stopped after them.
@@ -638,24 +638,42 @@ drive  keeps 90 days (set now): deleted recordings 2026-06-15 00:00 to 2026-09-1
 
 ## Reading a stream
 
-A program reads `nova stream` as it would read a camera, here with PyAV (FFmpeg for Python); `t` is when each
-picture came to Nova, a WHEN that `look`, `clip` and `events` take:
+A program reads `nova stream` as it would read a camera, here with PyAV. The video is standard output, **the reply
+lines are standard error**: the first says where it begins (or, alone, why there is none), the last why it ended:
 
 ```python
-import subprocess, av
-p = subprocess.Popen(["nova", "stream", "gate"], stdout=subprocess.PIPE, bufsize=0)  # bufsize=0: no wait
-with av.open(p.stdout, format="matroska") as c:
-    start = float(c.metadata["START_T"])
-    v = c.streams.video[0]
-    for frame in c.decode(v):
-        t = start + float(frame.pts * v.time_base)
-        picture = frame.to_ndarray(format="bgr24")      # rows of pixels, for a model
+import json, subprocess, time, av
+
+def watch(camera, since=None):                      # -> (why it ended, the moment of the last picture read)
+    cmd = ["nova", "stream", camera, "--json"] + (["--from", f"{since:.3f}"] if since else [])
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)  # bufsize=0: no wait
+    first = json.loads(p.stderr.readline())         # the first line, from standard error
+    why, last = first.get("error"), since           # (no stream: this line alone, nothing on standard output)
+    if first["ok"]:
+        with av.open(p.stdout, format="matroska") as c:
+            v = c.streams.video[0]
+            for frame in c.decode(v):
+                last = first["start"]["t"] + float(frame.pts * v.time_base)  # when it came: a WHEN
+                picture = frame.to_ndarray(format="bgr24")  # rows of pixels, for a model
+        why = json.loads(p.stderr.readline())["ended"]  # the last line: why it ended
+    p.wait()
+    return why, last
+
+since = None
+while True:
+    why, last = watch("gate", since)
+    if why in ("fell_behind", "changed"):   # too slow: again from the last picture; other video: from now
+        since = last if why == "fell_behind" else None
+    elif why in ("busy", "no_pictures", "timeout"): # its streams are taken, or no picture yet: soon again
+        time.sleep(5)
+    else:   # stopped, not_running (its owner starts it), closed (we ended it), unknown_camera, failed: give up
+        break
 ```
 
-`bufsize=0` matters: a buffered pipe hands FFmpeg 32 kB at a time, a camera at 10 pictures a second 0.3 s late.
-Over HTTP: `av.open(f"{NOVA}/v1/cameras/gate/stream", options={"headers": f"Authorization: Bearer {TOKEN}\r\n"})`.
-When the stream ends (the last line says why), open it again. Decode every picture or skip some, but read on: a
-reader 10 s behind is dropped.
+`bufsize=0`: a buffered pipe hands FFmpeg 32 kB at a time, 0.3 s late. Read on (a reader 10 s behind is dropped);
+end it with SIGTERM or SIGINT or by closing its standard output (last line `closed`, exit 0). Over HTTP, the lines
+are the header `X-Nova-Reply` and the trailer `X-Nova-End`, and PyAV opens the stream itself:
+`av.open(f"{NOVA}/v1/cameras/gate/stream", options={"headers": f"Authorization: Bearer {TOKEN}\r\n"})`.
 
 ## Being woken
 

@@ -261,6 +261,26 @@ def test_every_reply_and_every_error_is_what_the_table_says(world, cmd):
     assert codes == set(api.COMMANDS[cmd]["errors"]) - set(api.HTTP_ONLY)      # (forbidden: test_serve.py)
 
 
+def test_every_failure_of_stream_is_one_line_on_standard_error_and_nothing_on_standard_output(world):
+    """The video is standard output, so a stream's replies are standard error, for every error it can give: one
+    JSON line with --json, one line of text (and its hint) without, the exit code of the table, and not a byte on
+    standard output (a client read them from standard output and stumbled, 2026-12-12)."""
+    seen = set()
+    for line in ERROR_CASES["stream"]:
+        out = _run(world, line)
+        got = replies(out)
+        assert len(got) == 1 and not got[0]["ok"], (line, out)
+        seen.add(got[0]["error"])
+        assert out["exit"] == api.ERRORS[got[0]["error"]][0], line
+        assert os.path.getsize(out["file"]) == 0, line
+        plain = world.run(line.replace(" --failed", "").replace(" --busy", ""))
+        if plain["exit"]:
+            said = plain["stderr"].splitlines()
+            assert said and said[0].split()[1].rstrip(":") in api.ERRORS and not said[0].startswith("{"), (line, said)
+            assert os.path.getsize(plain["file"]) == 0, line
+    assert seen == set(api.COMMANDS["stream"]["errors"])
+
+
 def test_a_new_field_or_error_outside_the_table_is_found():
     good = {"ok": True, "camera": "gate", "path": "/x.jpg", "source": "memory", "bytes": 1, "width": 2, "height": 2,
             "stills": [{"t": 1.0, "time": "x"}], "columns": 1, "source_width": 2, "source_height": 2, "region": "0,0,1,1",

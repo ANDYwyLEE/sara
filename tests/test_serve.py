@@ -5,6 +5,7 @@ import contextlib
 import http.client
 import json
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -92,7 +93,7 @@ def test_every_command_over_http_answers_what_the_command_line_answers(world):
     with world.serving(notes=True):
         for cmd in FIVE:
             if cmd == "stream":
-                continue                            # its body is the video: test_stream.py asks it over HTTP
+                continue                            # its body is the video: its own tests at the end
             for case in test_api.SUCCESS_CASES[cmd] + test_api.ERROR_CASES[cmd]:
                 with camera_trouble(world, case) as line:
                     words = line.split()[1:]
@@ -535,3 +536,108 @@ def test_the_server_imports_neither_qt_nor_pyav(tmp_path):
     env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path / "run"), XDG_CACHE_HOME=str(tmp_path / "cache"))
     r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, cwd=str(tmp_path))
     assert "HEAVY []" in r.stderr, r.stderr[-2000:]
+
+
+# ---------------------------------------------------------------- `stream` over HTTP: its ends
+
+def _stream_request(world, read_body=True):
+    """GET the gate's stream with a raw HTTP/1.1 connection -> (socket, file, status line, headers)."""
+    host, port = world.address.split("//")[1].split(":")
+    s = socket.create_connection((host, int(port)), timeout=20)
+    s.sendall(f"GET {api.HTTP_PREFIX}/cameras/gate/stream HTTP/1.1\r\nHost: x\r\n"
+              f"Authorization: Bearer {world_token()}\r\n\r\n".encode())
+    f = s.makefile("rb")
+    status = f.readline().decode()
+    headers = {}
+    while True:
+        line = f.readline().decode().strip()
+        if not line:
+            break
+        k, _, v = line.partition(":")
+        headers[k.strip().lower()] = v.strip()
+    return s, f, status, headers
+
+
+def world_token():
+    import api_world
+    return api_world.TOKEN
+
+
+def _chunks(f):
+    """The chunked body -> (bytes, trailer lines as a dict)."""
+    body, trailer = b"", {}
+    while True:
+        n = int(f.readline().split(b";")[0], 16)
+        if n == 0:
+            break
+        body += f.read(n)
+        f.readline()
+    while True:
+        line = f.readline().decode().strip()
+        if not line:
+            break
+        k, _, v = line.partition(":")
+        trailer[k.strip().lower()] = v.strip()
+    return body, trailer
+
+
+def test_a_stream_over_http_has_its_first_line_in_a_header_and_its_last_in_the_trailer(world, capfd):
+    with world.serving():
+        s, f, status, headers = _stream_request(world)
+        body, trailer = _chunks(f)
+        s.close()
+    assert status.split()[1] == "200" and headers["content-type"] == "video/x-matroska"
+    first, last = json.loads(headers["x-nova-reply"]), json.loads(trailer["x-nova-end"])
+    assert api.check_reply("stream", first, http=True) == [] and api.check_reply("stream", last, http=True) == []
+    assert last["ended"] == "stopped" and last["pictures"] > 0 and body[:4] == b"\x1a\x45\xdf\xa3"
+    assert "Traceback" not in capfd.readouterr().err
+
+
+def test_a_caller_that_leaves_a_stream_over_http_leaves_no_trace_in_the_server_s_log(world, capfd):
+    """It closes its connection mid-stream: the server logs no error (no traceback, no line), the camera forgets the
+    reader, and the server answers the next request."""
+    import relay
+    gate = world.servers["gate"].core.vid_worker.recent
+    world.stop_streams = False                  # (the stream stays open: the world's camera sends nothing new)
+    logged = []
+    try:
+        with world.serving() as server:
+            server.log = logged.append
+            s, f, status, headers = _stream_request(world)
+            assert status.split()[1] == "200"
+            f.read(1000)
+            s.shutdown(socket.SHUT_RDWR)
+            s.close()
+            gate.relay.end_all("stopped", relay.STOPPED, wait=0)     # its end: written to a caller that is gone
+            deadline = REAL_TIME() + 10
+            while (gate.relay.count() or server.streams) and REAL_TIME() < deadline:
+                time.sleep(0.02)
+            assert gate.relay.count() == 0 and server.streams == 0
+            assert world.get(f"{api.HTTP_PREFIX}/cameras")["status"] == 200
+    finally:
+        world.stop_streams = True
+    assert all(re.fullmatch(r"127\.0\.0\.1  GET \S+  200  \d+ ms", x) for x in logged), logged   # (its access lines)
+    assert "Traceback" not in capfd.readouterr().err
+
+
+def test_a_server_stopped_while_a_stream_runs_ends_it_with_its_trailer(world, capfd):
+    """`nova serve` stops (Ctrl-C, SIGTERM) while a caller reads a stream: the stream ends with its trailer,
+    `closed`, and the server's log has no traceback."""
+    world.stop_streams = False
+    try:
+        with world.serving() as server:
+            s, f, status, headers = _stream_request(world)
+            assert status.split()[1] == "200"
+            got = {}
+            th = threading.Thread(target=lambda: got.update(zip(("body", "trailer"), _chunks(f))), daemon=True)
+            th.start()
+            time.sleep(0.3)
+            server.stopping.set()
+            th.join(10)
+            s.close()
+    finally:
+        world.stop_streams = True
+    last = json.loads(got["trailer"]["x-nova-end"])
+    assert last["ended"] == "closed" and last["message"] == "nova serve was stopped"
+    assert api.check_reply("stream", last, http=True) == [] and got["body"][:4] == b"\x1a\x45\xdf\xa3"
+    assert "Traceback" not in capfd.readouterr().err

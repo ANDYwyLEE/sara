@@ -64,6 +64,20 @@ def cluster(ms, data, key, offset_ms=0):
     return _CLUSTER + _vint(len(body)) + body
 
 
+def cluster_ms(piece):
+    """The time of a Cluster that cluster() wrote (milliseconds from the stream's start); None for other bytes."""
+    if not piece.startswith(_CLUSTER) or len(piece) < 8:
+        return None
+    n = 1
+    while n <= 8 and not piece[4] & (0x80 >> (n - 1)):
+        n += 1                                  # the length of the Cluster's size
+    i = 4 + n
+    if piece[i:i + 1] != _TIMESTAMP:
+        return None
+    size = piece[i + 1] & 0x7f                  # (cluster() writes the timestamp's length in one byte)
+    return int.from_bytes(piece[i + 2:i + 2 + size], "big")
+
+
 def nal_lengths(data):
     """An Annex B buffer (start codes, as FFmpeg's RTSP reader gives H.264 and HEVC) as Matroska and MP4 have it:
     each NAL unit behind its length in four bytes (FFmpeg's header says four: its avcC / hvcC)."""
@@ -134,7 +148,11 @@ class _Reader:
             return
         self.q.append(kept)
         self.idle.clear()
-        if now - self.q[0].t > self.allowed:
+        try:
+            oldest = self.q[0].t
+        except IndexError:                  # its thread took the packet meanwhile
+            oldest = kept.t
+        if now - oldest > self.allowed:
             self.q.clear()
             self.end("fell_behind", f"the reader did not keep up: it was more than {self.allowed:.0f} s behind the "
                                     f"camera; open the stream again (a reader takes each picture as it comes)")
@@ -181,7 +199,12 @@ class Relay:
         """Write one stream into `sock` (a connected socket of the control channel) until it ends: the reply
         line, then the pieces.  `start`: the moment it is to begin at (None: the newest key picture).  Returns when
         the stream is over; the caller closes the socket."""
-        refused, r, history, notes = self._open(sock, start)
+        try:
+            refused, r, history, notes = self._open(sock, start)
+        except Exception as e:                  # a reply all the same: the caller never waits for one in vain
+            from api import failure
+            logging.warning(f"[Relay] a stream could not begin: {type(e).__name__}: {e}")
+            refused, r = failure("failed", f"Nova could not begin the stream: {type(e).__name__}: {e}"), None
         try:
             sock.settimeout(SEND_S)
             if r is None:
@@ -286,7 +309,8 @@ class Relay:
             while r.ended is None or r.q:             # (what came before the camera stopped goes out first)
                 if not r.q:
                     r.idle.set()
-                    r.wake.wait(1.0)
+                    if not r.wake.wait(1.0) and _gone(r.sock):
+                        raise ConnectionResetError("the reader left while the camera sent nothing")
                 r.wake.clear()
                 size = 0
                 while r.q and size < PIECE:
@@ -306,6 +330,19 @@ class Relay:
         r.sock.sendall(END + struct.pack(">I", len(body)) + body)
 
 
+def _gone(sock):
+    """Has the reader closed its end?  Nothing is ever sent this way after the request: a connection that is
+    readable has ended.  (Without this a reader that leaves while the camera sends nothing, a reconnect that
+    takes minutes, would hold one of the camera's READERS streams until its next picture.)"""
+    import select
+    try:
+        if not select.select([sock], [], [], 0)[0]:
+            return False
+        return sock.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
+
+
 class _Changed(Exception):
     def __init__(self, conn):
         super().__init__()
@@ -319,17 +356,22 @@ def _what(conn):
 def _first(kept, start):
     """The index of the key picture a stream begins with: the last at or before `start` (None: the newest), the
     oldest memory holds where `start` is before it; and never one from before a change of the camera's stream
-    that memory still holds (the stream would end at once).  None while memory holds no key picture."""
-    keys = [i for i, k in enumerate(kept) if k.key]
-    if not keys:
+    that memory still holds (the stream would end at once).  None while memory holds no key picture of the
+    camera's present stream: none at all yet, or the camera reconnected with other video and has sent packets of
+    it but not its first key picture (the stream waits for it)."""
+    if not kept:
         return None
-    newest = kept[keys[-1]].conn
-    run = [i for i in keys if same_stream(kept[i].conn, newest)]
-    # the run of packets that can go into one stream: from the last change on
+    # the run of packets that can go into one stream: from the last change of the camera's stream on (the
+    # newest packet's stream, not the newest key picture's: that one may be the video before the change)
+    newest = kept[-1].conn
+    first = 0
     for j in range(len(kept) - 1, -1, -1):
         if not same_stream(kept[j].conn, newest):
-            run = [i for i in run if i > j]
+            first = j + 1
             break
+    run = [i for i in range(first, len(kept)) if kept[i].key]
+    if not run:
+        return None
     if start is None:
         return run[-1]
     before = [i for i in run if kept[i].t <= start]
