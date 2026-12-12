@@ -326,7 +326,7 @@ What cameras send is decoded by the FFmpeg inside PyAV: G.711 µ-law and A-law, 
 
 ## For programs and AI agents
 
-Five commands read what the running cameras hold and never change a camera: `nova cameras` (what there is), `nova events` (what happened), `nova samples` (the raw numbers of every second), `nova look` (stills) and `nova clip` (video). They answer a person in short lines and a program, with `--json`, in one JSON object a line, every one with `ok` and `camera`, and a failure with an error code, a sentence and the call that would work. The exit code is 0 when all went well, 2 when the request itself is wrong, 1 when a camera gave nothing. They use the same words everywhere (a moment is `t` and `time`, a region of the picture `rx,ry,rw,rh`), and they import neither Qt nor PyAV, so the launcher answers in tens of milliseconds.
+Five commands read what the running cameras hold and never change a camera: `nova cameras` (what there is), `nova events` (what happened), `nova samples` (the raw numbers of every second), `nova look` (stills) and `nova clip` (video); a sixth, `nova stream`, hands a program the camera's video live. They answer a person in short lines and a program, with `--json`, in one JSON object a line, every one with `ok` and `camera`, and a failure with an error code, a sentence and the call that would work. The exit code is 0 when all went well, 2 when the request itself is wrong, 1 when a camera gave nothing. They use the same words everywhere (a moment is `t` and `time`, a region of the picture `rx,ry,rw,rh`), and they import neither Qt nor PyAV, so the launcher answers in tens of milliseconds.
 
 **[docs/agents.md](agents.md) is their exact contract**: every option with its values and default, every field of every reply, every error, and examples that are Nova's real output. It is written for an AI model that has never seen Nova and is given that page alone; `nova api` prints the same page, `nova api look` (or `nova look --help`) one command's part, `nova api --json` the table it is all made from, and `nova api --openapi` the same as an OpenAPI 3.1 document of `nova serve`'s requests. The sections below describe the commands for people.
 
@@ -339,7 +339,7 @@ porch  not running
 
 ## Over the network: nova serve
 
-`nova serve` answers the same five commands over HTTP, for a program or an AI agent on another machine. It runs in the foreground until Ctrl-C and writes one line per request to standard error (time, client, request, status, milliseconds):
+`nova serve` answers the same commands over HTTP, for a program or an AI agent on another machine. It runs in the foreground until Ctrl-C and writes one line per request to standard error (time, client, request, status, milliseconds):
 
 ```
 $ nova serve
@@ -430,6 +430,23 @@ gate  keys  02:08:20.2 to 02:13:21.2  301.1 s  152 pictures  640x360 h264  2.0 M
 - **The files** go to `~/.cache/nova/clips` (`$XDG_CACHE_HOME`; `~/Library/Caches/nova/clips` on a Mac, `%LOCALAPPDATA%\nova\clips` on Windows), on disk: the folder of the stills is memory on Linux, and five minutes of an 8 Mbit/s camera are 300 MB. At every `nova clip` that writes there, clips older than a day are removed, then the oldest while the others take more than 2 GB, and no clip is written there while the disk has less than 1 GB free. Files named with `-o` or `--dir` are yours to keep.
 - **`--json`** prints one line: the file, when its first and last picture came, its length, its pictures and how many were decoded, its codec and size, and why there is none where there is none; the fields are in [docs/agents.md](agents.md#nova-clip). The exit code is 1 without one. The launcher waits a minute and two seconds for every second asked for.
 - **How far back** is what `--recent` keeps (see `nova look`); a copy of a camera that keeps only its last key picture interval is a clip of a second or two.
+
+## Live video for a program: nova stream
+
+`nova stream ID` writes a running camera's video to standard output as it comes, the camera's packets as they were sent (nothing decoded, nothing encoded), in a Matroska stream: for a program that watches every picture with a decoder of its own, such as an object detector. It opens Nova's stream where it opened the camera's address and keeps its code; the camera then has one connection, Nova's, and Nova's reconnects. A person or an AI agent asking what happened uses `events`, `look` and `clip` instead: a stream is every picture, as many megabits a second as the camera sends.
+
+```
+nova stream gate | ffplay -                       watch it (any FFmpeg program reads it)
+nova stream gate --from -30s > gate.mkv           what memory holds of the last 30 s, then live, into a file
+nova stream gate --json 2>lines.txt | my-detector  its first and last line as JSON, on standard error
+```
+
+- **It begins** with the camera's newest key picture (at most a key picture interval back), or with the key picture before `--from` that memory holds (`--recent`), sends what memory holds from there as fast as it is read, and goes on live until the reader stops reading. Over HTTP it is `GET /v1/cameras/ID/stream` (`nova serve`).
+- **Times**: a picture's timestamp is milliseconds from the stream's start, and the start is in the stream (the tag `START_T`, seconds since 1970, and the Matroska date) and in the first line: start + timestamp is the moment the picture's packet came to Nova, the moment `nova look --at` takes, to the millisecond. A hole in the camera's stream is a hole in the timestamps.
+- **The camera never waits for a reader**: its decoder's thread puts each packet into the reader's queue and goes on, and a thread of the reader's own writes it. A reader that falls 10 s behind (beyond where it asked to begin) is dropped and told so (`fell_behind`); its queue is emptied at once. The 1080p camera at 25 pictures a second recorded with `-e copy` while two readers stopped reading: its recording had every picture, its pictures a second and its memory stayed as they were.
+- **Across a reconnect** the stream waits and goes on with the camera's next key picture when its video is the same; it ends (`changed`) when the video's codec or size changed, and when the camera is stopped (`stopped`): the last line says why, and the reader opens it again.
+- **What it costs**, on a 24-core PC with the cameras on the same machine: about 1 ms between a packet's arrival and the reader, through a pipe and over HTTP alike; a reader 0.25 % of a core in the camera's process at 1080p and 10 pictures a second, 0.6 % at 2160p and 25, and its launcher 0.07 % and 0.17 %. Four streams per camera at once; one more is told `busy`. NVIDIA's `h264_cuvid` and `hevc_cuvid` decode it as they decode a camera.
+- A program in Python reads it with PyAV: [docs/agents.md](agents.md#reading-a-stream) has one, and every field of the two lines. Give its pipe `bufsize=0`: a buffered pipe hands FFmpeg 32 kB at a time, which held a camera at 10 pictures a second 0.3 s back. Not on Windows yet; video alone.
 
 ## What happened: nova events and nova samples
 

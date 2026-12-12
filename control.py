@@ -16,11 +16,15 @@ a named pipe, both accessible to this user only. One JSON line in, one JSON line
                         own like a still; one at a time per camera, a second is refused at once
   {"cmd": "events", "from": T, "to": T, "kinds": [...]}  -> {"ok": true, "events": [...]}: the records of the last
                         hour in memory (activity.py); `nova events` reads the files where the camera has --events
-  {"cmd": "samples", "from": T, "to": T}  -> {"ok": true, "samples": [...]}: one record a second, as above"""
+  {"cmd": "samples", "from": T, "to": T}  -> {"ok": true, "samples": [...]}: one record a second, as above
+  {"cmd": "stream", "from": T}  -> the reply line, then the camera's video as it comes until the caller leaves
+                        (relay.py): the first request that does not end.  Its connection is written by a thread
+                        of its own through a duplicate of its descriptor, never by the event loop"""
 import os
 import json
 import time
 import logging
+import socket
 import threading
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -84,6 +88,12 @@ class ControlServer(QObject):
         return True
 
     def close(self):
+        """The camera stops: its streams are told so (and given a moment to say it), then the channel closes."""
+        recent = _recent(self.core)
+        relay = getattr(recent, "relay", None)
+        if relay is not None and relay.count():
+            import relay as relay_
+            relay.end_all("stopped", relay_.STOPPED, wait=1.0)
         self.server.close()
 
     # ------------------------------------------------------------------ connections
@@ -111,6 +121,8 @@ class ControlServer(QObject):
         line = buf.split(b"\n", 1)[0]
         try:
             req = json.loads(line.decode("utf-8"))
+            if isinstance(req, dict) and req.get("cmd") == "stream" and self._stream_from(s, req):
+                return                                   # written by the stream's own thread from now on
             if isinstance(req, dict) and req.get("cmd") in ("look", "clip") and _recent(self.core) is not None:
                 threading.Thread(target=self._work, args=(s, req), name=req["cmd"], daemon=True).start()
                 return                                   # answered when the still or the clip is written
@@ -118,6 +130,44 @@ class ControlServer(QObject):
         except Exception as e:
             reply = {"ok": False, "error": "failed", "message": str(e)}
         self._reply(s, reply)
+
+    def _stream_from(self, s, req):
+        """Hand this connection to a thread that writes the camera's stream into it (relay.Relay.serve); False
+        where it cannot be (no memory of packets; a named pipe, Windows: then handle() says so)."""
+        recent = _recent(self.core)
+        if recent is None or os.name == "nt" or getattr(recent, "relay", None) is None:
+            return False
+        try:
+            fd = int(s.socketDescriptor())
+            if fd < 0:
+                return False
+            import relay
+            sock = relay.sock_of(fd)
+        except (OSError, ValueError, TypeError):
+            return False
+        try:
+            s.readyRead.disconnect()                     # nothing more is read from it here
+        except (RuntimeError, TypeError):
+            pass
+        try:
+            start = None if req.get("from") is None else float(req["from"])
+        except (TypeError, ValueError):
+            start = None
+
+        def run():
+            try:
+                recent.relay.serve(sock, start)
+            except Exception as e:
+                logging.warning(f"[Control] a stream ended: {type(e).__name__}: {e}")
+            finally:
+                for how in (lambda: sock.shutdown(socket.SHUT_RDWR), sock.close):
+                    try:
+                        how()                            # the caller sees the end; Qt sees it and drops its socket
+                    except OSError:
+                        pass
+
+        threading.Thread(target=run, name="stream", daemon=True).start()
+        return True
 
     def _work(self, s, req):
         try:
@@ -161,6 +211,12 @@ class ControlServer(QObject):
                 return answer(recent, req)
             import clip
             return clip.answer(recent, req)
+        if cmd == "stream":
+            if _recent(self.core) is None:
+                return {"ok": False, "error": "no_pictures",
+                        "message": "this camera keeps no pictures in memory (its log says why)"}
+            return {"ok": False, "error": "failed", "message": "nova stream is not available on this system yet "
+                                                               "(the camera's control channel is a named pipe)"}
         if cmd in ("events", "samples"):
             act = _activity(self.core)
             if act is None:

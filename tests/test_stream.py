@@ -1,0 +1,487 @@
+"""relay.py and `nova stream`: a camera's packets, live, as a Matroska stream for a program with its own decoder;
+the camera's own work never waits for a reader."""
+import io
+import json
+import os
+import socket
+import struct
+import threading
+import time
+
+import av
+import pytest
+
+import api
+import cams
+import relay
+from recent import Recent
+from test_recent import H, T0, W, camera, which
+
+STEP = 0.04                 # the test camera sends 25 pictures a second
+
+
+@pytest.fixture(scope="module")
+def cam(tmp_path_factory):
+    return camera(tmp_path_factory.mktemp("stream"), n=100)
+
+
+def packets(path):
+    with av.open(path) as c:
+        vs = c.streams.video[0]
+        return [(bytes(p), p.is_keyframe, p.pts, p.dts, p.duration, p.time_base)
+                for p in c.demux(vs) if p.dts is not None]
+
+
+def begin(r, path):
+    with av.open(path) as c:
+        r.begin(c.streams.video[0])
+
+
+def feed(r, pkts, start, every=STEP, first=0):
+    """Hand packets to the memory as a camera's decoder thread does, at the times given."""
+    for i, (data, key, pts, dts, dur, tb) in enumerate(pkts):
+        r.add(data, key, t=start + (first + i) * every, pts=pts, dts=dts, dur=dur, tb=tb)
+
+
+class Stream:
+    """One stream of a memory, read as the launcher reads it: the relay's thread writes into one end of a socket
+    pair; `reply`, then `pieces()` / `video()` from the other end."""
+
+    def __init__(self, r, start=None, read=True):
+        self.mine, self.theirs = socket.socketpair()
+        self.r = r
+        self.thread = threading.Thread(target=self._run, args=(start,), daemon=True)
+        self.thread.start()
+        self.f = self.theirs.makefile("rb")
+        self.reply = json.loads(self.f.readline()) if read else None
+
+    def _run(self, start):
+        try:
+            self.r.relay.serve(self.mine, start)
+        finally:
+            try:
+                self.mine.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.mine.close()
+
+    def all(self, timeout=10):
+        """Every piece until the stream's end: (Matroska bytes, the end record or None)."""
+        data, end = b"", None
+        self.theirs.settimeout(timeout)
+        for kind, body in relay.read_pieces(self.f):
+            if kind == "D":
+                data += body
+            else:
+                end = body
+        return data, end
+
+    def reader(self):
+        return self.r.relay.readers[0]
+
+
+def caught_up(r, n=1, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        rs = list(r.relay.readers)
+        if len(rs) >= n and all(x.idle.is_set() and not x.q for x in rs):
+            return True
+        time.sleep(0.005)
+    return False
+
+
+def decoded(data):
+    """What a program gets from the stream: START_T, and (t, which picture) of every decoded picture."""
+    with av.open(io.BytesIO(data), format="matroska") as c:
+        v = c.streams.video[0]
+        start = float(c.metadata["START_T"])
+        frames = [(start + float(f.pts * v.time_base), which(f.to_ndarray(format="rgb24")))
+                  for f in c.decode(v)]
+        return start, frames, v.codec_context.name, (v.codec_context.width, v.codec_context.height), c.metadata
+
+
+# ---------------------------------------------------------------- the stream itself
+
+def test_the_stream_is_the_camera_s_pictures_from_a_key_picture_each_once_with_its_moment(cam):
+    """A stream asked for from a moment begins with the key picture before it, sends what memory holds and goes
+    on live: every picture once, in order, and START_T + timestamp is the moment its packet came."""
+    r = Recent(60.0, clock=lambda: T0 + 1000.0)
+    begin(r, cam)
+    pkts = packets(cam)
+    feed(r, pkts[:50], T0)
+    s = Stream(r, start=T0 + 25 * STEP + 0.01)          # picture 25: its key picture is 20
+    assert s.reply == {"ok": True, "start": round(T0 + 20 * STEP, 6), "codec": "h264", "width": W, "height": H,
+                       "notes": []}
+    assert caught_up(r)
+    feed(r, pkts[50:], T0, first=50)                    # live: the camera goes on
+    assert caught_up(r)
+    r.relay.end_all("stopped", relay.STOPPED, wait=5)
+    data, end = s.all()
+    start, frames, codec, size, meta = decoded(data)
+    assert codec == "h264" and size == (W, H) and start == T0 + 20 * STEP
+    assert [w for _, w in frames] == [i % 64 for i in range(20, 100)]
+    assert all(abs(t - (T0 + i * STEP)) < 0.0015 for t, i in zip([t for t, _ in frames], range(20, 100)))
+    assert meta["creation_time"].startswith(time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(T0 + 20 * STEP)))
+    assert end == {"ended": "stopped", "message": relay.STOPPED, "to": round(T0 + 99 * STEP, 6), "pictures": 80}
+
+
+def test_a_stream_of_now_begins_with_the_newest_key_picture(cam):
+    r = Recent(60.0)
+    begin(r, cam)
+    feed(r, packets(cam)[:55], T0)
+    s = Stream(r)
+    assert s.reply["start"] == round(T0 + 50 * STEP, 6)
+    assert caught_up(r)
+    r.relay.end_all("stopped", relay.STOPPED, wait=5)
+    data, end = s.all()
+    assert [w for _, w in decoded(data)[1]] == list(range(50, 55)) and end["pictures"] == 5
+
+
+def test_a_moment_before_memory_begins_where_memory_begins_with_a_note(cam):
+    r = Recent(60.0)
+    begin(r, cam)
+    feed(r, packets(cam)[:30], T0)
+    s = Stream(r, start=T0 - 60)
+    assert s.reply["start"] == T0 and "memory begins at" in s.reply["notes"][0]
+    r.relay.end_all("stopped", relay.STOPPED, wait=5)
+    s.all()
+
+
+@pytest.mark.parametrize("codec", ["libx264", "libx265"])
+def test_parameter_sets_out_of_band_go_into_the_header_and_the_packets_get_lengths(tmp_path, codec):
+    """What an RTSP camera gives (its parameter sets in the stream's extradata, Annex B packets): FFmpeg's header
+    makes an avcC / hvcC of them, and the packets go in with lengths in place of start codes."""
+    from test_copy import has_encoder
+    if not has_encoder(codec):
+        pytest.skip(f"no {codec} here")
+    path = str(tmp_path / "cam.mkv")
+    src = camera(tmp_path, n=40, codec=codec)
+    with av.open(src) as i, av.open(path, "w", format="matroska") as o:  # a stream whose extradata holds the sets
+        vs = i.streams.video[0]
+        os_ = o.add_stream_from_template(vs)
+        for p in i.demux(vs):
+            if p.dts is not None:
+                p.stream = os_
+                o.mux(p)
+    hevc = codec == "libx265"
+    with av.open(path) as c:
+        vs = c.streams.video[0]
+        bsf = av.bitstream.BitStreamFilterContext("hevc_mp4toannexb" if hevc else "h264_mp4toannexb", vs)
+        r = Recent(60.0)
+        r.begin(vs)
+        r._conn.extradata = _sets_of(r._conn.extradata, hevc)
+        n = 0
+        for p in c.demux(vs):
+            if p.dts is None:
+                continue
+            for q in bsf.filter(p):
+                r.add(bytes(q), q.is_keyframe, t=T0 + n * STEP, pts=q.pts, dts=q.dts, dur=q.duration,
+                      tb=q.time_base)
+                n += 1
+    assert relay.needs_lengths(r._conn)
+    s = Stream(r, start=T0)
+    assert caught_up(r)
+    r.relay.end_all("stopped", relay.STOPPED, wait=5)
+    data, _ = s.all()
+    _, frames, name, _, _ = decoded(data)
+    assert name == ("hevc" if hevc else "h264") and [w for _, w in frames] == list(range(40))
+
+
+def _sets_of(extradata, hevc):
+    """The parameter sets of an avcC / hvcC, each behind a four-byte start code: as FFmpeg's RTSP reader gives a
+    camera's."""
+    out = []
+    if not hevc:
+        n, i = extradata[5] & 0x1f, 6
+        for _ in range(n):
+            size = int.from_bytes(extradata[i:i + 2], "big")
+            out.append(extradata[i + 2:i + 2 + size])
+            i += 2 + size
+        n, i = extradata[i], i + 1
+        for _ in range(n):
+            size = int.from_bytes(extradata[i:i + 2], "big")
+            out.append(extradata[i + 2:i + 2 + size])
+            i += 2 + size
+    else:
+        arrays, i = extradata[22], 23
+        for _ in range(arrays):
+            count, i = int.from_bytes(extradata[i + 1:i + 3], "big"), i + 3
+            for _ in range(count):
+                size = int.from_bytes(extradata[i:i + 2], "big")
+                out.append(extradata[i + 2:i + 2 + size])
+                i += 2 + size
+    return b"".join(b"\0\0\0\1" + x for x in out)
+
+
+def test_start_codes_become_lengths():
+    data = b"\0\0\0\1\x67AB\0\0\1\x68C\0\0\0\1\x65DEF"
+    assert relay.nal_lengths(data) == b"\0\0\0\3\x67AB\0\0\0\2\x68C\0\0\0\4\x65DEF"
+    assert relay.nal_lengths(b"\0\0\0\4abcd") == b"\0\0\0\4abcd"           # (no start code: as it is)
+
+
+def test_two_pictures_that_came_in_the_same_millisecond_are_a_millisecond_apart(cam):
+    """A connection's first seconds come at once (FFmpeg reads them while it opens the stream): their moments
+    are the same, and a timestamp that does not go forward is refused by some muxers a reader may write to."""
+    r = Recent(60.0)
+    begin(r, cam)
+    feed(r, packets(cam)[:20], T0, every=0.0)
+    s = Stream(r, start=T0 - 0.5)
+    r.relay.end_all("stopped", relay.STOPPED, wait=5)
+    data, _ = s.all()
+    times = [t for t, _ in decoded(data)[1]]
+    assert len(times) == 20 and all(b - a == pytest.approx(0.001, abs=1e-6) for a, b in zip(times, times[1:]))
+
+
+# ---------------------------------------------------------------- reconnects
+
+def test_a_reconnect_with_the_same_video_goes_on_from_its_key_picture_with_the_hole_in_time(cam):
+    r = Recent(60.0)
+    begin(r, cam)
+    pkts = packets(cam)
+    feed(r, pkts[:30], T0)
+    s = Stream(r, start=T0)
+    begin(r, cam)                                        # the camera's next connection, the same video
+    feed(r, pkts[35:60], T0 + 10.0)                      # it begins between key pictures, 10 s later
+    assert caught_up(r)
+    r.relay.end_all("stopped", relay.STOPPED, wait=5)
+    data, end = s.all()
+    frames = decoded(data)[1]
+    assert [w for _, w in frames] == list(range(30)) + list(range(40, 60))      # from its first key picture
+    assert frames[30][0] == pytest.approx(T0 + 10.0 + 5 * STEP, abs=0.0015)     # the hole is in the times
+    assert end["ended"] == "stopped"
+
+
+def test_a_reconnect_with_other_video_ends_the_stream_with_changed(cam, tmp_path):
+    r = Recent(60.0)
+    begin(r, cam)
+    feed(r, packets(cam)[:30], T0)
+    s = Stream(r, start=T0)
+    other = camera(tmp_path, name="big.ts", n=20, size=(W * 2, H * 2))
+    begin(r, other)
+    feed(r, packets(other), T0 + 5.0)
+    data, end = s.all()
+    assert end["ended"] == "changed" and f"{W}x{H} -> h264 {W * 2}x{H * 2}" in end["message"]
+    assert len(decoded(data)[1]) == 30
+    s2 = Stream(r)                                       # opened again: the new video
+    assert (s2.reply["width"], s2.reply["height"]) == (W * 2, H * 2)
+    r.relay.end_all("stopped", relay.STOPPED, wait=5)
+    s2.all()
+
+
+# ---------------------------------------------------------------- the camera never waits
+
+def test_a_reader_that_stops_reading_is_dropped_and_the_camera_does_not_wait(cam, monkeypatch):
+    """The reader reads nothing: its socket fills, its thread blocks in a write, and its queue grows until it is
+    BEHIND_S behind; then the queue is emptied at once.  Handing a packet over takes the same few microseconds
+    all along, and memory holds no more than it would without the reader.  When the reader reads on it finds
+    the stream's end and why."""
+    monkeypatch.setattr(relay, "BEHIND_S", 2.0)
+    big = [(p[0] * 40,) + p[1:] for p in packets(cam)]   # 40 times the bytes: the socket fills in a second
+    clock = {"t": T0}
+    r = Recent(1.0, clock=lambda: clock["t"])
+    begin(r, cam)
+    feed(r, big[:10], T0)
+    s = Stream(r, start=T0)
+    took = []
+    for i in range(10, 400):
+        clock["t"] = T0 + i * STEP
+        data, key, pts, dts, dur, tb = big[i % len(big)]
+        t0 = time.perf_counter()
+        r.add(data, key, t=clock["t"], pts=pts, dts=dts, dur=dur, tb=tb)
+        took.append(time.perf_counter() - t0)
+    reader = s.reader()
+    assert reader.ended[0] == "fell_behind" and len(reader.q) == 0
+    assert max(took) < 0.01 and sorted(took)[len(took) // 2] < 0.0005
+    assert r.held()["seconds"] <= 1.5                   # (memory keeps its own second, not the reader's)
+    data, end = s.all()
+    assert end["ended"] == "fell_behind" and "did not keep up" in end["message"]
+
+
+def test_a_reader_that_goes_away_is_forgotten(cam):
+    r = Recent(60.0)
+    begin(r, cam)
+    pkts = packets(cam)
+    feed(r, pkts[:20], T0)
+    s = Stream(r, start=T0)
+    assert caught_up(r)
+    s.f.close()
+    s.theirs.close()
+    deadline = time.monotonic() + 10
+    while r.relay.count() and time.monotonic() < deadline:
+        feed(r, pkts[20:30], T0 + 1)
+        time.sleep(0.05)
+    assert r.relay.count() == 0
+
+
+def test_a_stream_begun_from_far_back_may_take_its_time_to_catch_up(cam, monkeypatch):
+    """A reader that asked to begin 30 s back is that far behind from the start: only falling further behind
+    than BEHIND_S beyond it drops it."""
+    monkeypatch.setattr(relay, "BEHIND_S", 1.0)
+    clock = {"t": T0 + 99 * STEP}
+    r = Recent(60.0, clock=lambda: clock["t"])
+    begin(r, cam)
+    feed(r, packets(cam), T0)
+    s = Stream(r, start=T0, read=False)
+    deadline = time.monotonic() + 5
+    while not r.relay.readers and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert r.relay.readers[0].allowed == pytest.approx(1.0 + 99 * STEP)
+    r.relay.end_all("stopped", relay.STOPPED, wait=5)
+    s.reply = json.loads(s.f.readline())
+    data, end = s.all()
+    assert end["pictures"] == 100
+
+
+def test_four_streams_at_once_and_one_more_is_told_busy(cam):
+    r = Recent(60.0)
+    begin(r, cam)
+    feed(r, packets(cam)[:20], T0)
+    streams = [Stream(r) for _ in range(relay.READERS)]
+    assert all(s.reply["ok"] for s in streams)
+    extra = Stream(r)
+    assert extra.reply["ok"] is False and extra.reply["error"] == "busy"
+    r.relay.end_all("stopped", relay.STOPPED, wait=5)
+    for s in streams:
+        assert s.all()[1]["ended"] == "stopped"
+
+
+def test_a_camera_without_a_key_picture_waits_for_one_then_says_so(cam, monkeypatch):
+    monkeypatch.setattr(relay, "WAIT_KEY_S", 0.3)
+    r = Recent(60.0)
+    begin(r, cam)
+    s = Stream(r)
+    assert s.reply["error"] == "no_pictures" and "no key picture has come in 0.3 s" in s.reply["message"]
+    pkts = packets(cam)
+    t = threading.Timer(0.1, lambda: feed(r, pkts[:12], T0))
+    monkeypatch.setattr(relay, "WAIT_KEY_S", 5)
+    t.start()
+    s = Stream(r)                                        # the key picture comes while it waits
+    assert s.reply["ok"]
+    r.relay.end_all("stopped", relay.STOPPED, wait=5)
+    s.all()
+
+
+# ---------------------------------------------------------------- the launcher and the control channel
+
+def test_the_launcher_writes_the_video_and_says_its_first_and_last_line(cam, tmp_path, capsys, monkeypatch):
+    r = Recent(60.0)
+    begin(r, cam)
+    feed(r, packets(cam)[:30], T0)
+
+    def control_stream(address, request, timeout=15.0):
+        a, b = socket.socketpair()
+
+        def run():
+            r.relay.serve(a, request.get("from"))
+            a.shutdown(socket.SHUT_RDWR)
+            a.close()
+        threading.Thread(target=run, daemon=True).start()
+        threading.Timer(0.5, lambda: r.relay.end_all("stopped", relay.STOPPED)).start()
+        f = b.makefile("rb")
+        return json.loads(f.readline()), cams._Owned(f, b)
+
+    out = io.BytesIO()
+    out.isatty = lambda: False
+    monkeypatch.setattr(cams, "control_stream", control_stream)
+    monkeypatch.setattr(cams, "_running", lambda: {"gate": {"pid": 1, "control": "x"}})
+    monkeypatch.setattr(cams.DOOR, "video", out, raising=False)
+    code = cams.cmd_stream({"camera": ["gate"], "from": T0, "json": True}, None, None, [], True)
+    err = [json.loads(x) for x in capsys.readouterr().err.splitlines()]
+    assert code == 0 and [api.check_reply("stream", x) for x in err] == [[], []]
+    assert err[0]["start"] == api.moment(T0) and err[1]["ended"] == "stopped" and err[1]["pictures"] == 30
+    assert [w for _, w in decoded(out.getvalue())[1]] == list(range(30))
+
+
+def test_the_launcher_does_not_write_video_into_a_terminal(monkeypatch, capsys):
+    class Tty(io.BytesIO):
+        def isatty(self):
+            return True
+    monkeypatch.setattr(cams.DOOR, "video", None, raising=False)
+    monkeypatch.setattr(cams.sys, "stdout", type("O", (), {"buffer": Tty()})())
+    assert cams.cmd_stream({"camera": ["gate"], "from": None}, None, None, [], True) == 2
+    assert json.loads(capsys.readouterr().err)["error"] == "bad_parameter"
+
+
+def test_the_end_of_a_camera_s_process_ends_the_stream_with_stopped():
+    f = io.BytesIO(b"D" + struct.pack(">I", 3) + b"abc" + b"D" + struct.pack(">I", 20) + b"cut short")
+    assert list(relay.read_pieces(f)) == [("D", b"abc")]
+
+
+def test_nova_stream_reads_a_running_camera_over_its_control_channel(tmp_path, monkeypatch):
+    """nova.py --headless --recent, asked over its control channel as `nova stream` asks; ffprobe (FFmpeg's
+    own program, where it is installed) reads what comes; the camera's stop ends the stream with `stopped`."""
+    import shutil
+    import signal
+    import subprocess
+    import sys
+    if os.name == "nt":
+        pytest.skip("not on Windows yet")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    address = cams.control_address("streamed")
+    src = camera(tmp_path, n=256)              # (the file plays again and again: 256 = 4 x 64, see which())
+    log = tmp_path / "out.log"
+    cmd = [sys.executable, "-u", os.path.join(root, "nova.py"), "--headless", "--recent", "30s", "-i", src,
+           "-n", "streamed", "--snapshot-dir", str(tmp_path / "snap"), "--control", address, "-l", "INFO"]
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=root)
+    with open(log, "w", encoding="utf-8") as f:
+        p = subprocess.Popen(cmd, cwd=tmp_path, env=env, stdout=f, stderr=subprocess.STDOUT)
+    said = lambda: log.read_text(encoding="utf-8", errors="replace")      # noqa: E731
+    try:
+        reply, conn, deadline = None, None, time.time() + 60
+        while time.time() < deadline and p.poll() is None and conn is None:
+            time.sleep(0.3)
+            reply, conn = cams.control_stream(address, {"cmd": "stream"})
+        assert conn is not None, f"{reply}\n{said()}"
+        assert reply["ok"] and reply["codec"] == "h264" and (reply["width"], reply["height"]) == (W, H)
+        got, end = b"", None
+        t_end = time.time() + 3
+        pieces = relay.read_pieces(conn)
+        for kind, body in pieces:
+            if kind == "D":
+                got += body
+            if time.time() > t_end:
+                break
+        p.send_signal(signal.SIGINT)
+        for kind, body in pieces:
+            if kind == "D":
+                got += body
+            else:
+                end = body
+        conn.close()
+        assert end is not None and end["ended"] == "stopped", said()
+        shown = [w for _, w in decoded(got)[1]]
+        assert len(shown) > 20 and shown == [(shown[0] + i) % 64 for i in range(len(shown))]
+        if shutil.which("ffprobe"):
+            path = tmp_path / "got.mkv"
+            path.write_bytes(got)
+            r = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries",
+                                "stream=codec_name,nb_read_frames", "-of", "json", "-i", "pipe:0"],
+                               input=got, capture_output=True)
+            s = json.loads(r.stdout)["streams"][0]
+            assert s["codec_name"] == "h264" and int(s["nb_read_frames"]) == len(shown), r.stderr
+        p.wait(timeout=30)
+    finally:
+        if p.poll() is None:
+            p.kill()
+
+
+def test_a_picture_s_moment_from_the_stream_is_the_one_look_shows(cam):
+    """START_T + timestamp, given to `look --at`, shows that picture, not the one before: the moment is rounded up
+    to the millisecond, never down (a manual-only test found look showing the picture before 3 times in 4)."""
+    r = Recent(60.0, clock=lambda: T0 + 1000.0)
+    begin(r, cam)
+    feed(r, packets(cam)[:30], T0 + 0.000437, every=0.040291)
+    s = Stream(r, start=T0)
+    r.relay.end_all("stopped", relay.STOPPED, wait=5)
+    data, _ = s.all()
+    for t, shown in decoded(data)[1][::3]:
+        _, info = r.look(at=t, width=W)
+        assert which_t(r, info["stills"][0]["t"]) == shown and 0 <= info["stills"][0]["t"] - t < 0.0011
+        assert api.moment(info["stills"][0]["t"])["t"] == info["stills"][0]["t"]      # a reply's t given back
+
+
+def which_t(r, t):
+    """The picture memory holds at moment t (its packet's index in this file)."""
+    times = [k.t for k in r._kept]
+    return max(i for i, x in enumerate(times) if x <= t)

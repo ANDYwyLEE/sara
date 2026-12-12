@@ -82,6 +82,8 @@ def test_every_command_over_http_answers_what_the_command_line_answers(world):
     asked = 0
     with world.serving():
         for cmd in FIVE:
+            if cmd == "stream":
+                continue                            # its body is the video: test_stream.py asks it over HTTP
             for case in test_api.SUCCESS_CASES[cmd] + test_api.ERROR_CASES[cmd]:
                 with camera_trouble(world, case) as line:
                     words = line.split()[1:]
@@ -140,7 +142,8 @@ def test_every_http_example_in_the_manual_is_what_the_server_answers(tmp_path):
                 else:
                     assert got["stdout"] == stored["stdout"], path
                 if how.startswith("-o"):
-                    assert w.get(path)["body"][:3] == b"\xff\xd8\xff"           # a JPEG
+                    magic = b"\x1a\x45\xdf\xa3" if got["type"] == "video/x-matroska" else b"\xff\xd8\xff"
+                    assert w.get(path)["body"][:len(magic)] == magic           # a JPEG, a Matroska stream
     finally:
         if tz is None:
             os.environ.pop("TZ", None)

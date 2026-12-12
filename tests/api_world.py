@@ -213,8 +213,51 @@ class World:
         for s in self.servers.values():
             s.started = time.time() - 7200                                        # up for two hours
         self.pids = {cid: {"pid": 1000 + i, "control": cid} for i, cid in enumerate(list(cores) + ["lane"] * extra)}
+        self.stop_streams = True        # a stream ends once it has sent what memory holds (control_stream)
 
     # ------------------------------------------------------------------ the launcher's side
+    def control_stream(self, address, request, timeout=15.0):
+        """`nova stream` of a world's camera: its real relay (relay.Relay.serve) writing into one end of a socket
+        pair, the launcher reading the other.  The world's cameras send nothing new: once a stream has sent what
+        memory holds, the camera is stopped by its owner, as it were (the stream's end line says so)."""
+        import socket
+        import threading
+        import cams
+        import relay
+        server = self.servers.get(address)
+        if server is None:
+            return None, None                                                     # (lane: does not answer)
+        recent = server.core.vid_worker.recent
+        mine, theirs = socket.socketpair()
+
+        def run():
+            try:
+                recent.relay.serve(mine, request.get("from"))
+            finally:
+                with contextlib.suppress(OSError):
+                    mine.shutdown(socket.SHUT_RDWR)
+                mine.close()
+
+        def stop_when_sent():
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                readers = list(recent.relay.readers)
+                if readers and all(r.idle.is_set() and not r.q for r in readers):
+                    recent.relay.end_all("stopped", relay.STOPPED)
+                    return
+                time.sleep(0.01)
+
+        threading.Thread(target=run, daemon=True).start()
+        if self.stop_streams:
+            threading.Thread(target=stop_when_sent, daemon=True).start()
+        f = theirs.makefile("rb")
+        line = f.readline()
+        reply = json.loads(line.decode()) if line.strip() else None
+        if not reply or not reply.get("ok"):
+            theirs.close()
+            return reply, None
+        return reply, cams._Owned(f, theirs)
+
     def control(self, address, request, timeout=3.0):
         server = self.servers.get(address)
         if server is None:
@@ -224,9 +267,12 @@ class World:
     @contextlib.contextmanager
     def patched(self):
         import cams
+        import relay
         saved = (cams.read_pids, cams.alive, cams.control, time.time, os.environ.get("TZ"),
                  os.environ.get("XDG_RUNTIME_DIR"), os.environ.get("XDG_CACHE_HOME"))
+        saved_stream, saved_wait = cams.control_stream, relay.WAIT_KEY_S
         cams.read_pids, cams.alive, cams.control = (lambda: dict(self.pids)), (lambda pid: True), self.control
+        cams.control_stream, relay.WAIT_KEY_S = self.control_stream, 0.3      # (door has no key picture: not 10 s)
         os.environ.update(XDG_RUNTIME_DIR=self.run_dir, XDG_CACHE_HOME=self.cache)
         os.makedirs(self.run_dir, mode=0o700, exist_ok=True)
         time.time = lambda: NOW
@@ -234,6 +280,7 @@ class World:
             yield
         finally:
             cams.read_pids, cams.alive, cams.control, time.time = saved[:4]
+            cams.control_stream, relay.WAIT_KEY_S = saved_stream, saved_wait
             for k, v in zip(("TZ", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME"), saved[4:]):
                 if k != "TZ":
                     if v is None:
@@ -243,15 +290,26 @@ class World:
 
     def run(self, line):
         """`nova LINE` against the world -> {"stdout": what it printed, "exit": its exit code}, with the world's
-        folders written as a user's would be."""
+        folders written as a user's would be.  A line with `> FILE` (nova stream) writes its standard output's
+        bytes there, in the world's folder, and gives {"stderr": what it printed there, "exit", "file": path}."""
         import cams
-        out = io.StringIO()
-        with self.patched(), contextlib.redirect_stdout(out):
+        words, target = shlex.split(line), None
+        if ">" in words:
+            words, target = words[:words.index(">")], os.path.join(self.folder, words[words.index(">") + 1])
+        out, err = io.StringIO(), io.StringIO()
+        binary = io.BytesIO()
+        out.buffer = binary
+        out.isatty = lambda: False
+        with self.patched(), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
-                code = cams.main(["-c", self.ini] + shlex.split(line))
+                code = cams.main(["-c", self.ini] + words)
             except SystemExit as e:
                 code = e.code if isinstance(e.code, int) else 1
-        return {"stdout": self.masked(out.getvalue()), "exit": code or 0}
+        if target is None:
+            return {"stdout": self.masked(out.getvalue()), "exit": code or 0}
+        with open(target, "wb") as f:
+            f.write(binary.getvalue())
+        return {"stderr": self.masked(err.getvalue()), "exit": code or 0, "file": target}
 
     def masked(self, text):
         """The world's folders written as a user's would be."""

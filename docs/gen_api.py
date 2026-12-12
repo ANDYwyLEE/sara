@@ -31,7 +31,9 @@ def run_examples():
         world = api_world.World(d)
         for cmd in api.ORDER:
             for args, _ in api.COMMANDS[cmd]["examples"]:
-                out[f"{cmd} {args}".strip()] = world.run(f"{cmd} {args}")
+                got = world.run(f"{cmd} {args}")
+                got.pop("file", None)               # (where nova stream's video went: a scratch folder)
+                out[f"{cmd} {args}".strip()] = got
         with world.serving():                       # the examples over HTTP: a real nova serve on a free port
             for path, _, how in api.HTTP_EXAMPLES:
                 out[f"GET {path}"] = world.example(path, how)

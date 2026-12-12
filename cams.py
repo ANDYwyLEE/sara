@@ -45,6 +45,7 @@ CONTROL_STALE_S = 60.0      # a control socket nobody listens on is removed when
 LOG_ROTATE = 50 * 1024 * 1024   # a log above this size moves to ID.log.1 when the camera starts
 LET_GO_S = 5.0                  # memory's oldest seconds, which it may let go of while it is asked (_covers)
 LOOK_ANSWER_S = 60.0        # a still is waited for this long (a long stretch between key pictures on a small board)
+STREAM_WAIT_S = 15.0        # nova stream waits this long for its reply (a camera without a key picture yet waits 10 s)
 LOOK_KEPT_S = 3600.0        # stills in the launcher's own folder are removed when they are older than this
 CLIP_ANSWER_S = 60.0        # a clip is waited for this long and CLIP_PER_S times the stretch asked for
 CLIP_PER_S = 2.0            # (2160p HEVC --as video took 0.08 of real time on a 24-core PC, 0.3 on one core)
@@ -698,6 +699,44 @@ def control(address, request, timeout=3.0):
         return None
 
 
+def control_stream(address, request, timeout=STREAM_WAIT_S):
+    """Ask a camera's control channel for a request that does not end (`stream`, control.py) -> (its reply as a
+    dict, a binary file to read the rest from) or (None, None) where no camera answers there.  The reply is waited
+    for `timeout` s (a camera that has had no key picture yet waits for one); the rest has no time limit."""
+    if not address or WINDOWS:
+        return None, None
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.settimeout(timeout)
+        s.connect(address)
+        s.sendall((json.dumps(request) + "\n").encode())
+        f = s.makefile("rb")
+        line = f.readline()
+        s.settimeout(None)
+        reply = json.loads(line.decode("utf-8")) if line.strip() else None
+    except (OSError, ValueError):
+        s.close()
+        return None, None
+    if reply is None or not reply.get("ok"):
+        s.close()
+        return reply, None
+    return reply, _Owned(f, s)
+
+
+class _Owned:
+    """A file read from a socket that closes the socket with it."""
+    def __init__(self, f, s):
+        self.f, self.s = f, s
+
+    def read(self, n):
+        return self.f.read(n)
+
+    def close(self):
+        for c in (self.f, self.s):
+            with contextlib.suppress(OSError):
+                c.close()
+
+
 def survived(p, address, t0):
     """Did the camera started at `t0` get through its start?  It has to live EARLY_EXIT_GRACE seconds.
     On a slow machine Python and Qt take longer than that to load, and a camera that died while loading
@@ -1235,12 +1274,13 @@ def _put(cmd, reply, as_json, text=None):
     if emit is not None:
         emit(cmd, _ordered(cmd, reply))
         return
+    out = sys.stderr if cmd == "stream" else sys.stdout     # (nova stream's standard output is the video)
     if as_json:
-        print(json.dumps(_ordered(cmd, reply)), flush=True)
+        print(json.dumps(_ordered(cmd, reply)), file=out, flush=True)
     elif not reply.get("ok"):
-        print(failure_line(reply), flush=True)
+        print(failure_line(reply), file=out, flush=True)
     elif text is not None:
-        print(text(reply), flush=True)
+        print(text(reply), file=out, flush=True)
 
 
 def failure_line(reply, w=0):
@@ -1267,6 +1307,8 @@ def _hint(cmd, cid, code, values, held=None):
             return f"nova look {cid} --from {_arg(held['from']['t'])} --to {_arg(held['to']['t'])}"
         as_ = values.get("as") or "copy"
         return f"nova clip {cid} --from {_arg(held['from']['t'])}" + ("" if as_ == "copy" else f" --as {as_}")
+    if code == "busy" and cmd == "stream":
+        return f"nova stream {cid}"
     if code == "busy":
         return f"nova {cmd} {cid} " + " ".join(f"--{k} {_arg(values[k])}" for k in ("from", "to", "as")
                                                if values.get(k) is not None)
@@ -1999,8 +2041,80 @@ def cmd_samples(values, defaults, env, cams, as_json):
     return api.exit_code([reply])
 
 
+# ------------------------------------------------------------------ nova stream
+
+def stream_line(cid, reply):
+    """What `nova stream` says on standard error for a person: when it begins and when it ends."""
+    if not reply.get("ok"):
+        return failure_line(reply)
+    if "ended" in reply:
+        last = (reply.get("to") or {}).get("time") or "-"
+        return f"{cid}  stream ended ({reply['ended']}) after {reply['pictures']} pictures, the last of {last}: " \
+               f"{reply['message']}"
+    s = reply["start"]
+    lines = [f"{cid}  stream from {s['time']}  {reply['codec']} {reply['width']}x{reply['height']}  "
+             f"(a picture's t = {s['t']:.3f} + its timestamp)"]
+    return "\n".join(lines + [f"{cid}  ! {note}" for note in reply.get("notes") or []])
+
+
+def cmd_stream(values, defaults, env, cams, as_json):
+    """The camera's video on standard output (or where DOOR.video writes: nova serve), its first and last line
+    on standard error (or DOOR.emit)."""
+    import api
+    import relay
+    cid = values["camera"][0]
+    out = getattr(DOOR, "video", None)
+
+    def say(reply):
+        _put("stream", reply, as_json, lambda r: stream_line(cid, r))
+
+    if out is None:
+        out = sys.stdout.buffer
+        if out.isatty():
+            say(api.failure("bad_parameter", "nova stream writes video to standard output: give it to a program "
+                                             "(`nova stream ID | ffplay -`) or a file (`> ID.mkv`), not a terminal.",
+                            cid, hint=f"nova api stream"))
+            return 2
+    entry = _running().get(cid)
+    if not entry:
+        say(_not_running("stream", cid, values))
+        return 1
+    req = {"cmd": "stream"}
+    if values.get("from") is not None:
+        req["from"] = values["from"]
+    reply, f = control_stream(entry.get("control"), req)
+    if f is None:
+        reply = _from_camera("stream", cid, reply, values, STREAM_WAIT_S)
+        say(reply)
+        return api.exit_code([reply])
+    say({"ok": True, "camera": cid, "start": api.moment(reply["start"]),
+         **{k: reply[k] for k in ("codec", "width", "height", "notes")}})
+    end, pieces = None, 0
+    try:
+        for kind, body in relay.read_pieces(f):
+            if kind == "D":
+                out.write(body)
+                out.flush()
+                pieces += 1
+            else:
+                end = body
+    except (BrokenPipeError, ConnectionError, ValueError, OSError):
+        if out is getattr(sys.stdout, "buffer", None):
+            with contextlib.suppress(OSError, ValueError):     # (no "Broken pipe" from Python's exit flush)
+                os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0                                # whoever read it has gone: that is its end
+    finally:
+        f.close()
+    if end is None:
+        end = {"ended": "stopped", "message": "the camera's process ended", "to": None,
+               "pictures": max(0, pieces - 1)}                 # (the first piece is the header)
+    say({"ok": True, "camera": cid, "ended": end["ended"], "message": end["message"], "to": api.moment(end["to"]),
+         "pictures": end["pictures"]})
+    return 0
+
+
 API_COMMANDS = {"cameras": cmd_cameras, "events": cmd_events, "samples": cmd_samples, "look": cmd_look,
-                "clip": cmd_clip}
+                "clip": cmd_clip, "stream": cmd_stream}
 
 
 def api_command(cmd, tokens, config):

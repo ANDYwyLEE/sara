@@ -1,5 +1,5 @@
-"""`nova serve`: the five commands of api.py (`cameras`, `events`, `samples`, `look`, `clip`) over HTTP, for an
-agent on another machine.  The standard library alone (http.server), one thread per request: a clip that takes
+"""`nova serve`: the commands of api.py (`cameras`, `events`, `samples`, `look`, `clip`, `stream`) over HTTP, for
+an agent or a program on another machine.  The standard library alone (http.server), one thread per request: a clip that takes
 seconds holds its own thread, the other requests and the cameras go on.
 
 Nothing about these commands is written here: a query is read by api.parse_query (the table's rules, the same
@@ -45,7 +45,7 @@ NDJSON = "application/x-ndjson"
 USAGE = f"""\
 nova serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE]
 
-Answers nova cameras, events, samples, look and clip over HTTP for a program or an AI agent on another machine
+Answers nova cameras, events, samples, look, clip and stream over HTTP for a program or an AI agent on another machine
 (docs/agents.md, "Over HTTP"; the same page is GET {api.HTTP_PREFIX}/manual). Runs in the foreground; Ctrl-C ends it.
 
   --bind ADDRESS   the address to listen on (default 127.0.0.1: this computer alone; 0.0.0.0 every network)
@@ -253,6 +253,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         values, bad = api.parse_query(cmd, query, camera)
         if bad:
             return self.send_replies(cmd, [self.for_http(cmd, bad)])
+        if cmd == "stream":
+            return self.run_stream(values)
         follow = cmd == "events" and values.get("follow")
         lines, started = [], []
 
@@ -286,6 +288,63 @@ class Handler(http.server.BaseHTTPRequestHandler):
             cams.DOOR.emit = cams.DOOR.sleep = None
         if not follow:
             self.send_replies(cmd, lines)
+
+    def run_stream(self, values):
+        """`nova stream` over HTTP: the video as the body, chunked (HTTP/1.1; close-delimited for an HTTP/1.0
+        caller), the first line in the header X-Nova-Reply and the last in the trailer X-Nova-End.  A failure
+        before it begins is the usual JSON reply."""
+        chunked = self.request_version != "HTTP/1.0"
+        state = {"started": False, "failure": None, "end": None}
+
+        def emit(c, reply):
+            reply = self.for_http(c, reply)
+            if not reply.get("ok"):
+                state["failure"] = reply
+            elif "ended" in reply:
+                state["end"] = reply
+            else:
+                self.protocol_version = "HTTP/1.1" if chunked else "HTTP/1.0"
+                self.send_response(200)
+                self.send_header("Content-Type", "video/x-matroska")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Nova-Reply", json.dumps(reply))
+                self.send_header("Connection", "close")
+                if chunked:
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.send_header("Trailer", "X-Nova-End")
+                self.end_headers()
+                state["started"] = True
+
+        class Video:
+            def write(_, data):
+                try:
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data) if chunked else data)
+                except OSError:
+                    raise BrokenPipeError from None     # the caller left: nova stream ends its stream
+
+            def flush(_):
+                try:
+                    self.wfile.flush()
+                except OSError:
+                    raise BrokenPipeError from None
+
+            def isatty(_):
+                return False
+
+        cams.DOOR.emit, cams.DOOR.video = emit, Video()
+        try:
+            cams.answer("stream", values, self.server.config, True)
+        except SystemExit:
+            emit("stream", api.failure("failed", "nova serve cannot read its cameras.ini now; its owner sees why with "
+                                                 "`nova list`."))
+        finally:
+            cams.DOOR.emit = cams.DOOR.video = None
+        if not state["started"]:
+            return self.send_replies("stream", [state["failure"] or api.failure("failed", "the stream gave nothing.")])
+        if chunked:
+            trailer = f"X-Nova-End: {json.dumps(state['end'])}\r\n" if state["end"] else ""
+            with_suppressed(lambda: (self.wfile.write(f"0\r\n{trailer}\r\n".encode()), self.wfile.flush()))
+        self.close_connection = True
 
     # ------------------------------------------------------------------ what goes back
     def send_replies(self, cmd, replies):

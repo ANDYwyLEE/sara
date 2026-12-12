@@ -3,8 +3,9 @@
 API version 1. This page is printed by `nova api` and is the exact contract of these commands; `nova api COMMAND` (the same as `nova COMMAND --help`) prints one command's part, `nova api --json` the table it is made from. An agent on another machine asks the same over HTTP: each command line below is a GET request there ("Over HTTP" near the end, and this page is `GET /v1/manual`).
 
 Nova shows, records and remembers IP cameras on this computer. Each running camera keeps its last minutes of video
-in memory and writes down, as it happens, what moved, what was loud and when its connection went. These five
-commands ask about that; they only read, they never change a camera:
+in memory and writes down, as it happens, what moved, what was loud and when its connection went. These commands
+ask about that, and `stream` hands a program the video itself as it comes; they only read, they never change a
+camera:
 
 | command | what it gives |
 |---|---|
@@ -13,6 +14,7 @@ commands ask about that; they only read, they never change a camera:
 | `nova samples` | The raw numbers of every second: pictures, their bytes, the sound level. |
 | `nova look` | Pictures as JPEG: a still of now or of a moment memory or the recordings hold, a sheet of several moments, or a region in the camera's own pixels. |
 | `nova clip` | Video as MP4: a stretch of memory or of the recordings as it is, or made small to be read. |
+| `nova stream` | The camera's video live, its packets as they came, as a Matroska stream on standard output: for a program with its own decoder that watches every picture. |
 
 Nova records what happened and serves it. What a picture shows (a person, a fox, the light) is for the caller to
 judge: Nova's own rule only measures sizes and levels.
@@ -356,7 +358,7 @@ A sheet of the last minute.
 
 ```
 $ nova look gate --from -60s --tiles 4 --width 640 --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 11, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 10, "notes": []}
 ```
 
 A camera that does not run.
@@ -427,7 +429,7 @@ The last minute's key pictures, small.
 
 ```
 $ nova clip gate --from -60s --as keys --json
-{"ok": true, "camera": "gate", "path": "/home/me/.cache/nova/clips/gate-20261212-080000-000-keys.mp4", "source": "memory", "bytes": 25717, "as": "keys", "from": {"t": 1797062338.04, "time": "2026-12-12 07:58:58.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 62.0, "pictures": 32, "decoded": 31, "codec": "h264", "encoder": "libx264", "width": 640, "height": 360, "source_width": 640, "source_height": 360, "ms": 19, "notes": ["video only: a clip of memory has no sound"], "hint": null}
+{"ok": true, "camera": "gate", "path": "/home/me/.cache/nova/clips/gate-20261212-080000-000-keys.mp4", "source": "memory", "bytes": 25717, "as": "keys", "from": {"t": 1797062338.04, "time": "2026-12-12 07:58:58.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 62.0, "pictures": 32, "decoded": 31, "codec": "h264", "encoder": "libx264", "width": 640, "height": 360, "source_width": 640, "source_height": 360, "ms": 18, "notes": ["video only: a clip of memory has no sound"], "hint": null}
 ```
 
 The gate's event of the night (its `from` and `to`): memory no longer holds it, the recordings do.
@@ -436,6 +438,72 @@ The gate's event of the night (its `from` and `to`): memory no longer holds it, 
 $ nova clip gate --from 1797041600.04 --to 1797041605.94 --json
 {"ok": true, "camera": "gate", "path": "/home/me/.cache/nova/clips/gate-20261212-080000-000-copy.mp4", "source": "files", "bytes": 13356, "as": "copy", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "seconds": 6.0, "pictures": 60, "decoded": 0, "codec": "h264", "encoder": null, "width": 640, "height": 360, "source_width": 640, "source_height": 360, "ms": 2, "notes": [], "hint": null}
 ```
+
+## nova stream
+
+The camera's video live, its packets as they came, as a Matroska stream on standard output: for a program with its own decoder that watches every picture. Not for an agent's questions (`events`, `look`, `clip` answer those).
+
+```
+nova stream ID [--from WHEN] [--json]
+```
+
+Over HTTP: `GET /v1/cameras/{camera}/stream`, the options as query parameters.
+
+| option | values | default | meaning |
+|---|---|---|---|
+| ID | one id | required | The camera's id. |
+| `--from` | WHEN | `now` | It begins with the key picture at or before this moment that memory holds (`now`: the newest key picture, at most a key picture interval ago), sends what memory holds from there as fast as it is read, then goes on live. |
+| `--json` |  |  | One JSON object a line, as the reply tables say; without it short lines for a person. (command line alone) |
+
+**Reply.** The video on standard output, until the reader stops reading or the stream ends. On standard error one line when it begins and one when it ends (over HTTP: the header `X-Nova-Reply` and the trailer `X-Nova-End`). Besides `ok` and `camera`:
+
+| field | type | meaning |
+|---|---|---|
+| `start` | moment | The stream's time 0: when its first picture (a key picture) came. A picture's moment is `start.t` + its timestamp in seconds. In the first line. |
+| `codec` | string | The camera's video codec: h264, hevc, ... In the first line. |
+| `width` | integer | The camera's picture: its width. In the first line. |
+| `height` | integer | The camera's picture: its height. In the first line. |
+| `notes` | list of string | Where it begins later than asked (memory begins later); usually empty. In the first line. |
+| `ended` | string | Why it ended: fell_behind (the reader was more than 10 s behind), changed (the camera's video changed at a reconnect), stopped (the camera was stopped). In the last line. |
+| `message` | string | The same in a sentence. In the last line. |
+| `to` | moment or null | When its last picture came; null when it sent none. In the last line. |
+| `pictures` | integer | Pictures it sent. In the last line. |
+
+**Errors:** `unknown_camera`, `bad_parameter`, `not_running`, `no_pictures`, `busy`, `timeout`, `failed`.
+
+- Whatever FFmpeg opens can read it (`nova stream gate | ffplay -`, PyAV, OpenCV): a program opens it in place of the camera's address and keeps its code, and the camera keeps one connection, Nova's. One video track, nothing decoded or encoded: as many bits a second as the camera sends. "Reading a stream" below has a program.
+- **Times**: a timestamp is milliseconds from the start (time base 1/1000). A picture's moment, when its packet came to Nova, is t = START_T + its timestamp: the moment `look --at t` shows. START_T is `start.t`, written in the stream as the Matroska tag `START_T` (seconds since 1970) and as its date (`creation_time`), both in whole milliseconds. A hole in the camera's stream (it reconnected) is a hole in the timestamps.
+- **Ends**: across a reconnect of the camera the stream waits and goes on with the camera's next key picture when its video is the same, and ends with `changed` when it is not. A reader more than 10 s behind the camera (beyond where it asked to begin) ends with `fell_behind`: the camera never waits for a reader (one that takes nothing for 30 s is cut off without its last line). `stopped`: the camera was stopped. After any end a reader opens it again. Exit 0 (also when the reader stops reading).
+- Four streams per camera at once (one more: `busy`). On the camera's own computer it adds about 1 ms between a packet's arrival and the reader, through a pipe and over HTTP alike; a reader costs the camera's process 0.25 % of a core at 1080p and 10 pictures a second, 0.6 % at 2160p and 25.
+
+The last ten seconds and then live, into a file; the lines are standard error. Here the camera was stopped after them.
+
+```
+$ nova stream gate --from -10s --json > gate.mkv
+{"ok": true, "camera": "gate", "start": {"t": 1797062388.04, "time": "2026-12-12 07:59:48.0"}, "codec": "h264", "width": 640, "height": 360, "notes": []}
+{"ok": true, "camera": "gate", "ended": "stopped", "message": "the camera was stopped (its owner starts it again)", "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "pictures": 120}
+```
+
+## Reading a stream
+
+A program reads `nova stream` as it would read a camera, here with PyAV (FFmpeg for Python); `t` is when each
+picture came to Nova, a WHEN that `look`, `clip` and `events` take:
+
+```python
+import subprocess, av
+p = subprocess.Popen(["nova", "stream", "gate"], stdout=subprocess.PIPE, bufsize=0)  # bufsize=0: no wait
+with av.open(p.stdout, format="matroska") as c:
+    start = float(c.metadata["START_T"])
+    v = c.streams.video[0]
+    for frame in c.decode(v):
+        t = start + float(frame.pts * v.time_base)
+        picture = frame.to_ndarray(format="bgr24")      # rows of pixels, for a model
+```
+
+`bufsize=0` matters: a buffered pipe hands FFmpeg 32 kB at a time, a camera at 10 pictures a second 0.3 s late.
+Over HTTP: `av.open(f"{NOVA}/v1/cameras/gate/stream", options={"headers": f"Authorization: Bearer {TOKEN}\r\n"})`.
+When the stream ends (the last line says why), open it again. Decode every picture or skip some, but read on: a
+reader 10 s behind is dropped.
 
 ## Being woken
 
@@ -450,7 +518,7 @@ then. Over HTTP the same is `GET /v1/events?wait=S`: the request is held until t
 
 ## Over HTTP
 
-`nova serve`, started by the computer's owner, answers the same five commands over HTTP: an agent on another
+`nova serve`, started by the computer's owner, answers the same commands over HTTP: an agent on another
 machine needs the server's address, its token and an HTTP client such as curl. Below, `$NOVA` is the address the
 owner gave (`http://127.0.0.1:8600` on the computer itself) and `$TOKEN` the token.
 
@@ -461,6 +529,7 @@ owner gave (`http://127.0.0.1:8600` on the computer itself) and `$TOKEN` the tok
 | `GET /v1/cameras/{camera}/samples` | `nova samples` |
 | `GET /v1/cameras/{camera}/look` | `nova look` |
 | `GET /v1/cameras/{camera}/clip` | `nova clip` |
+| `GET /v1/cameras/{camera}/stream` | `nova stream` |
 | `GET /v1/files/NAME` | the JPEG or MP4 a reply's `url` names |
 | `GET /v1` | `nova api --json`: the table this page is made from |
 | `GET /v1/manual` | this page |
@@ -478,6 +547,10 @@ owner gave (`http://127.0.0.1:8600` on the computer itself) and `$TOKEN` the tok
   the file.
 - `wait=S` holds the request until the first new record, or a `timeout` reply after S s; `follow=1` sends each new
   record as a line while the connection stays open (`curl -sN`).
+- `stream` answers with the video itself (`video/x-matroska`, chunked, until the caller leaves); its first line is
+  the header `X-Nova-Reply`, its last the trailer `X-Nova-End` (a failure before it begins is a JSON reply, as
+  always). FFmpeg reads it as it is:
+  `ffplay -headers "Authorization: Bearer $TOKEN"$'\r\n' "$NOVA/v1/cameras/gate/stream"`.
 
 `nova events gate --from 02:00 --to 03:00 --json` over HTTP.
 
@@ -490,7 +563,7 @@ A sheet of the last minute: its `url` is the JPEG.
 
 ```
 $ curl -s -H "Authorization: Bearer $TOKEN" "$NOVA/v1/cameras/gate/look?from=-60s&tiles=4&width=640"
-{"ok": true, "camera": "gate", "url": "/v1/files/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 63, "notes": []}
+{"ok": true, "camera": "gate", "url": "/v1/files/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 13, "notes": []}
 ```
 
 The JPEG itself, with the same token.
@@ -516,6 +589,13 @@ $ curl -s -H "Authorization: Bearer $TOKEN" "$NOVA/v1/events?camera=gate&wait=1"
 (HTTP 504)
 ```
 
+The stream: the video itself (here the camera was stopped after ten seconds of it); its first line came in the header `X-Nova-Reply`.
+
+```
+$ curl -s -H "Authorization: Bearer $TOKEN" -o gate.mkv "$NOVA/v1/cameras/gate/stream?from=-10s"
+(HTTP 200, video/x-matroska, into gate.mkv)
+```
+
 Without the token.
 
 ```
@@ -533,6 +613,8 @@ $ curl -s "$NOVA/v1/cameras"
 - One clip at a time per camera; a clip is one connection or one recording's file, 15 min at most; only a copy of
   the recordings has sound.
 - These commands never start, stop or change a camera, and no reply carries a camera's address or password.
+- `stream` is live from memory on: it begins at most as far back as memory holds, four at a time per camera, video
+  alone; not yet on Windows.
 - Files Nova writes without `-o`/`--dir` are removed by it: stills after an hour, clips after a day.
 - `nova serve` answers 32 requests at a time (a held `wait` or `follow` counts); one more is told `busy`.
 

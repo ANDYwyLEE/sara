@@ -139,6 +139,8 @@ class Recent:
         self._asked = threading.Lock()  # one still at a time: a wall asked about all at once decodes on few cores
         self._clipping = threading.Lock()   # one clip at a time (stills go on beside it)
         self._clip_what = None              # (what is being made, when it was begun) while a clip is
+        from relay import Relay
+        self.relay = Relay(self)            # `nova stream`: the readers of these packets as they come
 
     # ------------------------------------------------------------------ the decoder's thread
     def begin(self, stream):
@@ -175,6 +177,8 @@ class Recent:
             self._bytes += len(data)
             if kept.key:
                 self._last_key = kept
+            if self.relay.readers:
+                self.relay.hand(kept, t)    # into each reader's queue: nothing here waits for a reader
             floor, short = t - self.seconds, False
             while len(q) > 1:
                 head = q[0]

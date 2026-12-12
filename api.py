@@ -1,6 +1,6 @@
 """The contract of the commands a program or an AI agent uses: `nova cameras`, `nova events`, `nova samples`,
-`nova look` and `nova clip`.  One table, and everything that reads it is made from it: the launcher's parsing of
-these commands (and the HTTP server's reading of a query: the same function), `nova api` (the manual,
+`nova look`, `nova clip` and `nova stream`.  One table, and everything that reads it is made from it: the
+launcher's parsing of these commands (and the HTTP server's reading of a query: the same function), `nova api` (the manual,
 docs/agents.md), `nova api COMMAND` and `nova COMMAND --help`, `nova api --json` (the table itself) and
 `nova api --openapi`.  Nothing about these commands is written a second time by hand: a new option, reply
 field or error goes into this table, and the tests find one that does not.
@@ -29,7 +29,12 @@ def stamp(t):
 
 def moment(t):
     """A moment in a reply: {"t": seconds since 1970, "time": its local text}; None stays None."""
-    return None if t is None else {"t": round(float(t), 3), "time": stamp(t)}
+    if t is None:
+        return None
+    # rounded up to the millisecond: given back as a WHEN it is never before the moment (`look --at` would show
+    # the picture before), and `time` is the text of that same number
+    t = math.ceil(float(t) * 1000 - 0.001) / 1000
+    return {"t": t, "time": stamp(t)}
 
 
 # ---------------------------------------------------------------------- the table's pieces
@@ -199,6 +204,7 @@ SOURCE_W = F("source_width", "integer", "The camera's picture: its width.")
 SOURCE_H = F("source_height", "integer", "The camera's picture: its height.")
 DECODED = F("decoded", "integer", "Pictures decoded to make it (the cost; 0 for a copy).")
 SEARCHED = "a search (not the lines of --follow and --wait)"
+FIRST_LINE, LAST_LINE = "the line when it begins", "the line when it ends"     # a stream's two lines
 
 MOMENT = [F("t", "number", "Seconds since 1970."), F("time", "string", "The same moment as local text, "
                                                                        "YYYY-MM-DD HH:MM:SS.d.")]
@@ -475,9 +481,67 @@ COMMANDS = {
                                                                               "(its `from` and `to`): memory no "
                                                                               "longer holds it, the recordings do.")],
     },
+    "stream": {
+        "summary": "The camera's video live, its packets as they came, as a Matroska stream on standard output: for "
+                   "a program with its own decoder that watches every picture. Not for an agent's questions "
+                   "(`events`, `look`, `clip` answer those).",
+        "http": ("GET", "/cameras/{camera}/stream"),
+        "params": [
+            ID_ONE,
+            FROM.but(default="now", meaning="It begins with the key picture at or before this moment that memory "
+                                            "holds (`now`: the newest key picture, at most a key picture interval "
+                                            "ago), sends what memory holds from there as fast as it is read, then "
+                                            "goes on live."),
+            JSON,
+        ],
+        "rules": [],
+        "reply": "The video on standard output, until the reader stops reading or the stream ends. On standard error "
+                 "one line when it begins and one when it ends (over HTTP: the header `X-Nova-Reply` and the "
+                 "trailer `X-Nova-End`).",
+        "fields": [
+            OK, CAMERA,
+            F("start", "moment", "The stream's time 0: when its first picture (a key picture) came. A picture's "
+                                 "moment is `start.t` + its timestamp in seconds.", when=FIRST_LINE),
+            F("codec", "string", "The camera's video codec: h264, hevc, ...", when=FIRST_LINE),
+            F("width", "integer", "The camera's picture: its width.", when=FIRST_LINE),
+            F("height", "integer", "The camera's picture: its height.", when=FIRST_LINE),
+            F("notes", "list of string", "Where it begins later than asked (memory begins later); usually empty.",
+              when=FIRST_LINE),
+            F("ended", "string", "Why it ended: fell_behind (the reader was more than 10 s behind), changed (the "
+                                 "camera's video changed at a reconnect), stopped (the camera was stopped).",
+              when=LAST_LINE),
+            F("message", "string", "The same in a sentence.", when=LAST_LINE),
+            F("to", "moment", "When its last picture came; null when it sent none.", when=LAST_LINE, null=True),
+            F("pictures", "integer", "Pictures it sent.", when=LAST_LINE),
+        ],
+        "errors": ["unknown_camera", "bad_parameter", "not_running", "no_pictures", "busy", "timeout", "failed"],
+        "notes": [
+            "Whatever FFmpeg opens can read it (`nova stream gate | ffplay -`, PyAV, OpenCV): a program opens it in "
+            "place of the camera's address and keeps its code, and the camera keeps one connection, Nova's. One "
+            "video track, nothing decoded or encoded: as many bits a second as the camera sends. \"Reading a "
+            "stream\" below has a program.",
+            "**Times**: a timestamp is milliseconds from the start (time base 1/1000). A picture's moment, when its "
+            "packet came to Nova, is t = START_T + its timestamp: the moment `look --at t` shows. START_T is "
+            "`start.t`, written in the stream as the Matroska tag `START_T` (seconds since 1970) and as its date "
+            "(`creation_time`), both in whole milliseconds. A hole in the camera's stream (it reconnected) is a "
+            "hole in the timestamps.",
+            "**Ends**: across a reconnect of the camera the stream waits and goes on with the camera's next key "
+            "picture when its video is the same, and ends with `changed` when it is not. A reader more than 10 s "
+            "behind the camera (beyond where it asked to begin) ends with `fell_behind`: the camera never waits "
+            "for a reader (one that takes nothing for 30 s is cut off without its last line). `stopped`: the "
+            "camera was stopped. After any end a reader opens it again. Exit 0 (also when the reader stops "
+            "reading).",
+            "Four streams per camera at once (one more: `busy`). On the camera's own computer it adds about 1 ms "
+            "between a packet's arrival and the reader, through a pipe and over HTTP alike; a reader costs the "
+            "camera's process 0.25 % of a core at 1080p and 10 pictures a second, 0.6 % at 2160p and 25.",
+        ],
+        "examples": [("gate --from -10s --json > gate.mkv", "The last ten seconds and then live, into a file; the "
+                                                             "lines are standard error. Here the camera was stopped "
+                                                             "after them.")],
+    },
 }
 
-ORDER = ("cameras", "events", "samples", "look", "clip")
+ORDER = ("cameras", "events", "samples", "look", "clip", "stream")
 
 
 # ---------------------------------------------------------------------- reading a request
@@ -801,8 +865,9 @@ def _event_has(field, rec):
     return False
 
 
-def check_fields(obj, fields, where="reply", event=False, searched=True, http=False):
-    """What is wrong with an object by its fields: one that is not in the table, one that is missing, a type."""
+def check_fields(obj, fields, where="reply", event=False, searched=True, http=False, line=None):
+    """What is wrong with an object by its fields: one that is not in the table, one that is missing, a type.
+    `line`: FIRST_LINE or LAST_LINE of a stream."""
     problems = [f"{where}.{k} is not in the table" for k in obj if k not in {f.name for f in fields}]
     for f in fields:
         if event:
@@ -811,6 +876,8 @@ def check_fields(obj, fields, where="reply", event=False, searched=True, http=Fa
             expected = http == (f.door == "http")
         elif f.when == SEARCHED:
             expected = searched
+        elif f.when in (FIRST_LINE, LAST_LINE):
+            expected = line == f.when
         else:
             expected = None if f.optional else True
         if f.name not in obj:
@@ -833,7 +900,8 @@ def check_reply(cmd, reply, searched=True, http=False):
         if reply.get("error") not in COMMANDS[cmd]["errors"] + (list(HTTP_ERRORS) if http else []):
             problems.append(f"error {reply.get('error')!r} is not one of nova {cmd}'s errors")
         return problems
-    return check_fields(reply, COMMANDS[cmd]["fields"], searched=searched, http=http)
+    line = (LAST_LINE if "ended" in reply else FIRST_LINE) if cmd == "stream" else None
+    return check_fields(reply, COMMANDS[cmd]["fields"], searched=searched, http=http, line=line)
 
 
 # ---------------------------------------------------------------------- the table as JSON
@@ -904,9 +972,9 @@ def usage(indent=2, width=118):
         out.append(line.rstrip())
         out += textwrap.wrap(COMMANDS[c]["summary"].split(". ")[0].rstrip(".") + ".", width,
                              initial_indent=" " * (indent + 12), subsequent_indent=" " * (indent + 12))
-    out.append(" " * indent + "nova api [COMMAND] [--json | --openapi]  these five commands' manual, for programs "
+    out.append(" " * indent + "nova api [COMMAND] [--json | --openapi]  these commands' manual, for programs "
                               "and AI agents (docs/agents.md)")
-    out.append(" " * indent + "nova serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE]  the five over HTTP, "
+    out.append(" " * indent + "nova serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE]  the same over HTTP, "
                               "for an agent elsewhere")
     return "\n".join(out)
 
@@ -932,7 +1000,8 @@ def _field_rows(fields, kinds=False):
     rows = [head, "|---|---|---|" if not kinds else "|---|---|---|---|"]
     for f in fields:
         t = f.type + (" or null" if f.null else "")
-        extra = " In a search." if f.when == SEARCHED else ""
+        extra = {SEARCHED: " In a search.", FIRST_LINE: " In the first line.", LAST_LINE: " In the last line."
+                 }.get(f.when, "")
         if kinds:
             rows.append(f"| `{f.name}` | {t} | {f.kinds or 'all'} | {_md(f.meaning)}{extra} |")
         else:
@@ -962,7 +1031,7 @@ def command_text(cmd, level=2):
         o = example_output(cmd, args)
         out += [f"{why}", "", "```", f"$ nova {cmd} {args}".rstrip()]
         if o is not None:
-            out += o["stdout"].rstrip("\n").splitlines()
+            out += o.get("stdout", o.get("stderr", "")).rstrip("\n").splitlines()
             if o["exit"]:
                 out.append(f"(exit {o['exit']})")
         out += ["```", ""]
@@ -971,8 +1040,9 @@ def command_text(cmd, level=2):
 
 INTRO = """\
 Nova shows, records and remembers IP cameras on this computer. Each running camera keeps its last minutes of video
-in memory and writes down, as it happens, what moved, what was loud and when its connection went. These five
-commands ask about that; they only read, they never change a camera:
+in memory and writes down, as it happens, what moved, what was loud and when its connection went. These commands
+ask about that, and `stream` hands a program the video itself as it comes; they only read, they never change a
+camera:
 
 | command | what it gives |
 |---|---|
@@ -1029,13 +1099,15 @@ LIMITS = """\
 - One clip at a time per camera; a clip is one connection or one recording's file, 15 min at most; only a copy of
   the recordings has sound.
 - These commands never start, stop or change a camera, and no reply carries a camera's address or password.
+- `stream` is live from memory on: it begins at most as far back as memory holds, four at a time per camera, video
+  alone; not yet on Windows.
 - Files Nova writes without `-o`/`--dir` are removed by it: stills after an hour, clips after a day.
 - `nova serve` answers {at_once} requests at a time (a held `wait` or `follow` counts); one more is told `busy`."""
 
 HTTP_TEXT = """\
 ## Over HTTP
 
-`nova serve`, started by the computer's owner, answers the same five commands over HTTP: an agent on another
+`nova serve`, started by the computer's owner, answers the same commands over HTTP: an agent on another
 machine needs the server's address, its token and an HTTP client such as curl. Below, `$NOVA` is the address the
 owner gave (`http://127.0.0.1:{port}` on the computer itself) and `$TOKEN` the token.
 
@@ -1054,7 +1126,33 @@ owner gave (`http://127.0.0.1:{port}` on the computer itself) and `$TOKEN` the t
   table above; `(HTTP 404)` under an example). `{files}NAME` serves only names a reply gave, while Nova keeps
   the file.
 - `wait=S` holds the request until the first new record, or a `timeout` reply after S s; `follow=1` sends each new
-  record as a line while the connection stays open (`curl -sN`)."""
+  record as a line while the connection stays open (`curl -sN`).
+- `stream` answers with the video itself (`video/x-matroska`, chunked, until the caller leaves); its first line is
+  the header `X-Nova-Reply`, its last the trailer `X-Nova-End` (a failure before it begins is a JSON reply, as
+  always). FFmpeg reads it as it is:
+  `ffplay -headers "Authorization: Bearer $TOKEN"$'\\r\\n' "$NOVA/v1/cameras/gate/stream"`."""
+
+STREAM_TEXT = """\
+## Reading a stream
+
+A program reads `nova stream` as it would read a camera, here with PyAV (FFmpeg for Python); `t` is when each
+picture came to Nova, a WHEN that `look`, `clip` and `events` take:
+
+```python
+import subprocess, av
+p = subprocess.Popen(["nova", "stream", "gate"], stdout=subprocess.PIPE, bufsize=0)  # bufsize=0: no wait
+with av.open(p.stdout, format="matroska") as c:
+    start = float(c.metadata["START_T"])
+    v = c.streams.video[0]
+    for frame in c.decode(v):
+        t = start + float(frame.pts * v.time_base)
+        picture = frame.to_ndarray(format="bgr24")      # rows of pixels, for a model
+```
+
+`bufsize=0` matters: a buffered pipe hands FFmpeg 32 kB at a time, a camera at 10 pictures a second 0.3 s late.
+Over HTTP: `av.open(f"{NOVA}/v1/cameras/gate/stream", options={"headers": f"Authorization: Bearer {TOKEN}\\r\\n"})`.
+When the stream ends (the last line says why), open it again. Decode every picture or skip some, but read on: a
+reader 10 s behind is dropped."""
 
 
 def manual():
@@ -1083,7 +1181,7 @@ def manual():
     out += [WAY, ""]
     for c in ORDER:
         out.append(command_text(c))
-    out += [WOKEN, "", http_text(), "", LIMITS.format(at_once=HTTP_AT_ONCE), "",
+    out += [STREAM_TEXT, "", WOKEN, "", http_text(), "", LIMITS.format(at_once=HTTP_AT_ONCE), "",
             "## Version", "",
             f"`api: {API}`. Fields and options are added without changing it; one that is renamed or removed "
             f"raises it.", ""]
@@ -1101,6 +1199,9 @@ HTTP_EXAMPLES = [
     ("/v1/cameras/yard/clip?from=02:13:20&to=02:13:26", "A failure: the status says it too, and `hint` is the "
                                                          "request that would work.", ""),
     ("/v1/events?camera=gate&wait=1", "Waiting to be woken: nothing new came within the second.", ""),
+    ("/v1/cameras/gate/stream?from=-10s", "The stream: the video itself (here the camera was stopped after ten "
+                                          "seconds of it); its first line came in the header `X-Nova-Reply`.",
+     "-o gate.mkv"),
     ("/v1/cameras", "Without the token.", "no token"),
 ]
 
@@ -1209,6 +1310,12 @@ def openapi():
             # several cameras: a line of one that gave nothing is a failure in a reply that is 200
             reply = {"anyOf": [reply, {"$ref": "#/components/schemas/failure"}]}
         responses = {"200": {"description": spec["reply"], "content": {"application/x-ndjson": {"schema": reply}}}}
+        if c == "stream":
+            # the video itself; its first line in a header, its last in a trailer of the chunked reply
+            lines = {h: {"description": f"The {w} (JSON, one line).", "schema": {"type": "string"}}
+                     for h, w in (("X-Nova-Reply", FIRST_LINE), ("X-Nova-End", LAST_LINE))}
+            responses = {"200": {"description": spec["reply"], "headers": lines,
+                                 "content": {"video/x-matroska": {}}}}
         responses.update(_failures(list(spec["errors"]) + [e for e in HTTP_ERRORS if e not in spec["errors"]]))
         paths[HTTP_PREFIX + path] = {method.lower(): {
             "operationId": c, "summary": spec["summary"], "description": " ".join(spec["notes"]),
@@ -1258,8 +1365,9 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                      '"2026-12-12 07:59:58.0"}], "columns": 2, '
                                                                      '"source_width": 640, "source_height": 360, '
                                                                      '"region": "0,0,1,1", "age_seconds": 2.0, '
-                                                                     '"decoded": 4, "ms": 63, "notes": []}\n',
+                                                                     '"decoded": 4, "ms": 13, "notes": []}\n',
                                                            'type': 'application/x-ndjson'},
+ 'GET /v1/cameras/gate/stream?from=-10s': {'status': 200, 'stdout': '', 'type': 'video/x-matroska'},
  'GET /v1/cameras/yard/clip?from=02:13:20&to=02:13:26': {'status': 404,
                                                          'stdout': '{"ok": false, "camera": "yard", "error": '
                                                                    '"not_held", "message": "nothing in memory from '
@@ -1329,7 +1437,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                       '07:59:59.9"}, "seconds": 62.0, "pictures": 32, "decoded": '
                                                       '31, "codec": "h264", "encoder": "libx264", "width": 640, '
                                                       '"height": 360, "source_width": 640, "source_height": 360, '
-                                                      '"ms": 19, "notes": ["video only: a clip of memory has no '
+                                                      '"ms": 18, "notes": ["video only: a clip of memory has no '
                                                       'sound"], "hint": null}\n'},
  'clip gate --from 1797041600.04 --to 1797041605.94 --json': {'exit': 0,
                                                               'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -1376,7 +1484,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                   '1797062398.04, "time": "2026-12-12 '
                                                                   '07:59:58.0"}], "columns": 2, "source_width": '
                                                                   '640, "source_height": 360, "region": "0,0,1,1", '
-                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 11, '
+                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 10, '
                                                                   '"notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -1420,7 +1528,16 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                           '07:19:39.0        10          0         2078   -50.1\n'
                                                           '07:19:40.0        10       9000         2006   -20.3\n'
                                                           '07:19:41.0        10          0         2194   -20.3\n'
-                                                          '07:19:42.0        10       9000         1907   -50.2\n'}}
+                                                          '07:19:42.0        10       9000         1907   -50.2\n'},
+ 'stream gate --from -10s --json > gate.mkv': {'exit': 0,
+                                               'stderr': '{"ok": true, "camera": "gate", "start": {"t": '
+                                                         '1797062388.04, "time": "2026-12-12 07:59:48.0"}, '
+                                                         '"codec": "h264", "width": 640, "height": 360, "notes": '
+                                                         '[]}\n'
+                                                         '{"ok": true, "camera": "gate", "ended": "stopped", '
+                                                         '"message": "the camera was stopped (its owner starts it '
+                                                         'again)", "to": {"t": 1797062399.94, "time": "2026-12-12 '
+                                                         '07:59:59.9"}, "pictures": 120}\n'}}
 # </examples>
 
 

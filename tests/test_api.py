@@ -1,4 +1,5 @@
-"""api.py: the one table of `nova cameras`, `nova events`, `nova samples`, `nova look` and `nova clip`, and that
+"""api.py: the one table of `nova cameras`, `nova events`, `nova samples`, `nova look`, `nova clip` and `nova stream`,
+and that
 everything an agent reads agrees with it: the parsing, the replies, the examples, docs/agents.md, the speed."""
 import ast
 import glob
@@ -16,7 +17,7 @@ import api
 import cams
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FIVE = ("cameras", "events", "samples", "look", "clip")
+FIVE = ("cameras", "events", "samples", "look", "clip", "stream")     # (the five that answer, and the stream)
 
 
 @pytest.fixture(scope="module")
@@ -26,7 +27,8 @@ def world(tmp_path_factory):
 
 
 def replies(out):
-    return [json.loads(line) for line in out["stdout"].splitlines() if line.strip()]
+    """The JSON lines a command printed (nova stream's on standard error: its standard output is the video)."""
+    return [json.loads(line) for line in out.get("stdout", out.get("stderr", "")).splitlines() if line.strip()]
 
 
 # ---------------------------------------------------------------- (1) the parsing comes from the table
@@ -35,8 +37,8 @@ def test_the_five_commands_read_no_option_outside_the_table():
     """An option parsed by hand in the launcher (take_option, `"--x" in tokens`) would be one the manual does not
     have: the launcher's code of these commands names no option, it asks api.parse_cli."""
     tree = ast.parse(open(os.path.join(ROOT, "cams.py"), encoding="utf-8").read())
-    funcs = {"cmd_cameras", "cmd_events", "cmd_samples", "cmd_look", "cmd_clip", "api_command", "look_request",
-             "clip_request"}
+    funcs = {"cmd_cameras", "cmd_events", "cmd_samples", "cmd_look", "cmd_clip", "cmd_stream", "api_command",
+             "look_request", "clip_request"}
     found = []
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name in funcs:
@@ -158,6 +160,9 @@ ERROR_CASES = {
     "clip": ["clip nobody --from -1m", "clip gate", "clip porch --from -1m", "clip gate --from 01:00 --to 01:01",
              "clip door --from -1m", "clip lane --from -1m", "clip gate --from -10s --busy",
              "clip gate --from -10s --failed"],
+    "stream": ["stream nobody > x.mkv", "stream gate --to -1s > x.mkv", "stream gate yard > x.mkv",
+               "stream porch > x.mkv", "stream door > x.mkv", "stream lane > x.mkv", "stream gate --busy > x.mkv",
+               "stream gate --failed > x.mkv"],
 }
 SUCCESS_CASES = {
     "cameras": ["cameras", "cameras gate porch"],
@@ -165,25 +170,36 @@ SUCCESS_CASES = {
     "samples": ["samples gate --from 02:13:00 --to 02:14:00", "samples yard --from -10s"],
     "look": ["look gate yard", "look gate --at -30s --zoom 0.25,0.25,0.5,0.5", "look gate yard --from -60s --tiles 9"],
     "clip": ["clip gate --from -20s", "clip gate --from -20s --as video --fps 2 --width 320", "clip yard --from -1m --as keys"],
+    "stream": ["stream gate > x.mkv", "stream yard --from -30s > x.mkv", "stream gate --from 01:00 > x.mkv"],
 }
 
 
+def with_json(line):
+    """`line --json`, before a `> FILE` of nova stream."""
+    words, _, target = line.partition(" > ")
+    return f"{words} --json" + (f" > {target}" if target else "")
+
+
 def _run(world, line):
-    """`line --json` in the world; --failed and --busy are this test's: the camera fails or is making a clip."""
+    """`line --json` in the world; --failed and --busy are this test's: the camera fails or is making a clip (or
+    has all the streams it gives)."""
+    import relay
     gate = world.servers["gate"].core.vid_worker.recent
     failing, busy = " --failed" in line, " --busy" in line
     line = line.replace(" --failed", "").replace(" --busy", "")
-    saved = gate.look, gate.clip
+    saved = gate.look, gate.clip, relay.header
     if failing:
-        gate.look = gate.clip = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("the disk caught fire"))
+        gate.look = gate.clip = relay.header = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("the disk caught fire"))
     if busy:
         gate._clipping.acquire()
+        gate.relay.readers += [relay._Reader(gate.relay, None, 1.0) for _ in range(relay.READERS)]
     try:
-        return world.run(line + " --json")
+        return world.run(with_json(line))
     finally:
-        gate.look, gate.clip = saved
+        gate.look, gate.clip, relay.header = saved
         if busy:
             gate._clipping.release()
+            gate.relay.readers.clear()
 
 
 @pytest.mark.parametrize("cmd", FIVE)
@@ -247,11 +263,12 @@ def test_no_reply_carries_a_camera_s_address_password_or_options(world):
         assert SECRET not in out and "192.0.2." not in out and "rtsp" not in out and "rtmp" not in out, line
 
     lines = [line for c in FIVE for line in SUCCESS_CASES[c] + ERROR_CASES[c] if "--wait" not in line]
-    for line in lines + ["cameras", "events --from 00:00", "look gate"]:
-        out = _run(world, line)["stdout"] if "--" in line or line.startswith("look") else world.run(line)["stdout"]
-        clean(out, line)
+    for line in lines + ["cameras", "events --from 00:00", "look gate", "stream gate > x.mkv"]:
+        out = _run(world, line) if "--" in line or line.startswith(("look", "stream")) else world.run(line)
+        clean(out.get("stdout", out.get("stderr")), line)
     with world.serving():
         for line in lines:
+            line = line.partition(" > ")[0]
             request = api.http_request(line.split()[0], line.replace(" --failed", "").replace(" --busy", "").split()[1:])
             if request:
                 clean(world.get(request[4:])["stdout"], request)
@@ -321,7 +338,8 @@ def test_every_example_in_the_manual_is_what_nova_prints(tmp_path):
                 assert stored is not None, f"no output for `nova {cmd} {args}`: run python docs/gen_api.py --examples"
                 got = w.run(f"{cmd} {args}")
                 assert got["exit"] == stored["exit"], args
-                assert _masked(cmd, got["stdout"]) == _masked(cmd, stored["stdout"]), f"nova {cmd} {args}"
+                said = "stdout" if "stdout" in stored else "stderr"     # (nova stream's lines: standard error)
+                assert _masked(cmd, got[said]) == _masked(cmd, stored[said]), f"nova {cmd} {args}"
         assert set(api.EXAMPLES) == ({f"{c} {a}".strip() for c in FIVE for a, _ in api.COMMANDS[c]["examples"]}
                                      | {f"GET {path}" for path, _, _ in api.HTTP_EXAMPLES})
     finally:
@@ -340,7 +358,7 @@ def test_docs_agents_md_is_what_nova_api_prints():
     r = subprocess.run([sys.executable, os.path.join(ROOT, "docs", "gen_api.py"), "--check"], capture_output=True,
                        text=True)
     assert r.returncode == 0, r.stderr
-    assert len(page.splitlines()) < 560                     # read whole by a model that starts from nothing
+    assert len(page.splitlines()) < 640                     # read whole by a model that starts from nothing
 
 
 def test_the_user_guide_points_to_the_contract_and_lists_no_reply_fields_of_its_own():
@@ -354,7 +372,8 @@ def test_the_user_guide_points_to_the_contract_and_lists_no_reply_fields_of_its_
 
 def test_the_launcher_answers_these_commands_without_qt_or_pyav(tmp_path):
     """`nova api`, `nova cameras`, `nova events` (files and a camera's memory) and the launcher's side of
-    `nova look` and `nova clip` import neither PySide6 nor av nor numpy: a model waits for each of them."""
+    `nova look`, `nova clip` and `nova stream` import neither PySide6 nor av nor numpy: a model waits for each of
+    them (and a stream's launcher only copies bytes: the camera's process makes the stream)."""
     ini = tmp_path / "cameras.ini"
     ev = tmp_path / "events" / "gate"
     ev.mkdir(parents=True)
@@ -376,8 +395,10 @@ def test_the_launcher_answers_these_commands_without_qt_or_pyav(tmp_path):
         cams.read_pids = lambda: {{"gate": {{"pid": 1, "control": "g"}}, "yard": {{"pid": 2, "control": "y"}}}}
         cams.alive = lambda pid: True
         cams.control = control
+        cams.control_stream = lambda address, request, timeout=1.0: (None, None)
         for words in (["api"], ["api", "--openapi"], ["cameras", "--json"], ["events", "--from", "1797000000"],
-                      ["look", "--json"], ["clip", "gate", "--from", "-1m", "--json"], ["samples", "yard"]):
+                      ["look", "--json"], ["clip", "gate", "--from", "-1m", "--json"], ["samples", "yard"],
+                      ["stream", "gate"]):
             cams.main(["-c", {str(ini)!r}] + words)
         heavy = [m for m in ("PySide6", "av", "numpy") if m in sys.modules]
         print("HEAVY", heavy, file=sys.stderr)
