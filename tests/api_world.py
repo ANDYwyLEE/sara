@@ -1,0 +1,208 @@
+"""Cameras made up for the API's examples and its tests (api.py, docs/gen_api.py --examples, test_api.py).
+
+Three cameras on a clock that stands at 2026-12-12 08:00:00 UTC:
+  gate   runs, keeps 2 min in memory (H.264 640x360, 10 pictures a second, a key picture every 2 s) and writes
+         its events to disk: last night something moved at 02:13:20 for 6 s, its connection went at 03:40:00 for
+         12 s, and at 07:59:10 something moved again
+  yard   runs, keeps 2 min in memory, writes nothing to disk (its events come from its memory: a sound at 07:19:40)
+  porch  is configured and does not run
+and, with `extra=True`, two more for the errors: `door` runs and has had no picture yet, `lane` runs and does not
+answer.  The replies are the real code's: the launcher (cams.main) asks each camera's real control server
+(control.ControlServer.handle) over a stand-in for the socket that sends JSON there and back.  Every camera's
+cameras.ini line has a password and a stream key in it, which no reply may carry."""
+import contextlib
+import io
+import json
+import os
+import random
+import shlex
+import time
+from fractions import Fraction
+
+NOW = 1_797_062_400.0           # 2026-12-12 08:00:00 UTC
+SECRET = "s3cret-Pa55"          # in every URL and opts line of the world's cameras.ini
+FPS, GOP = 10, 20
+SIZE = (640, 360)
+HELD_S = 120.0
+
+
+def _gop_packets():
+    """One closed group of pictures (a key picture and 19 others) of a still scene with a small moving mark,
+    encoded once: [(bytes, key)]."""
+    import av
+    import numpy as np
+    buf = io.BytesIO()
+    with av.open(buf, "w", format="h264") as c:
+        s = c.add_stream("libx264", rate=FPS)
+        s.width, s.height, s.pix_fmt = SIZE[0], SIZE[1], "yuv420p"
+        s.codec_context.gop_size = GOP
+        s.codec_context.options = {"bf": "0", "preset": "ultrafast", "threads": "1"}
+        out = []
+        for i in range(GOP):
+            img = np.full((SIZE[1], SIZE[0], 3), (90, 110, 100), np.uint8)
+            img[200:360, 0:640] = (60, 70, 60)                          # the ground
+            img[120:200, 260:380] = (150, 140, 120)                     # a gate
+            x = 40 + i * 25
+            img[230:290, x:x + 30] = (200, 60, 50)                      # something that moves
+            f = av.VideoFrame.from_ndarray(img, format="rgb24").reformat(format="yuv420p")
+            f.pts = i
+            out += [(bytes(p), p.is_keyframe) for p in s.encode(f)]
+        out += [(bytes(p), p.is_keyframe) for p in s.encode()]
+    return out
+
+
+def _memory(packets, clock):
+    """A Recent holding the last HELD_S of a camera that sent the GOP again and again, with times."""
+    import av
+    from recent import Recent
+    r = Recent(HELD_S, clock=clock)
+    with av.open(io.BytesIO(b"".join(p for p, _ in packets)), format="h264") as c:
+        r.begin(c.streams.video[0])
+    n = int(HELD_S * FPS)
+    for i in range(n):
+        data, key = packets[i % GOP]
+        r.add(data, key, t=NOW - HELD_S + i / FPS + 0.04, pts=i, dts=i, dur=1, tb=Fraction(1, FPS))
+    return r
+
+
+def at(h, m, s=0.0):
+    """That time of the world's day (UTC)."""
+    return NOW - 8 * 3600 + h * 3600 + m * 60 + s
+
+
+def _still(a, start, seconds, seed=1):
+    rnd = random.Random(seed)
+    for i in range(int(seconds * FPS)):
+        key = i % GOP == 0
+        a.video(9000 if key else rnd.randint(180, 260), key, start + i / FPS + 0.04)
+    return start + seconds
+
+
+def _moving(a, start, seconds):
+    for i in range(int(seconds * FPS)):
+        a.video(2400 + (i * 37) % 300, False, start + i / FPS + 0.04)
+    return start + seconds
+
+
+class _Core:
+    """What the control server reads of a camera's process: a headless camera whose decoder runs."""
+    recorder = streamer = audio = None
+
+    def __init__(self, name, recent=None, activity=None, audio=None, playing=True, status=""):
+        self.display_name = name
+        self.vid_worker = type("W", (), {})()
+        self.vid_worker.recent, self.vid_worker.activity, self.vid_worker.audio_codec = recent, activity, audio
+        self.vid_worker.last_frame_time = time.monotonic() + 1e6 if playing else 0.0
+        self.last_status = status
+        self._size = SIZE if recent is not None and playing else (0, 0)
+
+    def width(self):
+        return self._size[0]
+
+    def height(self):
+        return self._size[1]
+
+
+class World:
+    def __init__(self, folder, extra=False):
+        import activity
+        from control import ControlServer
+        from PySide6.QtCore import QCoreApplication
+        self.app = QCoreApplication.instance() or QCoreApplication([])
+        self.folder = str(folder)
+        self.run_dir, self.cache = os.path.join(self.folder, "run"), os.path.join(self.folder, "cache")
+        self.ini = os.path.join(self.folder, "cameras.ini")
+        events = os.path.join(self.folder, "events")
+        lines = ["[gate]", f"name = Front gate", f"url = rtsp://admin:{SECRET}@192.0.2.10:554/stream1",
+                 f"opts = --recent 2m --events-dir {events}", "",
+                 "[yard]", f"url = rtsp://admin:{SECRET}@192.0.2.11/live", "opts = --recent 2m", "",
+                 "[porch]", f"url = rtsp://admin:{SECRET}@192.0.2.12/live", f"opts = -t rtmp://192.0.2.99/{SECRET}", ""]
+        if extra:
+            lines += ["[door]", f"url = rtsp://{SECRET}@192.0.2.13/", "", "[lane]", f"url = rtsp://{SECRET}@192.0.2.14/", ""]
+        with open(self.ini, "w") as f:
+            f.write("\n".join(lines))
+        os.chmod(self.ini, 0o600)
+        clock = lambda: NOW                                        # noqa: E731
+        packets = _gop_packets()
+
+        gate = activity.Activity(os.path.join(events, "Front_gate"), clock=clock)
+        t = _still(gate, at(2, 12), 80)
+        t = _still(gate, _moving(gate, t, 6), 40, seed=2)                         # 02:13:20 for 6 s
+        t = _still(gate, at(3, 39), 60, seed=3)
+        gate.lost("the stream ended", t)                                          # 03:40:00
+        _still(gate, t + 12, 30, seed=4)
+        t = _still(gate, at(7, 57), 130, seed=5)
+        _still(gate, _moving(gate, t, 4), 46, seed=6)                             # 07:59:10 for 4 s
+        yard = activity.Activity(None, clock=clock)
+        feed = []                                   # (time, what): pictures and sound in the order they came
+        rnd = random.Random(7)
+        for i in range(3600 * FPS):
+            key = i % GOP == 0
+            feed.append((NOW - 3600 + i / FPS + 0.04, yard.video, (9000 if key else rnd.randint(180, 260), key)))
+        for i in range(3600 * 25):
+            t = NOW - 3600 + i / 25
+            bark = at(7, 19, 40) <= t < at(7, 19, 42)                                 # a dog barks
+            feed.append((t, yard.sound, (-21.5 + (i % 5) * 0.3 if bark else round(-52.0 + rnd.uniform(-2, 2), 1),)))
+        for t, what, args in sorted(feed, key=lambda x: x[0]):
+            what(*args, t)
+
+        cores = {"gate": _Core("Front gate", _memory(packets, clock), gate),
+                 "yard": _Core("yard", _memory(packets, clock), yard, audio="aac 16000 Hz mono")}
+        if extra:
+            from recent import Recent
+            cores["door"] = _Core("door", Recent(60.0, clock=clock), activity.Activity(None, clock=clock),
+                                  playing=False, status="Connecting...")
+        self.servers = {cid: ControlServer(cid, cid, core, None, lambda: None) for cid, core in cores.items()}
+        for s in self.servers.values():
+            s.started = time.time() - 7200                                        # up for two hours
+        self.pids = {cid: {"pid": 1000 + i, "control": cid} for i, cid in enumerate(list(cores) + ["lane"] * extra)}
+
+    # ------------------------------------------------------------------ the launcher's side
+    def control(self, address, request, timeout=3.0):
+        server = self.servers.get(address)
+        if server is None:
+            return None                                                           # (lane: does not answer)
+        return json.loads(json.dumps(server.handle(json.loads(json.dumps(request)))))
+
+    @contextlib.contextmanager
+    def patched(self):
+        import cams
+        saved = (cams.read_pids, cams.alive, cams.control, time.time, os.environ.get("TZ"),
+                 os.environ.get("XDG_RUNTIME_DIR"), os.environ.get("XDG_CACHE_HOME"))
+        cams.read_pids, cams.alive, cams.control = (lambda: dict(self.pids)), (lambda pid: True), self.control
+        os.environ.update(XDG_RUNTIME_DIR=self.run_dir, XDG_CACHE_HOME=self.cache)
+        os.makedirs(self.run_dir, mode=0o700, exist_ok=True)
+        time.time = lambda: NOW
+        try:
+            yield
+        finally:
+            cams.read_pids, cams.alive, cams.control, time.time = saved[:4]
+            for k, v in zip(("TZ", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME"), saved[4:]):
+                if k != "TZ":
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+    def run(self, line):
+        """`nova LINE` against the world -> {"stdout": what it printed, "exit": its exit code}, with the world's
+        folders written as a user's would be."""
+        import cams
+        out = io.StringIO()
+        with self.patched(), contextlib.redirect_stdout(out):
+            try:
+                code = cams.main(["-c", self.ini] + shlex.split(line))
+            except SystemExit as e:
+                code = e.code if isinstance(e.code, int) else 1
+        text = out.getvalue().replace(os.path.join(self.run_dir, "nova"), "/run/user/1000/nova")
+        text = text.replace(self.cache, "/home/me/.cache").replace(self.folder, "/home/me/nova")
+        return {"stdout": text, "exit": code or 0}
+
+
+def utc():
+    """Run the world's clock in UTC (examples written anywhere read the same); False where it cannot be set."""
+    if not hasattr(time, "tzset"):
+        return False
+    os.environ["TZ"] = "UTC"
+    time.tzset()
+    return True

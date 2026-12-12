@@ -6,9 +6,10 @@ the time), the level of every sound frame it decodes, and every change of the co
 decoded for it: the size of a picture the camera compressed says how much changed since the picture before,
 and that is what the motion rule reads.
 
-Samples, one a second: `t`, `n` pictures, `b` bytes of the pictures that are not key pictures, `k` bytes of
-key pictures, `a` the loudest sound frame in dBFS (None without sound).  Events: `motion` and `sound` with a
-begin and an end record, `lost` and `back` for the connection.  The rule is simple on purpose, and a caller
+Samples, one a second: `t`, `pictures`, `key_bytes` of the key pictures, `other_bytes` of the others, and
+`sound_dbfs` the loudest sound frame (None without sound); a file keeps them as a line a minute of arrays (`n`,
+`k`, `b`, `a`).  Events: `motion` and `sound` with a begin and an end record, `lost` and `back` for the
+connection.  A record's fields are api.py's (EVENT, SAMPLE): what a reply carries is written as it is.  The rule is simple on purpose, and a caller
 can redo it from the samples: nothing is judged here that the numbers do not show.
 
 In memory the last hour, always; on disk with --events (one line a minute of samples, one line a record),
@@ -22,6 +23,8 @@ import re
 import threading
 import time
 from collections import deque
+
+from api import stamp, moment       # a moment in a record: api.py's words (stamp: also the launcher's)
 
 # ---------------------------------------------------------------------- the motion rule
 # A picture that is not a key picture is as large as what changed since the one before.  Its baseline is the
@@ -78,10 +81,6 @@ class Rule:
         self.margin = _env_float("NOVA_SOUND_DB", MARGIN_DB, 1.0) if margin is None else margin
 
 
-def stamp(t):
-    """2026-12-12 02:13:20.4: a moment with its day, for a reply."""
-    whole = math.floor(t * 10) / 10
-    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(whole)) + f".{int(round(whole * 10)) % 10}"
 
 
 def day_of(t):
@@ -234,7 +233,7 @@ class Activity:
             return
         if self._conn == "down":
             self._record({"kind": "back", "t": round(t, 3), "time": stamp(t),
-                          "after": round(t - self._down_t, 1)})
+                          "seconds": round(t - self._down_t, 1)})
         self._conn = "up"
 
     # ------------------------------------------------------------------ samples
@@ -318,7 +317,7 @@ class Activity:
             ev.n, ev.bytes, ev.peak = 1, p[1], p[2]
             self._pending = None
             self._record({"kind": "motion", "state": "begin", "t": round(ev.begin, 3), "time": stamp(ev.begin),
-                          "base": round(base)})
+                          "from": moment(ev.begin), "base_bytes": round(base)})
         ev.last, ev.n, ev.bytes, ev.peak = t, ev.n + 1, ev.bytes + size, max(ev.peak, ratio)
 
     # ------------------------------------------------------------------ the sound rule
@@ -337,7 +336,7 @@ class Activity:
             ev.n, ev.peak = 1, p[1]
             self._sound_pending = None
             self._record({"kind": "sound", "state": "begin", "t": round(ev.begin, 3), "time": stamp(ev.begin),
-                          "base": base})
+                          "from": moment(ev.begin), "base_dbfs": base})
         ev.last, ev.n, ev.peak = t, ev.n + 1, max(ev.peak, level)
 
     # ------------------------------------------------------------------ ends
@@ -358,26 +357,24 @@ class Activity:
         self._pending = self._sound_pending = None
 
     def _end(self, ev, end, more, note=None):
-        rec = {"kind": ev.kind, "state": "end", "t": round(end, 3), "time": stamp(end),
-               "begin": round(ev.begin, 3), "seconds": round(end - ev.begin, 1)}
+        rec = {"kind": ev.kind, "state": "end", "t": round(end, 3), "time": stamp(end), "from": moment(ev.begin),
+               "to": moment(end), "seconds": round(end - ev.begin, 1), "more": bool(more),
+               "notes": [note] if note else []}
         if ev.kind == "motion":
-            rec.update(peak=round(ev.peak, 1), pictures=ev.n, bytes=ev.bytes, base=round(ev.base))
+            rec.update(base_bytes=round(ev.base), peak_ratio=round(ev.peak, 1), pictures=ev.n, bytes=ev.bytes)
             self._motion = None
             if more:
                 # a change that stays (the light, the camera turned, day to night) is the picture now
                 self._learned = deque(self._last_min)
                 self._base_at = -1
         else:
-            rec.update(peak=ev.peak, frames=ev.n, base=ev.base)
+            rec.update(base_dbfs=ev.base, peak_dbfs=ev.peak, sound_frames=ev.n)
             self._sound = None
             if more:
                 m = self._minute
                 self._sound_learned = deque((m["t"] + i, a) for i, a in enumerate(m["a"][:m["_done"]])
                                             if a is not None) if m else deque()
                 self._sound_base = _median(v for _, v in self._sound_learned) if self._sound_learned else None
-        rec["more"] = bool(more)
-        if note:
-            rec["note"] = note
         self._record(rec)
 
     def _record(self, rec):
@@ -425,6 +422,12 @@ class Activity:
             out = [s for s in out if s["t"] < cut]
         return out
 
+    def fps(self, seconds=10):
+        """Pictures a second over the last `seconds` whole seconds; None when none came."""
+        now = math.floor(self._clock())
+        got = [s["pictures"] for s in self.samples(now - seconds, now - 1)]
+        return round(sum(got) / float(seconds), 1) if any(got) else None
+
     def events(self, start=None, end=None, kinds=None, ends=False):
         """The records of memory from start to end; `ends`: without the begin records of events that ended."""
         with self._lock:
@@ -450,7 +453,7 @@ class Activity:
 # ---------------------------------------------------------------------- reading (memory and files alike)
 
 def seconds_of(lines, start=None, end=None):
-    """Minute lines -> one record a second, {"t", "time", "n", "b", "k", "a"}, from start to end."""
+    """Minute lines -> one record a second (api.SAMPLE), from start to end."""
     out = []
     for line in lines:
         t0 = line.get("t")
@@ -463,8 +466,8 @@ def seconds_of(lines, start=None, end=None):
             if (start is not None and t < math.floor(start)) or (end is not None and t > end):
                 continue
             try:
-                out.append({"t": t, "time": stamp(t)[:19], "n": line["n"][i], "b": line["b"][i],
-                            "k": line["k"][i], "a": line["a"][i]})
+                out.append({"t": t, "time": stamp(t), "pictures": line["n"][i], "key_bytes": line["k"][i],
+                            "other_bytes": line["b"][i], "sound_dbfs": line["a"][i]})
             except (KeyError, IndexError, TypeError):
                 break
     out.sort(key=lambda s: s["t"])
@@ -477,6 +480,12 @@ def seconds_of(lines, start=None, end=None):
     return merged
 
 
+def begin_of(rec):
+    """When an event began: its `from` (a file of before December 2026's contract: `begin`), else its own t."""
+    f = rec.get("from")
+    return f.get("t") if isinstance(f, dict) else rec.get("begin", rec.get("t"))
+
+
 def pick(recs, start=None, end=None, kinds=None, ends=False):
     """The records from start to end of these kinds (lost takes back with it), in the order of their times.
     `ends`: an event that ended is its end record alone (a search wants what happened, once); one that has
@@ -486,10 +495,10 @@ def pick(recs, start=None, end=None, kinds=None, ends=False):
         want.add("back")
     out = [r for r in recs if isinstance(r, dict) and r.get("kind") in want and isinstance(r.get("t"), (int, float))
            and (start is None or r["t"] >= start)
-           and (end is None or r["t"] <= end or (r.get("state") == "end" and r.get("begin", r["t"]) <= end))]
+           and (end is None or r["t"] <= end or (r.get("state") == "end" and (begin_of(r) or r["t"]) <= end))]
     if ends:
-        ended = {(r["kind"], r.get("begin")) for r in out if r.get("state") == "end"}
-        ended |= {(r["kind"], r.get("begin")) for r in recs if isinstance(r, dict) and r.get("state") == "end"}
+        ended = {(r["kind"], begin_of(r)) for r in out if r.get("state") == "end"}
+        ended |= {(r["kind"], begin_of(r)) for r in recs if isinstance(r, dict) and r.get("state") == "end"}
         out = [r for r in out if r.get("state") != "begin" or (r["kind"], r["t"]) not in ended]
     out.sort(key=lambda r: r["t"])
     return out
@@ -567,13 +576,14 @@ def remove_old(folder, days, now=None):
 
 def answer(activity, request):
     """`{"cmd": "events" | "samples", "from": T, "to": T, "kinds": [...]}` -> its reply, from memory."""
+    from api import failure
     try:
         start, end = (None if request.get(k) is None else float(request[k]) for k in ("from", "to"))
     except (TypeError, ValueError):
-        return {"ok": False, "error": "from and to are times in seconds"}
+        return failure("bad_parameter", "from and to are times in seconds.")
     if request.get("cmd") == "samples":
         return {"ok": True, "samples": activity.samples(start, end)}
     kinds = request.get("kinds")
     if kinds is not None and (not isinstance(kinds, list) or not set(kinds) <= set(KINDS)):
-        return {"ok": False, "error": f"kinds are some of {', '.join(KINDS)}"}
+        return failure("bad_parameter", f"kinds are some of {', '.join(KINDS)}.")
     return {"ok": True, "events": activity.events(start, end, kinds, ends=bool(request.get("ends", True)))}

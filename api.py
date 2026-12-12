@@ -1,0 +1,1167 @@
+"""The contract of the commands a program or an AI agent uses: `nova cameras`, `nova events`, `nova samples`,
+`nova look` and `nova clip`.  One table, and everything that reads it is made from it: the launcher's parsing of
+these commands (and the HTTP server's reading of a query: the same function), `nova api` (the manual,
+docs/agents.md), `nova api COMMAND` and `nova COMMAND --help`, `nova api --json` (the table itself) and
+`nova api --openapi`.  Nothing about these commands is written a second time by hand: a new option, reply
+field or error goes into this table, and the tests find one that does not.
+
+Plain data and small helpers: no Qt, no PyAV (the launcher answers these commands in tens of milliseconds)."""
+import json
+import math
+import re
+import time
+
+API = 1                         # the contract's version: additions keep it, a change that breaks a caller raises it
+HTTP = False                    # `nova serve` is not built yet: the manual says so and leaves the HTTP lines out
+HTTP_PREFIX = "/v1"
+
+
+# ---------------------------------------------------------------------- moments
+
+def stamp(t):
+    """2026-12-12 02:13:20.4: a moment on this computer's clock, to the tenth of a second (rounded down)."""
+    whole = math.floor(float(t) * 10) / 10
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(whole)) + f".{int(round(whole * 10)) % 10}"
+
+
+def moment(t):
+    """A moment in a reply: {"t": seconds since 1970, "time": its local text}; None stays None."""
+    return None if t is None else {"t": round(float(t), 3), "time": stamp(t)}
+
+
+# ---------------------------------------------------------------------- the table's pieces
+
+class Values(dict):
+    """A request's values by name, and `given`: the names the caller gave (the others are defaults)."""
+    given = frozenset()
+
+
+class P:
+    """A parameter: the same name on the command line (--name) and in a query (name=)."""
+    def __init__(self, name, type, meaning, default=None, low=None, high=None, choices=None, cli=None,
+                 http=True, required=False, many=False, suffixes=None):
+        self.name, self.type, self.meaning, self.default = name, type, meaning, default
+        self.low, self.high, self.choices, self.required, self.many = low, high, choices, required, many
+        self.cli = cli or (None if type == "camera" else f"--{name}")
+        self.http, self.suffixes = http, suffixes
+
+    def but(self, **kw):
+        p = P(self.name, self.type, self.meaning)
+        p.__dict__.update(self.__dict__)
+        p.__dict__.update(kw)
+        return p
+
+    def range_text(self):
+        if self.type == "camera":
+            return "ids" if self.many else "one id"
+        if self.choices:
+            return (" or " if self.type == "choice" else ",").join(self.choices)
+        if self.low is not None:
+            return f"{self.low:g} to {self.high:g}"
+        return {"when": "WHEN", "zoom": "rx,ry,rw,rh", "flag": "", "path": "file" if self.name == "o" else "folder"
+                }.get(self.type, "")
+
+    def as_dict(self):
+        d = {"name": self.name, "cli": self.cli, "type": self.type, "meaning": self.meaning, "http": self.http}
+        for k in ("default", "low", "high", "choices", "suffixes"):
+            if getattr(self, k) is not None:
+                d[k] = getattr(self, k)
+        if self.required:
+            d["required"] = True
+        if self.type == "camera":
+            d["many"] = self.many
+        return d
+
+
+class F:
+    """A field of a reply.  `type`: string, number, integer, boolean, moment, held, or "list of X";
+    `when`: where it is not in every reply of its kind; `null`: where it can be null; `varies`: a number that is
+    different every time for the same request (the time it took; the size of what an encoder made)."""
+    def __init__(self, name, type, meaning, when=None, null=False, varies=False, kinds=None, optional=False):
+        self.name, self.type, self.meaning, self.when = name, type, meaning, when
+        self.null, self.varies, self.kinds, self.optional = null, varies, kinds, optional
+
+    def as_dict(self):
+        d = {"name": self.name, "type": self.type, "meaning": self.meaning}
+        for k in ("when", "kinds"):
+            if getattr(self, k):
+                d[k] = getattr(self, k)
+        if self.null:
+            d["null"] = True
+        if self.varies:
+            d["varies"] = True
+        if self.optional:
+            d["optional"] = True
+        return d
+
+
+# ---------------------------------------------------------------------- the vocabulary
+
+VOCABULARY = [
+    ("camera", "The id of a camera: the name of its section in Nova's cameras.ini, as `nova cameras` lists "
+               "them. A command that takes several ids takes them as words beside its options; without an id it "
+               "means every camera."),
+    ("WHEN", "A moment in a request (`--at`, `--from`, `--to`): `now`; a time ago, `-10s`, `-5m`, `-2h`; a time "
+             "of day on this computer's clock, `14:03` or `14:03:20.5` (the last time the clock showed it: today, "
+             "or yesterday when today's is still to come); a day and a time, `\"2026-12-12 02:13:20\"`; seconds "
+             "since 1970, `1797038000.5`. Quote a WHEN that has a space."),
+    ("moment", "A moment in a reply: `{\"t\": seconds since 1970, \"time\": \"YYYY-MM-DD HH:MM:SS.d\"}`, `time` on "
+               "this computer's clock. `t` can be given back as a WHEN, unchanged."),
+    ("from, to", "A stretch of time: two WHENs in a request, two moments in a reply. `to` left out means now."),
+    ("time of a picture", "When its packet arrived at this computer, not the camera's own clock (cameras' clocks "
+                          "step and start again)."),
+    ("picture, key picture", "A picture is one frame of the video. A key picture can be decoded by itself; cameras "
+                             "send one every 1 to 4 s. The pictures between hold only what changed since the one "
+                             "before, so their size in bytes measures movement."),
+    ("memory, held", "The packets a running camera keeps in memory, as they came: as far back as its `--recent` "
+                     "option says, else since its last key picture. `look` and `clip` work inside it alone. `held` "
+                     "says what it holds: `{\"from\": moment, \"to\": moment, \"seconds\", \"bytes\"}`."),
+    ("zoom, region", "A rectangle of the picture as `rx,ry,rw,rh`: its left edge, top edge, width and height, each "
+                     "a fraction of the picture from 0 to 1 (`0.5,0.5,0.5,0.5` is the lower right quarter). `zoom` "
+                     "in a request, `region` in a reply: the same text."),
+    ("width, height", "Pixels."),
+    ("units", "A name says its unit: `bytes`, `seconds`, `ms` (milliseconds), `_dbfs` (a sound level in decibels "
+              "below full scale: 0 is the loudest, -100 silence), `_ratio` (times the baseline), `fps` (pictures "
+              "a second). A count has none (`pictures`)."),
+    ("event", "A record of what happened at a camera: `motion`, `sound` (each a `begin` and an `end` record), "
+              "`lost` (the connection went) and `back` (it came back)."),
+]
+
+
+# ---------------------------------------------------------------------- errors and the envelope
+
+ERRORS = {
+    "unknown_camera": (2, 404, "No camera has this id in cameras.ini."),
+    "bad_parameter": (2, 400, "An option or its value is not one this command takes; the message says which."),
+    "not_running": (1, 409, "The camera is not running (or runs a Nova that predates this command); only its "
+                            "owner starts it."),
+    "not_held": (1, 404, "The camera's memory does not reach that time; `held` says what it holds."),
+    "not_recorded": (1, 404, "What was asked for is written to disk only with the camera's `--events` option, and "
+                             "this camera does not write it (or not for that time)."),
+    "no_pictures": (1, 409, "The camera has no picture that can be made into one yet: none has come, no key "
+                            "picture yet, or its video cannot be decoded here; the message says which."),
+    "busy": (1, 429, "The camera is making a clip; one at a time. Ask again when it is done."),
+    "timeout": (1, 504, "The camera did not answer in time (or `--wait` ended without a new record)."),
+    "failed": (1, 500, "Something went wrong inside Nova; the message says what, the camera's log says more."),
+}
+
+ENVELOPE = [
+    F("ok", "boolean", "true: the reply holds what was asked for; false: it holds why not."),
+    F("camera", "string", "The camera the reply is about; null where it is about none (a wrong option, or "
+                          "`--wait` over several cameras).", null=True),
+]
+FAILURE = [
+    F("error", "string", "One code of the list below."),
+    F("message", "string", "What happened, in one sentence."),
+    F("hint", "string", "The call that would work, where there is one.", null=True),
+    F("held", "held", "What the camera's memory holds; there only where the camera keeps pictures.",
+      optional=True),
+]
+
+# ---------------------------------------------------------------------- shared parameters and fields
+
+ID_MANY = P("camera", "camera", "Camera ids; without one, every camera.", many=True)
+ID_ONE = P("camera", "camera", "The camera's id.", required=True)
+FROM = P("from", "when", "Where the stretch begins.")
+TO = P("to", "when", "Where the stretch ends.", default="now")
+JSON = P("json", "flag", "One JSON object a line, as the reply tables say; without it short lines for a person.",
+         http=False)
+
+OK, CAMERA = ENVELOPE
+NOTES = F("notes", "list of string", "What was done in place of what was asked for, and why; usually empty.")
+HELD = F("held", "held", "What the camera's memory holds now.", null=True)
+PATH = F("path", "string", "The file written, an absolute path on this computer.")
+MS = F("ms", "integer", "How long it took to make, in milliseconds.", varies=True)
+SOURCE_W = F("source_width", "integer", "The camera's picture: its width.")
+SOURCE_H = F("source_height", "integer", "The camera's picture: its height.")
+DECODED = F("decoded", "integer", "Pictures decoded to make it (the cost; 0 for a copy).")
+SEARCHED = "a search (not the lines of --follow and --wait)"
+
+MOMENT = [F("t", "number", "Seconds since 1970."), F("time", "string", "The same moment as local text, "
+                                                                       "YYYY-MM-DD HH:MM:SS.d.")]
+HELD_FIELDS = [F("from", "moment", "Its oldest key picture: the earliest moment `look` and `clip` can show; null "
+                                   "while it holds none.", null=True),
+               F("to", "moment", "Its newest packet; null while it holds none.", null=True),
+               F("seconds", "number", "From `from` to `to`."), F("bytes", "integer", "The packets' size.")]
+EVENT = [
+    F("kind", "string", "motion, sound, lost or back."),
+    F("t", "number", "The record's moment: an event's begin in its begin record, its end in its end record."),
+    F("time", "string", "The same as local text."),
+    F("state", "string", "begin or end.", kinds="motion, sound"),
+    F("from", "moment", "When the event began.", kinds="motion, sound"),
+    F("to", "moment", "When it ended: the last active picture or sound frame.", kinds="end records"),
+    F("seconds", "number", "How long the event lasted; of `back`: how long the connection was gone.",
+      kinds="end records, back"),
+    F("more", "boolean", "true: cut at its longest (5 min) while it went on; a new event follows.",
+      kinds="end records"),
+    F("notes", "list of string", "Why it ended otherwise (\"Nova stopped\"); usually empty.", kinds="end records"),
+    F("base_bytes", "integer", "The baseline: the median size of a picture that is not a key picture, over the "
+                               "last 5 min of still pictures.", kinds="motion"),
+    F("peak_ratio", "number", "The largest picture as a multiple of the baseline.", kinds="motion end"),
+    F("pictures", "integer", "Active pictures in the event.", kinds="motion end"),
+    F("bytes", "integer", "Their bytes.", kinds="motion end"),
+    F("base_dbfs", "number", "The room's own level: the median of each second's loudest sound frame over the "
+                             "last 5 min.", kinds="sound"),
+    F("peak_dbfs", "number", "The loudest sound frame.", kinds="sound end"),
+    F("sound_frames", "integer", "Active sound frames in the event.", kinds="sound end"),
+    F("reason", "string", "Why the connection went, as the camera's log says it.", kinds="lost"),
+]
+SAMPLE = [
+    F("t", "number", "The second's start, seconds since 1970."),
+    F("time", "string", "The same as local text."),
+    F("pictures", "integer", "Pictures that came in that second (0: none came)."),
+    F("key_bytes", "integer", "Bytes of the key pictures among them."),
+    F("other_bytes", "integer", "Bytes of the others: what changed, the number motion is found in."),
+    F("sound_dbfs", "number", "The loudest sound frame of that second; null without sound.", null=True),
+]
+OBJECTS = {"moment": MOMENT, "held": HELD_FIELDS, "event": EVENT, "sample": SAMPLE}
+
+
+# ---------------------------------------------------------------------- the five commands
+
+COMMANDS = {
+    "cameras": {
+        "summary": "What cameras there are: whether each runs, its picture, what its memory and its event files "
+                   "hold.",
+        "http": ("GET", "/cameras"),
+        "params": [ID_MANY, JSON],
+        "rules": [],
+        "reply": "One line per camera.",
+        "fields": [
+            OK, CAMERA,
+            F("name", "string", "Its name as people know it."),
+            F("running", "boolean", "Its process runs. Only a running camera has memory, `look` and `clip`."),
+            F("playing", "boolean", "Pictures are coming now; false while it reconnects.", null=True),
+            F("width", "integer", "Its picture's width.", null=True),
+            F("height", "integer", "Its picture's height.", null=True),
+            F("fps", "number", "Pictures a second over the last 10 s.", null=True),
+            F("video_codec", "string", "h264, hevc, ...", null=True),
+            F("audio_codec", "string", "Its sound's codec (pcm_mulaw, aac, ...); null without sound.", null=True),
+            F("held", "held", "What its memory holds now; null when it does not run.", null=True),
+            F("events_on_disk", "boolean", "It writes events and samples to disk (`--events`): `events` and "
+                                           "`samples` reach back days, also while it does not run. Otherwise "
+                                           "they reach back an hour, from a running camera's memory."),
+            F("events_since", "moment", "The oldest record on disk.", null=True),
+            F("overlay", "string", "What its window says while it has no picture (\"Unreachable: ...\"); null "
+                                   "while pictures come.", null=True),
+        ],
+        "errors": ["unknown_camera", "bad_parameter"],
+        "notes": [
+            "Cameras are configured and started by the computer's owner; these five commands only read.",
+        ],
+        "examples": [("--json", "Every camera."), ("", "The same for a person.")],
+    },
+    "events": {
+        "summary": "What happened: motion, sound and the connection, with their times. The cheapest question, "
+                   "and the first.",
+        "http": ("GET", "/events"),
+        "params": [
+            ID_MANY,
+            FROM.but(default="-1h"),
+            TO,
+            P("kind", "kinds", "Only these kinds, comma-separated (`lost` brings `back` with it).",
+              choices=["motion", "sound", "lost", "back"]),
+            P("wait", "float", "Print the first record written from now on and end (exit 0); end with `timeout` "
+                               "(exit 1) after this many seconds without one. What an agent runs in the background "
+                               "to be woken.", low=1, high=86400),
+            P("follow", "flag", "Print every record from now on as it is written, until stopped.", http=False),
+            JSON,
+        ],
+        "rules": [("one_of", "wait", "follow"), ("order", "from", "to")],
+        "reply": "A search: one line per camera, its records in `events`. `--follow` and `--wait`: one line per "
+                 "new record, in `events` alone.",
+        "fields": [
+            OK, CAMERA,
+            F("from", "moment", "Where the search began: as asked, or where the camera's memory begins.",
+              when=SEARCHED),
+            F("to", "moment", "Where it ended.", when=SEARCHED),
+            F("source", "string", "files (the camera writes them with `--events`) or memory (the last hour of a "
+                                  "running camera).", when=SEARCHED),
+            F("events", "list of event", "The records, oldest first. A search gives an event once: by its end "
+                                         "record, or its begin record while it goes on."),
+            F("notes", "list of string", "A stretch cut to what memory holds; usually empty.", when=SEARCHED),
+        ],
+        "errors": ["unknown_camera", "bad_parameter", "not_recorded", "timeout"],
+        "notes": [
+            "**Motion** is found in the size of the pictures, no picture is decoded: a picture that is not a key "
+            "picture is active above 3 times the baseline (`base_bytes`) and 400 bytes above it; two active "
+            "pictures within a second begin an event, 5 s without one end it. A camera that sends a constant bit "
+            "rate shows little this way: its `samples` have a flat `other_bytes`.",
+            "**Sound** is active 12 dB above the room's own level (`base_dbfs`) and above -50 dBFS.",
+            "**lost** says why the connection went, once however many attempts fail; **back** how long it was gone.",
+            "Nova's rule does not judge what moved (a person, a cat, the light): `look` shows it. The rule can be "
+            "redone from `samples`.",
+            "A camera with `--events` (`events_on_disk` in `nova cameras`) answers from its files, days back, also "
+            "while it does not run; any other running camera from its memory, the last hour. Without ids, a "
+            "camera that neither runs nor has files is left out; named, it answers `not_recorded`. `--follow` and "
+            "`--wait` read the files.",
+        ],
+        "examples": [("gate --from 02:00 --to 03:00 --json", "What happened at the gate between 2 and 3 at night."),
+                     ("yard --json", "The last hour of a camera that writes no files: from its memory.")],
+    },
+    "samples": {
+        "summary": "The raw numbers of every second: pictures, their bytes, the sound level. For a rule of one's "
+                   "own, or to see why an event was or was not found.",
+        "http": ("GET", "/cameras/{camera}/samples"),
+        "params": [ID_ONE, FROM.but(default="-1m"), TO, JSON],
+        "rules": [("order", "from", "to")],
+        "reply": "One line, the seconds in `samples`.",
+        "fields": [
+            OK, CAMERA,
+            F("from", "moment", "The first second given."),
+            F("to", "moment", "The last second given."),
+            F("source", "string", "files or memory, as for `events`."),
+            F("samples", "list of sample", "One record a second, oldest first. A minute in which nothing came "
+                                            "at all (the camera was off) has none."),
+            NOTES,
+        ],
+        "errors": ["unknown_camera", "bad_parameter", "not_recorded", "timeout"],
+        "notes": ["A minute of samples is about 60 lines: ask for the minutes around an event, not for hours."],
+        "examples": [("gate --from 02:13:18 --to 02:13:24 --json", "The seconds around the gate's motion event."),
+                     ("yard --from 07:19:39 --to 07:19:42", "For a person: the yard's sound event, from memory.")],
+    },
+    "look": {
+        "summary": "Pictures as JPEG: a still of now or of a moment memory holds, a sheet of several moments, "
+                   "or a region in the camera's own pixels.",
+        "http": ("GET", "/cameras/{camera}/look"),
+        "params": [
+            ID_MANY.but(meaning="Camera ids; without one, every running camera."),
+            P("at", "when", "The moment of one still.", default="now"),
+            FROM.but(meaning="Makes a sheet: several stills from this moment on, each with its time in its corner."),
+            TO.but(meaning="Where the sheet ends."),
+            P("tiles", "int", "Stills on a sheet.", default=6, low=2, high=36),
+            P("zoom", "zoom", "Only this region of the picture, cut out of the camera's pixels before anything is "
+                              "made smaller: the way to read a number plate."),
+            P("width", "int", "Of the JPEG; never wider than the camera's pixels.", default=1280, low=16, high=8192),
+            P("o", "path", "Write the JPEG to this file (one camera).", cli="-o", http=False, suffixes=[".jpg", ".jpeg"]),
+            P("dir", "path", "Write the JPEGs into this folder.", http=False),
+            JSON,
+        ],
+        "rules": [("one_of", "at", "from"), ("needs", "to", "from"), ("needs", "tiles", "from"),
+                  ("order", "from", "to"), ("one_of", "o", "dir"), ("one_camera", "o")],
+        "reply": "One line per camera.",
+        "fields": [
+            OK, CAMERA, PATH,
+            F("bytes", "integer", "The JPEG's size.", varies=True),
+            F("width", "integer", "The JPEG's width."),
+            F("height", "integer", "The JPEG's height."),
+            F("stills", "list of moment", "The moment of each still's picture, in the sheet's order (row by row)."),
+            F("columns", "integer", "Stills in a row of the sheet; 1 for a still."),
+            SOURCE_W, SOURCE_H,
+            F("region", "string", "The part of the camera's picture shown, rx,ry,rw,rh."),
+            F("age_seconds", "number", "How old the newest still's picture was when it was made: above a few "
+                                       "seconds for `now`, the camera is not sending."),
+            DECODED, MS, NOTES,
+        ],
+        "errors": ["unknown_camera", "bad_parameter", "not_running", "not_held", "no_pictures", "timeout",
+                   "failed"],
+        "notes": [
+            "Without `--recent` a camera holds only the pictures since its last key picture: a still of now and "
+            "nothing before. `held` in `nova cameras` says how far back each reaches.",
+            "`--at` gives the camera's picture of that moment: the last one that had arrived by then.",
+            "A sheet spreads its stills evenly over the stretch; `--width` is the whole sheet's (a sheet of 6 at 1280 "
+            "has stills about 420 wide). Stills at least two key picture intervals apart (camera's own, often 2 to 4 "
+            "s) are key pictures, one decoded picture each: a sheet over ten minutes costs what one over ten seconds "
+            "costs; closer stills decode every picture between them (`decoded`). Moments that show the same picture "
+            "make one still. The time in each still's corner has tenths where the stills are less than 2 s apart.",
+            "A picture of W x H pixels costs a model about W x H / 784 tokens: 1280x720 about 1200, 640x360 about "
+            "300. Ask for the width you need, and for `--zoom` where a detail matters.",
+        ],
+        "examples": [("gate --json", "A still of now."),
+                     ("gate --from -60s --tiles 4 --width 640 --json", "A sheet of the last minute."),
+                     ("porch --json", "A camera that does not run.")],
+    },
+    "clip": {
+        "summary": "Video as MP4: a stretch of memory as the camera sent it, or made small to be read.",
+        "http": ("GET", "/cameras/{camera}/clip"),
+        "params": [
+            ID_ONE,
+            FROM.but(required=True),
+            TO.but(meaning="Where the clip ends."),
+            P("as", "choice", "copy: the camera's packets as they came, from the key picture before `--from` on: "
+                              "exact, as large as the camera's stream, nothing decoded. keys: the key pictures "
+                              "alone, scaled and encoded as H.264: the cheapest way to see a stretch. video: every "
+                              "picture, at most `--fps` a second, scaled and encoded.",
+              default="copy", choices=["copy", "keys", "video"]),
+            P("width", "int", "Of the video (keys, video); never wider than the camera's pixels.", default=640,
+              low=16, high=8192),
+            P("fps", "float", "Pictures a second at most (video).", default=10, low=0.1, high=120),
+            P("speed", "float", "Play it this many times as fast (keys, video).", default=1, low=1, high=1000),
+            P("o", "path", "Write the clip to this file.", cli="-o", http=False, suffixes=[".mp4", ".mkv", ".mov"]),
+            P("dir", "path", "Write the clip into this folder.", http=False),
+            JSON,
+        ],
+        "rules": [("only_as", "width", "keys", "video"), ("only_as", "speed", "keys", "video"),
+                  ("only_as", "fps", "video"), ("order", "from", "to"), ("one_of", "o", "dir")],
+        "reply": "One line.",
+        "fields": [
+            OK, CAMERA, PATH,
+            F("bytes", "integer", "The file's size.", varies=True),
+            F("as", "string", "copy, keys or video."),
+            F("from", "moment", "When its first picture came (at 0 s in the file)."),
+            F("to", "moment", "When its last picture came."),
+            F("seconds", "number", "Its length as a player reads it."),
+            F("pictures", "integer", "Pictures in the file."),
+            DECODED,
+            F("codec", "string", "The file's video codec."),
+            F("encoder", "string", "The encoder that made it; null for a copy.", null=True),
+            F("width", "integer", "The video's width."),
+            F("height", "integer", "The video's height."),
+            SOURCE_W, SOURCE_H, MS, NOTES,
+        ],
+        "errors": ["unknown_camera", "bad_parameter", "not_running", "not_held", "no_pictures", "busy", "timeout",
+                   "failed"],
+        "notes": [
+            "A clip is one connection (it ends where the camera's connection ended, and says so), 15 min at most, "
+            "and has **no sound** yet: a `sound` event can be seen, not heard.",
+            "Five minutes on a 24-core PC: copy 0.06 to 0.23 s (18 to 288 MB); keys 0.2 to 0.8 s (about 2 MB, 150 "
+            "pictures); video 2.2 s at 1080p and 10 pictures a second, 24 s at 2160p.",
+            "One clip at a time per camera; stills are made beside it.",
+        ],
+        "examples": [("gate --from -60s --as keys --json", "The last minute's key pictures, small."),
+                     ("gate --from 02:13:20 --to 02:13:26 --json", "A stretch memory no longer holds: the "
+                                                                    "gate's event of the night.")],
+    },
+}
+
+ORDER = ("cameras", "events", "samples", "look", "clip")
+
+
+# ---------------------------------------------------------------------- reading a request
+
+def param(cmd, name):
+    for p in COMMANDS[cmd]["params"]:
+        if p.name == name:
+            return p
+    return None
+
+
+def flag_text(p):
+    return p.cli or p.name
+
+
+def rule_text(cmd, rule):
+    """A rule between options as one sentence (the manual's and the error message's)."""
+    kind, *names = rule
+    f = lambda n: f"`{flag_text(param(cmd, n))}`"      # noqa: E731
+    if kind == "one_of":
+        return f"Give {f(names[0])} or {f(names[1])}, not both."
+    if kind == "needs":
+        return f"{f(names[0])} needs {f(names[1])}."
+    if kind == "order":
+        return f"{f(names[0])} comes before {f(names[1])}."
+    if kind == "one_camera":
+        return f"{f(names[0])} takes one camera id."
+    if kind == "only_as":
+        return f"{f(names[0])} is for " + " and ".join(f"`--as {v}`" for v in names[1:]) + "."
+    raise ValueError(kind)
+
+
+def failure(code, message, camera=None, hint=None, **facts):
+    """A reply that says why there is nothing: the envelope with a code of ERRORS."""
+    if code not in ERRORS:
+        raise ValueError(f"not an error code of the table: {code}")
+    return {"ok": False, "camera": camera, "error": code, "message": message, "hint": hint, **facts}
+
+
+def exit_code(replies):
+    """0 when every reply is ok; 2 when one says the request itself is wrong; else 1."""
+    codes = [ERRORS[r["error"]][0] for r in replies if r and not r.get("ok")]
+    return max(codes) if codes else 0
+
+
+def _bad(cmd, message):
+    return failure("bad_parameter", message, hint=f"nova api {cmd}")
+
+
+def _value(cmd, p, text, now):
+    """The value of parameter p from its text -> (value, None) or (None, failure)."""
+    name = f"`{flag_text(p)}`"
+    if p.type == "flag":
+        if text not in (None, True, "", "1", "true", "yes"):
+            return None, _bad(cmd, f"{name} takes no value.")
+        return True, None
+    if text is None or text is True or text == "":
+        return None, _bad(cmd, f"{name} needs a value ({p.range_text() or p.type}).")
+    text = str(text)
+    if p.type == "when":
+        from util import parse_when
+        try:
+            t = parse_when(text, now)
+        except ValueError as e:
+            return None, _bad(cmd, f"{name}: {e}.")
+        return (now if t is None and p.name != "at" else t), None
+    if p.type in ("int", "float"):
+        try:
+            v = int(text) if p.type == "int" else float(text)
+            if not (p.low <= v <= p.high) or v != v:
+                raise ValueError
+        except ValueError:
+            return None, _bad(cmd, f"{name} takes a{'' if p.type == 'float' else ' whole'} number from {p.low:g} "
+                                   f"to {p.high:g}, not {text!r}.")
+        return v, None
+    if p.type == "choice":
+        if text not in p.choices:
+            return None, _bad(cmd, f"{name} is {' or '.join(p.choices)}, not {text!r}.")
+        return text, None
+    if p.type == "kinds":
+        kinds = [k.strip() for k in text.split(",") if k.strip()]
+        if not kinds or not set(kinds) <= set(p.choices):
+            return None, _bad(cmd, f"{name} takes some of {','.join(p.choices)}, not {text!r}.")
+        return kinds, None
+    if p.type == "zoom":
+        from util import parse_zoom
+        z = parse_zoom(text)
+        if z is None:
+            return None, _bad(cmd, f"{name} is rx,ry,rw,rh, fractions of the picture from 0 to 1 "
+                                   f"(0.5,0.5,0.5,0.5 is the lower right quarter), not {text!r}.")
+        return region_text(z), None
+    if p.type == "path":
+        if p.suffixes and not text.lower().endswith(tuple(p.suffixes)):
+            return None, _bad(cmd, f"{name} names a {' or '.join(p.suffixes)} file, not {text!r}.")
+        return text, None
+    raise ValueError(p.type)
+
+
+def region_text(z):
+    """(rx, ry, rw, rh) -> "rx,ry,rw,rh", four decimals at most."""
+    return ",".join(f"{round(float(v), 4):g}" for v in z)
+
+
+def parse(cmd, pairs, now=None, door="cli"):
+    """The request of one of the five commands from (name, text) pairs, as the command line and a query string
+    both give them -> (values, None) or (None, a bad_parameter failure).  values: {name: value} for what was
+    given and the defaults, "camera" a list of ids.  `door`: "cli" or "http" (options for one door alone are
+    refused at the other)."""
+    now = time.time() if now is None else now
+    spec = COMMANDS[cmd]
+    given, ids = {}, []
+    for name, text in pairs:
+        p = param(cmd, name)
+        if p is None:
+            known = ", ".join(f"`{flag_text(q)}`" for q in spec["params"] if q.type != "camera")
+            what = f"`{name}`" if door == "http" else f"`{name if str(name).startswith('-') else '--' + name}`"
+            return None, _bad(cmd, f"nova {cmd} does not know {what}; it takes {known}.")
+        if p.type == "camera":
+            if door == "http" and text is not None and str(text).startswith("-"):
+                return None, _bad(cmd, f"{text!r} is not a camera id.")
+            ids.append(str(text))
+            continue
+        if door == "http" and not p.http:
+            return None, _bad(cmd, f"`{flag_text(p)}` is for the command line alone.")
+        v, bad = _value(cmd, p, text, now)
+        if bad:
+            return None, bad
+        given[name] = v
+    idp = param(cmd, "camera")
+    if idp is not None:
+        if idp.required and len(ids) != 1:
+            return None, _bad(cmd, f"nova {cmd} takes one camera id" + (f", not {len(ids)}." if ids else "."))
+        given["camera"] = ids
+    for p in spec["params"]:
+        if p.required and p.type != "camera" and given.get(p.name) is None:
+            return None, _bad(cmd, f"nova {cmd} needs `{flag_text(p)}` ({p.range_text()}).")
+    for rule in spec["rules"]:
+        kind, *names = rule
+        a = given.get(names[0])
+        broken = False
+        if kind == "one_of":
+            broken = a is not None and given.get(names[1]) is not None
+        elif kind == "needs":
+            broken = a is not None and given.get(names[1]) is None
+        elif kind == "order":
+            b = given.get(names[1])
+            broken = a is not None and b is not None and a > b
+        elif kind == "one_camera":
+            broken = a is not None and len(ids) != 1
+        elif kind == "only_as":
+            broken = a is not None and given.get("as", param(cmd, "as").default) not in names[1:]
+        if broken:
+            return None, _bad(cmd, rule_text(cmd, rule))
+    values = Values(given)
+    values.given = frozenset(given) - {"camera"}
+    for p in spec["params"]:
+        if p.name not in values and p.default is not None and p.type != "camera":
+            if p.type == "when":
+                v = None if p.default == "now" else _value(cmd, p, p.default, now)[0]
+                if v is not None:
+                    values[p.name] = v
+            else:
+                values[p.name] = p.default
+        values.setdefault(p.name, False if p.type == "flag" else None)
+    return values, None
+
+
+def cli_pairs(cmd, tokens):
+    """A command line's words -> (name, text) pairs: words that do not begin with '-' and are no option's value
+    are camera ids; `--name value`, `--name=value`, `-o value`; a flag has no value."""
+    by_cli = {p.cli: p for p in COMMANDS[cmd]["params"] if p.cli}
+    pairs, i = [], 0
+    tokens = list(tokens)
+    while i < len(tokens):
+        t = tokens[i]
+        i += 1
+        if t == "--":
+            pairs += [("camera", x) for x in tokens[i:]]
+            break
+        if not t.startswith("-") or t == "-":
+            pairs.append(("camera", t))
+            continue
+        name, eq, text = t.partition("=")
+        p = by_cli.get(name)
+        if p is None:
+            pairs.append((name, text if eq else None))
+            continue
+        if p.type == "flag":
+            pairs.append((p.name, text if eq else None))
+        elif eq:
+            pairs.append((p.name, text))
+        elif i < len(tokens):
+            pairs.append((p.name, tokens[i]))
+            i += 1
+        else:
+            pairs.append((p.name, None))
+    return pairs
+
+
+def parse_cli(cmd, tokens, now=None):
+    return parse(cmd, cli_pairs(cmd, tokens), now)
+
+
+def wants_json(cmd, tokens):
+    """Did the command line ask for JSON?  (Also when the rest of it is wrong: its error comes as JSON then.)"""
+    return any(name == "json" for name, _ in cli_pairs(cmd, tokens))
+
+
+def parse_query(cmd, query, camera=None, now=None):
+    """An HTTP request's query string (and the camera id of its path) -> the same as parse_cli."""
+    from urllib.parse import parse_qsl
+    try:
+        pairs = parse_qsl(query or "", keep_blank_values=True, strict_parsing=bool(query))
+    except ValueError:
+        return None, _bad(cmd, f"the query {query!r} cannot be read.")
+    if camera is not None:
+        pairs = [("camera", camera)] + pairs
+    return parse(cmd, pairs, now, door="http")
+
+
+# ---------------------------------------------------------------------- checking a reply against the table
+
+def _type_ok(value, type_, null, problems, where):
+    if value is None:
+        if not null:
+            problems.append(f"{where} is null")
+        return
+    if type_.startswith("list of "):
+        if not isinstance(value, list):
+            problems.append(f"{where} is not a list")
+            return
+        for i, v in enumerate(value):
+            _type_ok(v, type_[8:], False, problems, f"{where}[{i}]")
+        return
+    if type_ in OBJECTS:
+        if not isinstance(value, dict):
+            problems.append(f"{where} is not an object")
+            return
+        problems += check_fields(value, OBJECTS[type_], where, event=type_ == "event")
+        return
+    ok = {"string": lambda v: isinstance(v, str), "boolean": lambda v: isinstance(v, bool),
+          "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+          "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)}[type_](value)
+    if not ok:
+        problems.append(f"{where} is {type(value).__name__}, not {type_}")
+
+
+def _event_has(field, rec):
+    """Does an event record of this kind and state carry this field (EVENT's `kinds`)?"""
+    if not field.kinds:
+        return True
+    kind, state = rec.get("kind"), rec.get("state")
+    for k in field.kinds.split(", "):
+        if k == "end records" and state == "end":
+            return True
+        words = k.split()
+        if words[0] == kind and (len(words) == 1 or words[1] == state):
+            return True
+    return False
+
+
+def check_fields(obj, fields, where="reply", event=False, searched=True):
+    """What is wrong with an object by its fields: one that is not in the table, one that is missing, a type."""
+    problems = [f"{where}.{k} is not in the table" for k in obj if k not in {f.name for f in fields}]
+    for f in fields:
+        if event:
+            expected = _event_has(f, obj)
+        elif f.when == SEARCHED:
+            expected = searched
+        else:
+            expected = None if f.optional else True
+        if f.name not in obj:
+            if expected:
+                problems.append(f"{where}.{f.name} is missing")
+            continue
+        if expected is False:
+            problems.append(f"{where}.{f.name} does not belong here")
+        _type_ok(obj[f.name], f.type, f.null, problems, f"{where}.{f.name}")
+    return problems
+
+
+def check_reply(cmd, reply, searched=True):
+    """What is wrong with a reply of `cmd` by the table: [] when nothing."""
+    if not isinstance(reply, dict):
+        return ["the reply is not an object"]
+    if reply.get("ok") is False:
+        problems = check_fields(reply, ENVELOPE + FAILURE)
+        if reply.get("error") not in COMMANDS[cmd]["errors"]:
+            problems.append(f"error {reply.get('error')!r} is not one of nova {cmd}'s errors")
+        return problems
+    return check_fields(reply, COMMANDS[cmd]["fields"], searched=searched)
+
+
+# ---------------------------------------------------------------------- the table as JSON
+
+def table():
+    """The table itself: what `nova api --json` prints (and `GET /v1` will)."""
+    return {
+        "api": API,
+        "vocabulary": [{"term": t, "meaning": m} for t, m in VOCABULARY],
+        "envelope": [f.as_dict() for f in ENVELOPE],
+        "failure": [f.as_dict() for f in FAILURE],
+        "errors": [{"error": c, "exit": e, "http": h, "meaning": m} for c, (e, h, m) in ERRORS.items()],
+        "objects": {k: [f.as_dict() for f in v] for k, v in OBJECTS.items()},
+        "commands": {c: {"summary": COMMANDS[c]["summary"], "cli": synopsis(c),
+                         "http": f"{COMMANDS[c]['http'][0]} {HTTP_PREFIX}{COMMANDS[c]['http'][1]}",
+                         "params": [p.as_dict() for p in COMMANDS[c]["params"]],
+                         "rules": [rule_text(c, r) for r in COMMANDS[c]["rules"]],
+                         "reply": COMMANDS[c]["reply"],
+                         "fields": [f.as_dict() for f in COMMANDS[c]["fields"]],
+                         "errors": COMMANDS[c]["errors"], "notes": COMMANDS[c]["notes"],
+                         "examples": [{"cli": f"nova {c} {a}".strip(), "why": why, "output": example_output(c, a)}
+                                      for a, why in COMMANDS[c]["examples"]]}
+                     for c in ORDER},
+    }
+
+
+# ---------------------------------------------------------------------- the manual
+
+def synopsis(cmd):
+    """`nova look [ID ...] [--at WHEN] ...`: the command's line."""
+    return " ".join(_synopsis_parts(cmd))
+
+
+def _synopsis_parts(cmd):
+    parts = [f"nova {cmd}"]
+    for p in COMMANDS[cmd]["params"]:
+        if p.type == "camera":
+            parts.append("ID" if p.required else "[ID ...]")
+            continue
+        word = {"when": "WHEN", "int": p.name.upper(), "float": p.name.upper(), "zoom": "rx,ry,rw,rh",
+                "path": "FILE" if p.name == "o" else "DIR", "kinds": ",".join(p.choices or []),
+                "choice": "|".join(p.choices or [])}.get(p.type)
+        if p.name == "wait":
+            word = "S"
+        text = p.cli if p.type == "flag" else f"{p.cli} {word}"
+        parts.append(text if p.required else f"[{text}]")
+    return parts
+
+
+def usage(indent=2, width=118):
+    """The lines of `nova -h` for these commands: each one's line, wrapped, and what it gives."""
+    import textwrap
+    out = []
+    for c in ORDER:
+        line = " " * indent
+        for part in _synopsis_parts(c):
+            if len(line) + len(part) + 1 > width and line.strip():
+                out.append(line.rstrip())
+                line = " " * (indent + 12)
+            line += part + " "
+        out.append(line.rstrip())
+        out += textwrap.wrap(COMMANDS[c]["summary"].split(". ")[0].rstrip(".") + ".", width,
+                             initial_indent=" " * (indent + 12), subsequent_indent=" " * (indent + 12))
+    out.append(" " * indent + "nova api [COMMAND] [--json | --openapi]  these five commands' manual, for programs "
+                              "and AI agents (docs/agents.md)")
+    return "\n".join(out)
+
+
+def _md(text):
+    return str(text).replace("|", "\\|")
+
+
+def _param_rows(cmd):
+    rows = ["| option | values | default | meaning |", "|---|---|---|---|"]
+    for p in COMMANDS[cmd]["params"]:
+        opt = "ID" if p.type == "camera" else f"`{p.cli}`"
+        if p.type == "camera" and p.many:
+            opt = "ID ..."
+        default = "required" if p.required else ("" if p.default is None else f"`{p.default}`")
+        door = "" if p.http or not HTTP else " (command line alone)"
+        rows.append(f"| {opt} | {_md(p.range_text())} | {default} | {_md(p.meaning)}{door} |")
+    return rows
+
+
+def _field_rows(fields, kinds=False):
+    head = "| field | type | meaning |" if not kinds else "| field | type | in | meaning |"
+    rows = [head, "|---|---|---|" if not kinds else "|---|---|---|---|"]
+    for f in fields:
+        t = f.type + (" or null" if f.null else "")
+        extra = " In a search." if f.when == SEARCHED else ""
+        if kinds:
+            rows.append(f"| `{f.name}` | {t} | {f.kinds or 'all'} | {_md(f.meaning)}{extra} |")
+        else:
+            rows.append(f"| `{f.name}` | {t} | {_md(f.meaning)}{extra} |")
+    return rows
+
+
+def command_text(cmd, level=2):
+    """One command's part of the manual: also `nova api CMD` and `nova CMD --help`."""
+    c = COMMANDS[cmd]
+    h = "#" * level
+    out = [f"{h} nova {cmd}", "", c["summary"], "", "```", synopsis(cmd), "```", ""]
+    if HTTP:
+        method, path = c["http"]
+        out += [f"Over HTTP: `{method} {HTTP_PREFIX}{path}`, the options as query parameters.", ""]
+    out += _param_rows(cmd) + [""]
+    if c["rules"]:
+        out += [" ".join(rule_text(cmd, r) for r in c["rules"]), ""]
+    out += [f"**Reply.** {c['reply']} Besides `ok` and `camera`:", ""]
+    out += _field_rows([f for f in c["fields"] if f.name not in ("ok", "camera")]) + [""]
+    out += ["**Errors:** " + ", ".join(f"`{e}`" for e in c["errors"]) + ".", ""]
+    for n in c["notes"]:
+        out.append(f"- {n}")
+    if c["notes"]:
+        out.append("")
+    for args, why in c["examples"]:
+        o = example_output(cmd, args)
+        out += [f"{why}", "", "```", f"$ nova {cmd} {args}".rstrip()]
+        if o is not None:
+            out += o["stdout"].rstrip("\n").splitlines()
+            if o["exit"]:
+                out.append(f"(exit {o['exit']})")
+        out += ["```", ""]
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+INTRO = """\
+Nova shows, records and remembers IP cameras on this computer. Each running camera keeps its last minutes of video
+in memory and writes down, as it happens, what moved, what was loud and when its connection went. These five
+commands ask about that; they only read, they never change a camera:
+
+| command | what it gives |
+|---|---|
+{commands}
+
+Nova records what happened and serves it. What a picture shows (a person, a fox, the light) is for the caller to
+judge: Nova's own rule only measures sizes and levels."""
+
+WAY = """\
+## A way of working, cheapest first
+
+1. `nova cameras --json`: which cameras run, how far back each one's memory (`held`) and its event files
+   (`events_since`) reach. About 50 ms.
+2. `nova events --from WHEN --json`: what happened, with moments. About 50 ms for a day of files. No pictures.
+3. `nova samples ID --from WHEN --to WHEN --json`: the numbers of every second around a moment, where an event
+   is doubtful or missing.
+4. `nova look ID --from WHEN --to WHEN --tiles N --width W --json`: a sheet of stills over an event's stretch,
+   one JPEG. 50 ms to 2 s.
+5. `nova look ID --at WHEN --zoom rx,ry,rw,rh --json`: one still, a region in the camera's own pixels. 20 to
+   600 ms.
+6. `nova clip ID --from WHEN --to WHEN --as keys --json`: video, made small. 0.2 to 1 s for five minutes;
+   `--as copy` is exact and large, `--as video` full motion and slower.
+
+A JPEG or a video's picture of W x H pixels costs a model about W x H / 784 tokens (1280x720: about 1200;
+640x360: about 300; a sheet is one picture). Read the file a reply's `path` names; ask for the width that is
+enough. An event's `from` and `to` go straight into `look` and `clip` as `--from` and `--to`, as numbers (`t`).
+
+Memory reaches back minutes or less (`held` in `nova cameras`; often one or two minutes), event files days: an
+event older than `held.from` can be found but no longer seen. Look at a fresh event at once, before memory moves
+on; ask `events` for the stretch since your last question rather than for hours."""
+
+WOKEN = """\
+## Being woken
+
+`nova events --wait S` prints the first record written after it starts and ends with exit 0; after S seconds
+without one it prints a `timeout` reply and ends with exit 1. Run it in the background, read its line when it
+ends, then look; run it again to wait for the next. A motion event's `begin` record is written about a second after
+movement began, its `end` record 5 s after it stopped. `--wait` and `--follow` read the event files: they need a
+camera that writes them (`events_on_disk` in `nova cameras`); for others, ask `nova events ID --from -1m` now and
+then."""
+
+LIMITS = """\
+## Limits
+
+- Nova does not know what a picture shows; its events are sizes and levels. Wind in a tree, rain, headlights and
+  the change from day to night (an event cut at 5 min, `"more": true`) are motion to it.
+- `look` and `clip` reach back only as far as memory (`held`). Recordings on disk are not reached by these commands
+  yet.
+- One clip at a time per camera; a clip is one connection, 15 min at most, without sound.
+- These commands never start, stop or change a camera, and no reply carries a camera's address or password.
+- Files Nova writes without `-o`/`--dir` are removed by it: stills after an hour, clips after a day."""
+
+HTTP_TEXT_OFF = """\
+## Over HTTP
+
+This version has no HTTP server. When it has (`nova serve`), the paths are the ones `nova api --openapi` names,
+every query parameter is the option's name without its dashes, and the replies are these."""
+
+
+def manual():
+    """The whole manual (docs/agents.md, `nova api`)."""
+    rows = "\n".join(f"| `nova {c}` | {COMMANDS[c]['summary'].split('. ')[0].rstrip('.')}. |" for c in ORDER)
+    out = [f"# Nova for programs and AI agents", "",
+           f"API version {API}. This page is printed by `nova api` and is the exact contract of these commands; "
+           f"`nova api COMMAND` (the same as `nova COMMAND --help`) prints one command's part, `nova api --json` the "
+           f"table it is made from.", "",
+           INTRO.format(commands=rows), "", "## Words", "", "| word | meaning |", "|---|---|"]
+    out += [f"| {t} | {_md(m)} |" for t, m in VOCABULARY]
+    out += ["", "## Replies and errors", "",
+            "With `--json` every line a command prints is one JSON object (more lines come where a table says "
+            "so), and every object has `ok` and `camera`. A reader keeps the fields it knows: later versions "
+            "add fields, never take one away. Without `--json` the same reply comes as short lines for a person. "
+            "A reply that has nothing has `ok: false` and:", ""]
+    out += _field_rows(FAILURE) + [""]
+    out += ["| error | exit | meaning |", "|---|---|---|"]
+    out += [f"| `{c}` | {e} | {_md(m)} |" for c, (e, _, m) in ERRORS.items()]
+    out += ["", "The exit code is 0 when every reply is ok, 2 when the request itself is wrong, else 1. Every "
+                "reply goes to standard output.", "",
+            "Objects inside replies:", ""]
+    for name in ("held", "event", "sample"):
+        out += [f"`{name}`:", ""] + _field_rows(OBJECTS[name], kinds=name == "event") + [""]
+    out += [WAY, ""]
+    for c in ORDER:
+        out.append(command_text(c))
+    out += [WOKEN, "", (http_text() if HTTP else HTTP_TEXT_OFF), "", LIMITS, "",
+            "## Version", "",
+            f"`api: {API}`. Fields and options are added without changing it; one that is renamed or removed "
+            f"raises it.", ""]
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def http_text():          # pragma: no cover - when nova serve exists
+    rows = [f"- `{COMMANDS[c]['http'][0]} {HTTP_PREFIX}{COMMANDS[c]['http'][1]}`: `nova {c}`" for c in ORDER]
+    return "## Over HTTP\n\n" + "\n".join(rows)
+
+
+# ---------------------------------------------------------------------- OpenAPI
+
+def _schema(type_, null=False):
+    if type_.startswith("list of "):
+        s = {"type": "array", "items": _schema(type_[8:])}
+    elif type_ in OBJECTS:
+        s = {"$ref": f"#/components/schemas/{type_}"}
+    else:
+        s = {"type": type_}
+    if null:
+        s = {"anyOf": [s, {"type": "null"}]} if "$ref" in s else {**s, "type": [s["type"], "null"]}
+    return s
+
+
+def _object_schema(fields, required=True):
+    props = {f.name: {**_schema(f.type, f.null), "description": f.meaning} for f in fields}
+    req = [f.name for f in fields if not f.when and not f.kinds] if required else []
+    return {"type": "object", "properties": props, "required": req}
+
+
+def openapi():
+    """The table as an OpenAPI 3.1 document, for the HTTP server (`nova serve`) and agent frameworks."""
+    comps = {k: _object_schema(v) for k, v in OBJECTS.items()}
+    comps["failure"] = _object_schema(ENVELOPE + FAILURE)
+    paths = {}
+    for c in ORDER:
+        spec = COMMANDS[c]
+        method, path = spec["http"]
+        params = []
+        for p in spec["params"]:
+            if not p.http:
+                continue
+            if p.type == "camera" and "{camera}" in path:
+                params.append({"name": "camera", "in": "path", "required": True, "schema": {"type": "string"},
+                               "description": p.meaning})
+                continue
+            sch = {"type": "string"}
+            if p.type in ("int", "float"):
+                sch = {"type": "integer" if p.type == "int" else "number", "minimum": p.low, "maximum": p.high}
+            elif p.choices and p.type == "choice":
+                sch = {"type": "string", "enum": p.choices}
+            if p.default is not None:
+                sch["default"] = p.default
+            q = {"name": p.name, "in": "query", "required": bool(p.required), "schema": sch,
+                 "description": p.meaning + (f" ({p.range_text()})" if p.type in ("when", "kinds", "zoom") else "")}
+            if p.many:
+                q.update(schema={"type": "array", "items": {"type": "string"}}, explode=True)
+            params.append(q)
+        reply = _object_schema(spec["fields"])
+        if c == "look":
+            ok = {"description": "The JPEG; the reply in the header X-Nova-Reply.",
+                  "content": {"image/jpeg": {}}, "headers": {"X-Nova-Reply": {"schema": reply}}}
+        elif c == "clip":
+            ok = {"description": "The video; the reply in the header X-Nova-Reply.",
+                  "content": {"video/mp4": {}}, "headers": {"X-Nova-Reply": {"schema": reply}}}
+        else:
+            kind = "application/x-ndjson" if c in ("cameras", "events") else "application/json"
+            ok = {"description": spec["reply"], "content": {kind: {"schema": reply}}}
+        responses = {"200": ok}
+        for e in spec["errors"]:
+            responses.setdefault(str(ERRORS[e][1]), {"description": "", "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/failure"}}}})
+            responses[str(ERRORS[e][1])]["description"] = ", ".join(
+                x for x in (responses[str(ERRORS[e][1])]["description"], e) if x)
+        paths[HTTP_PREFIX + path] = {method.lower(): {
+            "operationId": c, "summary": spec["summary"], "description": " ".join(spec["notes"]),
+            "parameters": params, "responses": responses}}
+    return {"openapi": "3.1.0",
+            "info": {"title": "Nova", "version": str(API),
+                     "description": "Cameras, events, samples, stills and clips of the cameras Nova runs."},
+            "security": [{"bearer": []}],
+            "paths": paths,
+            "components": {"schemas": comps, "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}}}
+
+
+# ---------------------------------------------------------------------- examples
+# The output of every example above, run by `python docs/gen_api.py --examples` with a fixed clock (UTC) against
+# the cameras of tests/api_world.py; tests/test_api.py runs them again and compares (fields that vary, such as
+# `ms`, aside).  Written by that script: do not edit by hand.
+# <examples>
+EXAMPLES = {'cameras': {'exit': 0,
+             'stdout': 'gate   running  640x360 h264 10 fps  memory 07:58:00.0 to 07:59:59.9 (0:01:59, 240 kB)  '
+                       'events on disk since 2026-12-12 02:12  (Front gate)\n'
+                       'yard   running  640x360 h264 10 fps + aac  memory 07:58:00.0 to 07:59:59.9 (0:01:59, 240 '
+                       'kB)\n'
+                       'porch  not running\n'},
+ 'cameras --json': {'exit': 0,
+                    'stdout': '{"ok": true, "camera": "gate", "name": "Front gate", "running": true, "playing": '
+                              'true, "width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", '
+                              '"audio_codec": null, "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 '
+                              '07:58:00.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, '
+                              '"seconds": 119.9, "bytes": 245340}, "events_on_disk": true, "events_since": {"t": '
+                              '1797041520.0, "time": "2026-12-12 02:12:00.0"}, "overlay": null}\n'
+                              '{"ok": true, "camera": "yard", "name": "yard", "running": true, "playing": true, '
+                              '"width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", "audio_codec": '
+                              '"aac", "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 07:58:00.0"}, '
+                              '"to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 119.9, '
+                              '"bytes": 245340}, "events_on_disk": false, "events_since": null, "overlay": null}\n'
+                              '{"ok": true, "camera": "porch", "name": "porch", "running": false, "playing": null, '
+                              '"width": null, "height": null, "fps": null, "video_codec": null, "audio_codec": '
+                              'null, "held": null, "events_on_disk": false, "events_since": null, "overlay": '
+                              'null}\n'},
+ 'clip gate --from -60s --as keys --json': {'exit': 0,
+                                            'stdout': '{"ok": true, "camera": "gate", "path": '
+                                                      '"/home/me/.cache/nova/clips/gate-20261212-080000-000-keys.mp4", '
+                                                      '"bytes": 25717, "as": "keys", "from": {"t": 1797062338.04, '
+                                                      '"time": "2026-12-12 07:58:58.0"}, "to": {"t": '
+                                                      '1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": '
+                                                      '62.0, "pictures": 32, "decoded": 31, "codec": "h264", '
+                                                      '"encoder": "libx264", "width": 640, "height": 360, '
+                                                      '"source_width": 640, "source_height": 360, "ms": 25, '
+                                                      '"notes": ["video only: a clip has no sound yet"]}\n'},
+ 'clip gate --from 02:13:20 --to 02:13:26 --json': {'exit': 1,
+                                                    'stdout': '{"ok": false, "camera": "gate", "error": '
+                                                              '"not_held", "message": "nothing in memory from that '
+                                                              'time: it holds 07:58:00.0 to 07:59:59.9 (120 s; a '
+                                                              'longer --recent, its owner\'s option, keeps more)", '
+                                                              '"hint": "nova clip gate --from 1797062280.0", '
+                                                              '"held": {"from": {"t": 1797062280.04, "time": '
+                                                              '"2026-12-12 07:58:00.0"}, "to": {"t": '
+                                                              '1797062399.94, "time": "2026-12-12 07:59:59.9"}, '
+                                                              '"seconds": 119.9, "bytes": 245340}}\n'},
+ 'events gate --from 02:00 --to 03:00 --json': {'exit': 0,
+                                                'stdout': '{"ok": true, "camera": "gate", "from": {"t": '
+                                                          '1797040800.0, "time": "2026-12-12 02:00:00.0"}, "to": '
+                                                          '{"t": 1797044400.0, "time": "2026-12-12 03:00:00.0"}, '
+                                                          '"source": "files", "events": [{"kind": "motion", '
+                                                          '"state": "end", "t": 1797041605.94, "time": "2026-12-12 '
+                                                          '02:13:25.9", "from": {"t": 1797041600.04, "time": '
+                                                          '"2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, '
+                                                          '"time": "2026-12-12 02:13:25.9"}, "seconds": 5.9, '
+                                                          '"more": false, "notes": [], "base_bytes": 220, '
+                                                          '"peak_ratio": 12.3, "pictures": 60, "bytes": 152790}], '
+                                                          '"notes": []}\n'},
+ 'events yard --json': {'exit': 0,
+                        'stdout': '{"ok": true, "camera": "yard", "from": {"t": 1797058800.0, "time": "2026-12-12 '
+                                  '07:00:00.0"}, "to": {"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}, '
+                                  '"source": "memory", "events": [{"kind": "sound", "state": "end", "t": '
+                                  '1797059981.96, "time": "2026-12-12 07:19:41.9", "from": {"t": 1797059980.0, '
+                                  '"time": "2026-12-12 07:19:40.0"}, "to": {"t": 1797059981.96, "time": '
+                                  '"2026-12-12 07:19:41.9"}, "seconds": 2.0, "more": false, "notes": [], '
+                                  '"base_dbfs": -50.1, "peak_dbfs": -20.3, "sound_frames": 50}], "notes": []}\n'},
+ 'look gate --from -60s --tiles 4 --width 640 --json': {'exit': 0,
+                                                        'stdout': '{"ok": true, "camera": "gate", "path": '
+                                                                  '"/run/user/1000/nova/look/gate-20261212-080000-000.jpg", '
+                                                                  '"bytes": 13870, "width": 640, "height": 360, '
+                                                                  '"stills": [{"t": 1797062340.04, "time": '
+                                                                  '"2026-12-12 07:59:00.0"}, {"t": 1797062360.04, '
+                                                                  '"time": "2026-12-12 07:59:20.0"}, {"t": '
+                                                                  '1797062380.04, "time": "2026-12-12 '
+                                                                  '07:59:40.0"}, {"t": 1797062398.04, "time": '
+                                                                  '"2026-12-12 07:59:58.0"}], "columns": 2, '
+                                                                  '"source_width": 640, "source_height": 360, '
+                                                                  '"region": "0,0,1,1", "age_seconds": 2.0, '
+                                                                  '"decoded": 4, "ms": 11, "notes": []}\n'},
+ 'look gate --json': {'exit': 0,
+                      'stdout': '{"ok": true, "camera": "gate", "path": '
+                                '"/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "bytes": 5375, "width": '
+                                '640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 '
+                                '07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": '
+                                '"0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 10, "notes": []}\n'},
+ 'look porch --json': {'exit': 1,
+                       'stdout': '{"ok": false, "camera": "porch", "error": "not_running", "message": "porch is '
+                                 'not running (its owner starts it).", "hint": "nova cameras"}\n'},
+ 'samples gate --from 02:13:18 --to 02:13:24 --json': {'exit': 0,
+                                                       'stdout': '{"ok": true, "camera": "gate", "from": {"t": '
+                                                                 '1797041598.0, "time": "2026-12-12 02:13:18.0"}, '
+                                                                 '"to": {"t": 1797041604.0, "time": "2026-12-12 '
+                                                                 '02:13:24.0"}, "source": "files", "samples": '
+                                                                 '[{"t": 1797041598, "time": "2026-12-12 '
+                                                                 '02:13:18.0", "pictures": 10, "key_bytes": 9000, '
+                                                                 '"other_bytes": 2046, "sound_dbfs": null}, {"t": '
+                                                                 '1797041599, "time": "2026-12-12 02:13:19.0", '
+                                                                 '"pictures": 10, "key_bytes": 0, "other_bytes": '
+                                                                 '2157, "sound_dbfs": null}, {"t": 1797041600, '
+                                                                 '"time": "2026-12-12 02:13:20.0", "pictures": 10, '
+                                                                 '"key_bytes": 0, "other_bytes": 25365, '
+                                                                 '"sound_dbfs": null}, {"t": 1797041601, "time": '
+                                                                 '"2026-12-12 02:13:21.0", "pictures": 10, '
+                                                                 '"key_bytes": 0, "other_bytes": 25465, '
+                                                                 '"sound_dbfs": null}, {"t": 1797041602, "time": '
+                                                                 '"2026-12-12 02:13:22.0", "pictures": 10, '
+                                                                 '"key_bytes": 0, "other_bytes": 25565, '
+                                                                 '"sound_dbfs": null}, {"t": 1797041603, "time": '
+                                                                 '"2026-12-12 02:13:23.0", "pictures": 10, '
+                                                                 '"key_bytes": 0, "other_bytes": 25665, '
+                                                                 '"sound_dbfs": null}, {"t": 1797041604, "time": '
+                                                                 '"2026-12-12 02:13:24.0", "pictures": 10, '
+                                                                 '"key_bytes": 0, "other_bytes": 25465, '
+                                                                 '"sound_dbfs": null}], "notes": []}\n'},
+ 'samples yard --from 07:19:39 --to 07:19:42': {'exit': 0,
+                                                'stdout': 'yard  2026-12-12 07:19:39.0 to 07:19:42.0  4 s\n'
+                                                          'time        pictures  key bytes  other bytes    dBFS\n'
+                                                          '07:19:39.0        10          0         2078   -50.1\n'
+                                                          '07:19:40.0        10       9000         2006   -20.3\n'
+                                                          '07:19:41.0        10          0         2194   -20.3\n'
+                                                          '07:19:42.0        10       9000         1907   -50.2\n'}}
+# </examples>
+
+
+def example_output(cmd, args):
+    return EXAMPLES.get(f"{cmd} {args}".strip())
+
+
+# ---------------------------------------------------------------------- `nova api`
+
+def main(tokens):
+    """`nova api [COMMAND] [--json | --openapi]`."""
+    tokens = list(tokens)
+    as_json, as_openapi = "--json" in tokens, "--openapi" in tokens
+    rest = [t for t in tokens if t not in ("--json", "--openapi")]
+    if len(rest) > 1 or (rest and rest[0] not in COMMANDS) or (as_json and as_openapi):
+        print(json.dumps(failure("bad_parameter", f"nova api takes one of {', '.join(ORDER)}, and --json or "
+                                                  f"--openapi; not {' '.join(tokens)!r}.", hint="nova api")))
+        return 2
+    if as_openapi:
+        print(json.dumps(openapi(), indent=1))
+    elif as_json:
+        t = table()
+        print(json.dumps(t["commands"][rest[0]] if rest else t, indent=1))
+    else:
+        print(command_text(rest[0]) if rest else manual(), end="")
+    return 0

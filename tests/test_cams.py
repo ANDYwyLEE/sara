@@ -374,39 +374,38 @@ def test_a_mac_python_app_that_fits_is_used_as_it_is_and_one_that_cannot_be_made
 
 # ---------------------------------------------------------------- nova look
 
+def nova(monkeypatch, listed):
+    """`nova CMD WORDS...` of the launcher against these cameras (no cameras.ini): its exit code."""
+    monkeypatch.setattr(cams, "load", lambda config, quiet=False: ({}, {}, listed))
+    return lambda cmd, *words: cams.api_command(cmd, list(words), "cameras.ini")
+
+
 def test_look_s_options_become_a_request():
+    import api
     now = 1_797_000_000.0
-    assert cams.look_options([], now) == ({"cmd": "look"}, None, None, False)
-    req, out, folder, as_json = cams.look_options(["--at", "-10s", "--zoom", "0.5,0.5,0.25,0.25", "--width=640",
-                                                   "-o", "x.jpg", "--json"], now)
-    assert req == {"cmd": "look", "at": now - 10, "zoom": "0.5,0.5,0.25,0.25", "width": 640}
-    assert (out, folder, as_json) == ("x.jpg", None, True)
-    req, out, folder, as_json = cams.look_options(["--from", "-2m", "--to", "-1m", "--tiles", "9", "--dir", "d"], now)
-    assert req == {"cmd": "look", "from": now - 120, "to": now - 60, "tiles": 9} and folder == "d" and not as_json
-    assert cams.look_options(["--at", "now"], now)[0] == {"cmd": "look"}        # the newest picture: nothing to say
-    for bad, word in ((["--at", "noon"], "--at: not a moment"), (["--at", "-5", "--from", "-9"], "one of them"),
-                      (["--to", "-5"], "--from begins"), (["--tiles", "4"], "needs --from"),
-                      (["--from", "-9", "--tiles", "1"], "from 2 to 36"), (["--width", "wide"], "from 16 to 8192"),
-                      (["--zoom", "2,2,1,1"], "ratios of the picture"), (["--fast"], "does not know '--fast'"),
-                      (["--at"], "--at needs a value")):
-        with pytest.raises(SystemExit) as e:
-            cams.look_options(bad, now)
-        assert word in str(e.value), bad
+    look = lambda *w: cams.look_request(api.parse_cli("look", list(w), now)[0])       # noqa: E731
+    assert look() == {"cmd": "look", "width": 1280}
+    assert look("--at", "-10s", "--zoom", "0.5,0.5,0.25,0.25", "--width=640") == {
+        "cmd": "look", "at": now - 10, "zoom": "0.5,0.5,0.25,0.25", "width": 640}
+    assert look("--from", "-2m", "--to", "-1m", "--tiles", "9") == {"cmd": "look", "from": now - 120, "to": now - 60,
+                                                                   "tiles": 9, "width": 1280}
+    assert look("--from", "-2m")["tiles"] == 6
+    assert look("--at", "now") == {"cmd": "look", "width": 1280}                     # the newest picture: nothing to say
 
 
 def test_look_s_line_for_a_camera():
-    still = {"ok": True, "path": "/run/x/gate.jpg", "bytes": 53648, "width": 1280, "height": 720, "age": 0.1,
-             "pictures": [{"t": 1.0, "time": "2026-12-12 02:13:20.4"}], "notes": []}
+    still = {"ok": True, "path": "/run/x/gate.jpg", "bytes": 53648, "width": 1280, "height": 720, "age_seconds": 0.1,
+             "stills": [{"t": 1.0, "time": "2026-12-12 02:13:20.4"}], "notes": []}
     assert cams.look_line("gate", 6, still, True) == "gate    02:13:20.4  1280x720  52 kB  /run/x/gate.jpg"
-    old = cams.look_line("gate", 4, dict(still, age=41.3), True)
+    old = cams.look_line("gate", 4, dict(still, age_seconds=41.3), True)
     assert old.splitlines()[1] == "      ! its newest picture is 41 s old: the camera is not sending"
-    assert "\n" not in cams.look_line("gate", 4, dict(still, age=41.3), False)   # a moment that was asked for is as old as it is
-    sheet = dict(still, pictures=[{"time": "2026-12-12 02:13:15.0"}, {"time": "2026-12-12 02:13:30.1"}],
+    assert "\n" not in cams.look_line("gate", 4, dict(still, age_seconds=41.3), False)   # a moment asked for is as old as it is
+    sheet = dict(still, stills=[{"time": "2026-12-12 02:13:15.0"}, {"time": "2026-12-12 02:13:30.1"}],
                  notes=["memory begins at 02:13:15.0: the sheet begins there, not at 02:13:00.0"])
     lines = cams.look_line("gate", 4, sheet, False).splitlines()
     assert lines[0].startswith("gate  2 stills 02:13:15.0 to 02:13:30.1  1280x720") and lines[1].startswith("      ! memory begins")
-    assert cams.look_line("gate", 4, {"ok": False, "error": "no picture yet"}, True) == "gate  no still: no picture yet"
-    assert "does not answer" in cams.look_line("gate", 4, None, True)
+    no = {"ok": False, "camera": "gate", "error": "no_pictures", "message": "no picture yet.", "hint": None}
+    assert cams.look_line("gate", 4, no, True) == "gate  no_pictures: no picture yet."
 
 
 def test_look_asks_every_running_camera_or_the_ones_named(tmp_path, monkeypatch, capsys):
@@ -417,8 +416,8 @@ def test_look_asks_every_running_camera_or_the_ones_named(tmp_path, monkeypatch,
         if address == "sock-c":
             return None                                     # a camera that does not answer
         open(request["path"], "wb").write(b"jpeg")
-        return {"ok": True, "path": request["path"], "bytes": 4, "width": 640, "height": 360, "age": 0.0, "notes": [],
-                "pictures": [{"t": 1.0, "time": "2026-12-12 02:13:20.4"}]}
+        return {"ok": True, "path": request["path"], "bytes": 4, "width": 640, "height": 360, "age_seconds": 0.0,
+                "notes": [], "stills": [{"t": 1.0, "time": "2026-12-12 02:13:20.4"}]}
 
     pids = {"a": {"pid": 11, "control": "sock-a"}, "b": {"pid": 12, "control": "sock-b"},
             "c": {"pid": 13, "control": "sock-c"}, "gone": {"pid": 14, "control": "sock-d"}}
@@ -426,8 +425,8 @@ def test_look_asks_every_running_camera_or_the_ones_named(tmp_path, monkeypatch,
     monkeypatch.setattr(cams, "alive", lambda pid: pid != 14)
     monkeypatch.setattr(cams, "control", control)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-    listed = [SimpleNamespace(id=i) for i in ("a", "b", "c", "gone", "never")]
-    look = lambda *tokens: cams.cmd_look({}, {}, listed, cams.Args(*cams.split_ids(list(tokens))))      # noqa: E731
+    listed = [cams.Camera(i, {"url": "rtsp://x/1"}) for i in ("a", "b", "c", "gone", "never")]
+    look = lambda *words: nova(monkeypatch, listed)("look", *words)      # noqa: E731
 
     assert look("a", "b", "--width", "640") == 0
     out = capsys.readouterr().out.splitlines()
@@ -443,21 +442,33 @@ def test_look_asks_every_running_camera_or_the_ones_named(tmp_path, monkeypatch,
     asked.clear()
     assert look() == 1                                      # every running camera; one does not answer
     out = capsys.readouterr().out
-    assert set(asked) == {"sock-a", "sock-b", "sock-c"} and "c  no still: the camera does not answer" in out
+    assert set(asked) == {"sock-a", "sock-b", "sock-c"} and "c  timeout: c did not answer in 60 s." in out
 
     assert look("a", "-o", str(tmp_path / "one.jpg"), "--json") == 0
     reply = json.loads(capsys.readouterr().out)
     assert reply["camera"] == "a" and reply["ok"] and reply["path"] == str(tmp_path / "one.jpg")
     assert look("a", "--dir", str(tmp_path / "there")) == 0 and len(os.listdir(tmp_path / "there")) == 1
+    capsys.readouterr()
 
-    for tokens, word in ((("gone",), "gone: not running"), (("never",), "never: not running"),
-                         (("nobody",), "unknown camera id 'nobody'"), (("a", "b", "-o", "x.jpg"), "-o names one file")):
-        with pytest.raises(SystemExit) as e:
-            look(*tokens)
-        assert word in str(e.value)
+    for words, code, exit_ in ((("gone",), "not_running", 1), (("never",), "not_running", 1),
+                               (("nobody",), "unknown_camera", 2), (("a", "b", "-o", "x.jpg"), "bad_parameter", 2)):
+        assert look(*words, "--json") == exit_
+        assert json.loads(capsys.readouterr().out)["error"] == code, words
     monkeypatch.setattr(cams, "alive", lambda pid: False)
-    with pytest.raises(SystemExit, match="no camera is running"):
-        look()
+    assert look() == 1 and "no camera is running" in capsys.readouterr().out
+
+
+def test_a_camera_of_an_older_nova_is_told_to_be_restarted(monkeypatch, capsys):
+    monkeypatch.setattr(cams, "read_pids", lambda: {"a": {"pid": 11, "control": "s"}})
+    monkeypatch.setattr(cams, "alive", lambda pid: True)
+    monkeypatch.setattr(cams, "control", lambda *a, **k: {"ok": False, "error": "unknown command 'look'"})
+    assert nova(monkeypatch, [cams.Camera("a", {"url": "rtsp://x/1"})])("look", "a", "--json") == 1
+    r = json.loads(capsys.readouterr().out)
+    assert r["error"] == "not_running" and "restart" in r["message"]
+    monkeypatch.setattr(cams, "control", lambda *a, **k: {"ok": False, "error": "it went wrong"})   # its words alone
+    assert nova(monkeypatch, [cams.Camera("a", {"url": "rtsp://x/1"})])("look", "a", "--json") == 1
+    r = json.loads(capsys.readouterr().out)
+    assert (r["error"], r["message"]) == ("failed", "it went wrong")
 
 
 def test_old_stills_leave_the_launcher_s_folder(tmp_path, monkeypatch):
@@ -476,39 +487,43 @@ def test_old_stills_leave_the_launcher_s_folder(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- nova events, nova samples
 
 def test_events_s_options():
+    import api
     now = 1_797_000_000.0
-    o = cams.events_options([], now)
-    assert (o["from"], o["to"], o["kinds"], o["follow"], o["wait"], o["json"]) == (None, None, None, False, None, False)
-    o = cams.events_options(["--from", "-10m", "--to", "-5m", "--kind", "motion,lost", "--json"], now)
-    assert (o["from"], o["to"], o["kinds"], o["json"]) == (now - 600, now - 300, ["motion", "lost"], True)
-    assert cams.events_options(["--wait"], now)["wait"] == 0.0                 # as long as it takes
-    assert cams.events_options(["--wait", "30", "--json"], now)["wait"] == 30.0
-    assert cams.events_options(["--wait", "--json"], now)["wait"] == 0.0 and cams.events_options(["--follow"], now)["follow"]
-    for bad, word in ((["--kind", "fox"], "some of motion,sound,lost"), (["--to", "-1m"], "--from begins"),
-                      (["--follow", "--wait"], "give one of them"), (["--wait", "soon"], "takes seconds"),
-                      (["--wait", "0"], "above 0"), (["--from", "noon"], "not a moment"), (["--all"], "does not know")):
-        with pytest.raises(SystemExit) as e:
-            cams.events_options(bad, now)
-        assert word in str(e.value), bad
+    o, _ = api.parse_cli("events", [], now)
+    assert (o["from"], o["to"], o["kind"], o["follow"], o["wait"], o["json"]) == (now - 3600, None, None, False, None,
+                                                                                  False)
+    o, _ = api.parse_cli("events", ["--from", "-10m", "--to", "-5m", "--kind", "motion,lost", "--json"], now)
+    assert (o["from"], o["to"], o["kind"], o["json"]) == (now - 600, now - 300, ["motion", "lost"], True)
+    assert api.parse_cli("events", ["--wait", "30", "--json"], now)[0]["wait"] == 30.0
+    assert api.parse_cli("events", ["--follow"], now)[0]["follow"]
+    for bad, word in ((["--kind", "fox"], "some of motion,sound,lost"), (["--from", "-1m", "--to", "-2m"], "comes before"),
+                      (["--follow", "--wait", "5"], "not both"), (["--wait", "soon"], "number from 1"),
+                      (["--wait", "0"], "number from 1"), (["--wait"], "needs a value"), (["--from", "noon"], "not a moment"),
+                      (["--all"], "does not know")):
+        assert word in api.parse_cli("events", bad, now)[1]["message"], bad
 
 
 def test_events_s_line_for_each_kind_of_record():
     from activity import stamp
+    from api import moment
     t = 1_797_000_000.0
     today = stamp(t)[:10]
-    motion = {"kind": "motion", "state": "end", "t": t + 9.4, "time": stamp(t + 9.4), "begin": t, "seconds": 9.4,
-              "peak": 8.2, "pictures": 61, "bytes": 140000, "base": 131, "more": False}
+    motion = {"kind": "motion", "state": "end", "t": t + 9.4, "time": stamp(t + 9.4), "from": moment(t),
+              "to": moment(t + 9.4), "seconds": 9.4, "more": False, "notes": [], "peak_ratio": 8.2, "pictures": 61,
+              "bytes": 140000, "base_bytes": 131}
     line = cams.event_line("gate", 5, motion, today)
     assert line == f"gate   {stamp(t)[11:]}  motion 9.4 s, 61 pictures up to 8.2 times the usual 131 bytes"
     assert cams.event_line("gate", 4, dict(motion, more=True), today).endswith(", goes on (cut at its longest)")
+    assert cams.event_line("gate", 4, dict(motion, notes=["Nova stopped"]), today).endswith(" (Nova stopped)")
     assert stamp(t)[:10] in cams.event_line("gate", 4, motion, "2027-01-01")          # another day: with its date
-    sound = {"kind": "sound", "state": "end", "t": t + 2, "begin": t, "seconds": 2.0, "peak": -12.0, "base": -52.4}
+    sound = {"kind": "sound", "state": "end", "t": t + 2, "from": moment(t), "seconds": 2.0, "peak_dbfs": -12.0,
+             "base_dbfs": -52.4}
     assert cams.event_line("gate", 4, sound, today).endswith("sound 2.0 s, up to -12.0 dBFS (usual -52.4)")
     assert cams.event_line("gate", 4, {"kind": "motion", "state": "begin", "t": t, "time": stamp(t)}, today).endswith(
         "motion begins")
     assert cams.event_line("gate", 4, {"kind": "lost", "t": t, "time": stamp(t), "reason": "the stream ended"},
                            today).endswith("lost: the stream ended")
-    assert cams.event_line("gate", 4, {"kind": "back", "t": t, "time": stamp(t), "after": 58.0}, today).endswith(
+    assert cams.event_line("gate", 4, {"kind": "back", "t": t, "time": stamp(t), "seconds": 58.0}, today).endswith(
         "back after 58 s")
 
 
@@ -554,17 +569,18 @@ def events_setup(tmp_path, monkeypatch):
 def test_events_come_from_the_files_and_from_a_running_camera_s_memory(tmp_path, monkeypatch, capsys):
     from test_activity import T0
     listed, folder = events_setup(tmp_path, monkeypatch)
-    ev = lambda *tokens: cams.cmd_events({}, {}, listed, cams.Args(*cams.split_ids(list(tokens))))    # noqa: E731
+    ev = lambda *words: nova(monkeypatch, listed)("events", *words)                   # noqa: E731
     assert ev("--from", str(T0), "--json") == 0
     out = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
-    assert [(r["camera"], r["kind"], r.get("state")) for r in out] == [("gate", "motion", "end"), ("yard", "lost", None)]
+    assert [(r["camera"], r["source"], [(e["kind"], e.get("state")) for e in r["events"]]) for r in out] == [
+        ("gate", "files", [("motion", "end")]), ("yard", "memory", [("lost", None)])]
     assert ev("gate", "--from", str(T0), "--kind", "lost") == 0 and capsys.readouterr().out == ""
     assert ev("porch", "--from", str(T0)) == 1
-    assert "porch: not running, and no event files" in capsys.readouterr().err
-    with pytest.raises(SystemExit, match="yard writes no events to disk"):
-        ev("yard", "--follow")
-    with pytest.raises(SystemExit, match="unknown camera id"):
-        ev("nobody")
+    assert "porch  not_recorded: porch is not running and writes no event files" in capsys.readouterr().out
+    assert ev("yard", "--follow", "--json") == 1
+    r = json.loads(capsys.readouterr().out)
+    assert r["error"] == "not_recorded" and "yard writes no event files" in r["message"] and r["camera"] == "yard"
+    assert ev("nobody") == 2 and "unknown_camera" in capsys.readouterr().out
 
 
 def test_wait_prints_the_first_new_record_and_follow_every_one(tmp_path, monkeypatch, capsys):
@@ -596,17 +612,19 @@ def test_wait_prints_the_first_new_record_and_follow_every_one(tmp_path, monkeyp
 def test_samples_one_line_a_second(tmp_path, monkeypatch, capsys):
     from test_activity import T0
     listed, folder = events_setup(tmp_path, monkeypatch)
-    sm = lambda *tokens: cams.cmd_samples({}, {}, listed, cams.Args(*cams.split_ids(list(tokens))))    # noqa: E731
+    sm = lambda *words: nova(monkeypatch, listed)("samples", *words)                  # noqa: E731
     assert sm("gate", "--from", str(T0 + 59), "--to", str(T0 + 61)) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0].startswith("gate  ") and lines[0].endswith("3 s") and len(lines) == 5
     assert [line.split()[1] for line in lines[2:]] == ["10", "10", "10"]
     assert sm("gate", "--from", str(T0 + 60), "--to", str(T0 + 60), "--json") == 0
-    row = json.loads(capsys.readouterr().out)
-    assert (row["camera"], row["t"], row["n"], row["b"], row["k"], row["a"]) == ("gate", T0 + 60, 10, 30000, 0, None)
+    r = json.loads(capsys.readouterr().out)
+    row, = r["samples"]
+    assert (r["camera"], r["source"], row["t"], row["pictures"], row["other_bytes"], row["key_bytes"],
+            row["sound_dbfs"]) == ("gate", "files", T0 + 60, 10, 30000, 0, None)
     assert sm("yard", "--from", str(T0)) == 0                       # running, no files: from its memory
-    for tokens, word in ((("gate",), "needs --from"), (("gate", "yard", "--from", "-1m"), "one camera id"),
-                         (("porch", "--from", "-1m"), "no sample files"), (("gate", "--from", "-1m", "--x"), "does not know")):
-        with pytest.raises(SystemExit) as e:
-            sm(*tokens)
-        assert word in str(e.value), tokens
+    capsys.readouterr()
+    for words, word in ((("gate", "yard", "--from", "-1m"), "one camera id"), (("porch",), "no sample files"),
+                        (("gate", "--x"), "does not know")):
+        assert sm(*words) in (1, 2)
+        assert word in capsys.readouterr().out, words

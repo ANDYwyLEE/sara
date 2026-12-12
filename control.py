@@ -116,14 +116,14 @@ class ControlServer(QObject):
                 return                                   # answered when the still or the clip is written
             reply = self.handle(req)
         except Exception as e:
-            reply = {"ok": False, "error": str(e)}
+            reply = {"ok": False, "error": "failed", "message": str(e)}
         self._reply(s, reply)
 
     def _work(self, s, req):
         try:
             reply = self.handle(req)
         except Exception as e:
-            reply = {"ok": False, "error": str(e)}
+            reply = {"ok": False, "error": "failed", "message": str(e)}
         try:
             self.answered.emit(s, reply)                 # written on the thread the connection lives on
         except RuntimeError:
@@ -150,25 +150,25 @@ class ControlServer(QObject):
             return {"ok": True}
         if cmd == "place":
             return self.place(req.get("geometry"), req.get("zoom"))
-        if cmd == "look":
+        # look, clip, events, samples: replies in api.py's words, an error with one of its codes
+        if cmd in ("look", "clip"):
             recent = _recent(self.core)
             if recent is None:
-                return {"ok": False, "error": "this camera keeps no pictures in memory (its log says why)"}
-            from recent import answer
-            return answer(recent, req)
-        if cmd == "clip":
-            recent = _recent(self.core)
-            if recent is None:
-                return {"ok": False, "error": "this camera keeps no pictures in memory (its log says why)"}
+                return {"ok": False, "error": "no_pictures",
+                        "message": "this camera keeps no pictures in memory (its log says why)"}
+            if cmd == "look":
+                from recent import answer
+                return answer(recent, req)
             import clip
             return clip.answer(recent, req)
         if cmd in ("events", "samples"):
             act = _activity(self.core)
             if act is None:
-                return {"ok": False, "error": "this camera keeps no record of what happens (its log says why)"}
+                return {"ok": False, "error": "not_recorded",
+                        "message": "this camera keeps no record of what happens (its log says why)"}
             import activity
             return activity.answer(act, req)
-        return {"ok": False, "error": f"unknown command {cmd!r}"}
+        return {"ok": False, "error": "unknown_command", "message": f"unknown command {cmd!r}"}
 
     def status(self):
         core = self.core
@@ -194,11 +194,14 @@ class ControlServer(QObject):
         }
         st["notes"] = self._notes()
         recent = _recent(core)
-        if recent is not None and recent.seconds:
-            st["recent"] = recent.held()                 # --recent: what `nova look` can go back to
+        if recent is not None:
+            st["held"] = recent.held()                   # what `nova look` and `nova clip` can go back to
+            st["recent_seconds"] = recent.seconds        # (--recent; 0: since the last key picture)
+            st["video_codec"] = recent.codec
         act = _activity(core)
         if act is not None:
             st["activity"] = act.summary()               # the last hour's events, and where they are written
+            st["fps"] = act.fps()
         if self.view is not None:
             g = self.view.geometry()
             st["geometry"] = f"{g.x()},{g.y()},{g.width()},{g.height()}"

@@ -1,0 +1,375 @@
+"""api.py: the one table of `nova cameras`, `nova events`, `nova samples`, `nova look` and `nova clip`, and that
+everything an agent reads agrees with it: the parsing, the replies, the examples, docs/agents.md, the speed."""
+import ast
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import textwrap
+import time
+
+import pytest
+
+import api
+import cams
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FIVE = ("cameras", "events", "samples", "look", "clip")
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory):
+    import api_world
+    return api_world.World(tmp_path_factory.mktemp("world"), extra=True)
+
+
+def replies(out):
+    return [json.loads(line) for line in out["stdout"].splitlines() if line.strip()]
+
+
+# ---------------------------------------------------------------- (1) the parsing comes from the table
+
+def test_the_five_commands_read_no_option_outside_the_table():
+    """An option parsed by hand in the launcher (take_option, `"--x" in tokens`) would be one the manual does not
+    have: the launcher's code of these commands names no option, it asks api.parse_cli."""
+    tree = ast.parse(open(os.path.join(ROOT, "cams.py"), encoding="utf-8").read())
+    funcs = {"cmd_cameras", "cmd_events", "cmd_samples", "cmd_look", "cmd_clip", "api_command", "look_request",
+             "clip_request"}
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name in funcs:
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and \
+                        re.fullmatch(r"--?[a-z][\w-]*", sub.value) and sub.value not in ("-h", "--help"):
+                    found.append(f"{node.name}: {sub.value!r}")
+                if isinstance(sub, ast.Call) and getattr(sub.func, "id", None) in ("take_option", "option_value"):
+                    found.append(f"{node.name}: {sub.func.id}()")
+    assert not found, found
+    assert set(cams.API_COMMANDS) == set(FIVE) == set(api.ORDER) and not set(FIVE) & set(cams.COMMANDS)
+
+
+def _a_value(p):
+    return {"when": "-10s", "int": str(p.low), "float": str(p.high), "choice": (p.choices or [""])[-1],
+            "kinds": ",".join(p.choices or []), "zoom": "0.5,0.5,0.5,0.5",
+            "path": "x" + (p.suffixes[0] if p.suffixes else "")}.get(p.type)
+
+
+def test_every_option_of_the_table_is_taken_and_any_other_refused():
+    now = 1_797_000_000.0
+    for cmd in FIVE:
+        for p in api.COMMANDS[cmd]["params"]:
+            if p.type == "camera":
+                continue
+            words = ["gate", p.cli] if p.type == "flag" else ["gate", p.cli, _a_value(p)]
+            if cmd == "clip" and p.name != "from":
+                words += ["--from", "-1m"] + (["--as", "video"] if p.name in ("width", "fps", "speed") else [])
+            if cmd == "look" and p.name in ("to", "tiles"):
+                words += ["--from", "-1m"]
+            values, bad = api.parse_cli(cmd, words, now)
+            assert bad is None, (cmd, words, bad)
+            assert values[p.name] is not None and values["camera"] == ["gate"]
+            assert p.name in values.given
+        values, bad = api.parse_cli(cmd, ["gate", "--fast"], now)
+        assert values is None and bad["error"] == "bad_parameter" and "does not know `--fast`" in bad["message"]
+        assert bad["hint"] == f"nova api {cmd}"
+
+
+def test_a_query_string_is_read_by_the_same_rules_as_a_command_line():
+    """`nova serve` reads `?from=-10s&width=640` with the function the launcher reads `--from -10s --width 640`
+    with: the same values, the same refusals in the same words, and what is for the command line alone refused."""
+    now = 1_797_000_000.0
+    cases = [("look", "gate", "at=-10s&width=640&zoom=0.5,0.5,0.25,0.25", ["--at", "-10s", "--width", "640", "--zoom",
+                                                                          "0.5,0.5,0.25,0.25"]),
+             ("look", "gate", "from=-2m&tiles=9", ["--from", "-2m", "--tiles", "9"]),
+             ("look", "gate", "width=99999", ["--width", "99999"]),
+             ("look", "gate", "tiles=4", ["--tiles", "4"]),
+             ("clip", "gate", "from=-5m&as=keys&speed=10", ["--from", "-5m", "--as", "keys", "--speed", "10"]),
+             ("clip", "gate", "from=-5m&fps=5", ["--from", "-5m", "--fps", "5"]),
+             ("events", None, "camera=gate&camera=yard&kind=motion,lost&wait=30",
+              ["gate", "yard", "--kind", "motion,lost", "--wait", "30"]),
+             ("events", None, "kind=fox", ["--kind", "fox"]),
+             ("samples", "gate", "from=noon", ["--from", "noon"])]
+    for cmd, cid, query, words in cases:
+        q = api.parse_query(cmd, query, cid, now)
+        c = api.parse_cli(cmd, ([cid] if cid else []) + words, now)
+        assert q == c, (cmd, query)
+    for cmd, query in (("look", "o=x.jpg"), ("events", "follow"), ("cameras", "json=1"), ("look", "--at=-1s")):
+        values, bad = api.parse_query(cmd, query, None, now)
+        assert values is None and bad["error"] == "bad_parameter", query
+
+
+def test_the_rules_between_options_are_kept_and_said_in_the_manual_s_words():
+    now = 1_797_000_000.0
+    for cmd in FIVE:
+        for rule in api.COMMANDS[cmd]["rules"]:
+            assert api.rule_text(cmd, rule) in api.command_text(cmd)
+    for cmd, words, rule in (("look", ["--at", "-5s", "--from", "-9s"], ("one_of", "at", "from")),
+                             ("look", ["--to", "-5s"], ("needs", "to", "from")),
+                             ("look", ["--from", "-1s", "--to", "-9s"], ("order", "from", "to")),
+                             ("look", ["a", "b", "-o", "x.jpg"], ("one_camera", "o")),
+                             ("clip", ["gate", "--from", "-1m", "--width", "320"], ("only_as", "width", "keys", "video")),
+                             ("clip", ["gate", "--from", "-1m", "--as", "keys", "--fps", "5"], ("only_as", "fps", "video")),
+                             ("events", ["--wait", "5", "--follow"], ("one_of", "wait", "follow"))):
+        values, bad = api.parse_cli(cmd, words, now)
+        assert bad["message"] == api.rule_text(cmd, rule).replace("`", "`"), (cmd, words)
+    for words, word in ((["--at", "noon"], "not a moment"), (["--tiles", "1", "--from", "-9"], "from 2 to 36"),
+                        (["--width", "wide"], "from 16 to 8192"), (["--zoom", "2,2,1,1"], "rx,ry,rw,rh"),
+                        (["--at"], "needs a value"), (["-o", "x.png"], ".jpg")):
+        assert word in api.parse_cli("look", words, now)[1]["message"], words
+    assert "takes one camera id" in api.parse_cli("clip", ["--from", "-1m"], now)[1]["message"]
+    assert "needs `--from`" in api.parse_cli("clip", ["gate"], now)[1]["message"]
+    values, _ = api.parse_cli("events", [], now)
+    assert values["from"] == now - 3600 and values["to"] is None and not values.given      # the defaults
+    assert api.parse_cli("look", ["--at", "now"], now)[0]["at"] is None                   # the newest picture
+
+
+def test_one_name_means_one_thing_in_every_reply():
+    """`from` is a moment wherever it is, `bytes` an integer, `notes` a list: a name with two types would be two
+    things under one name."""
+    seen = {}
+    fields = [f for c in FIVE for f in api.COMMANDS[c]["fields"]] + api.FAILURE
+    fields += [f for v in api.OBJECTS.values() for f in v]
+    for f in fields:
+        seen.setdefault(f.name, set()).add(f.type)
+    assert {k: v for k, v in seen.items() if len(v) > 1} == {}
+    params = {}
+    for c in FIVE:
+        for p in api.COMMANDS[c]["params"]:
+            params.setdefault(p.name, set()).add((p.type, p.cli))
+    assert {k: v for k, v in params.items() if len(v) > 1} == {}
+    for c in FIVE:
+        assert set(api.COMMANDS[c]["errors"]) <= set(api.ERRORS)
+        names = [f.name for f in api.COMMANDS[c]["fields"]]
+        assert names[:2] == ["ok", "camera"] and len(names) == len(set(names))
+
+
+# ---------------------------------------------------------------- (2) the replies are what the table says
+
+ERROR_CASES = {
+    "cameras": ["cameras nobody", "cameras --fast"],
+    "events": ["events", "events nobody", "events --kind fox", "events porch", "events yard --wait 5", "events lane",
+               "events gate --wait 1"],
+    "samples": ["samples nobody", "samples gate --to -1h --from -1m", "samples porch", "samples lane",
+                "samples yard --from 01:00 --to 02:00"],
+    "look": ["look", "look nobody", "look --width 1", "look porch", "look gate --at 01:00", "look door", "look lane",
+             "look gate --failed"],
+    "clip": ["clip nobody --from -1m", "clip gate", "clip porch --from -1m", "clip gate --from 01:00 --to 01:01",
+             "clip door --from -1m", "clip lane --from -1m", "clip gate --from -10s --busy",
+             "clip gate --from -10s --failed"],
+}
+SUCCESS_CASES = {
+    "cameras": ["cameras", "cameras gate porch"],
+    "events": ["events gate yard", "events gate --from 00:00 --kind motion", "events yard --from 07:00", "events gate yard --from -10h"],
+    "samples": ["samples gate --from 02:13:00 --to 02:14:00", "samples yard --from -10s"],
+    "look": ["look gate yard", "look gate --at -30s --zoom 0.25,0.25,0.5,0.5", "look gate yard --from -60s --tiles 9"],
+    "clip": ["clip gate --from -20s", "clip gate --from -20s --as video --fps 2 --width 320", "clip yard --from -1m --as keys"],
+}
+
+
+def _run(world, line):
+    """`line --json` in the world; --failed and --busy are this test's: the camera fails or is making a clip."""
+    gate = world.servers["gate"].core.vid_worker.recent
+    failing, busy = " --failed" in line, " --busy" in line
+    line = line.replace(" --failed", "").replace(" --busy", "")
+    saved = gate.look, gate.clip
+    if failing:
+        gate.look = gate.clip = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("the disk caught fire"))
+    if busy:
+        gate._clipping.acquire()
+    try:
+        return world.run(line + " --json")
+    finally:
+        gate.look, gate.clip = saved
+        if busy:
+            gate._clipping.release()
+
+
+@pytest.mark.parametrize("cmd", FIVE)
+def test_every_reply_and_every_error_is_what_the_table_says(world, cmd):
+    """Run against made-up cameras, each command's replies have every field of the table and no other, of its
+    type; and every error code the table lists for the command comes out of one of the cases, with its exit."""
+    codes = set()
+    for line in SUCCESS_CASES[cmd] + ERROR_CASES[cmd]:
+        out = _run(world, line)
+        got = replies(out)
+        assert got, line
+        tail = " --wait" in line or " --follow" in line
+        for r in got:
+            assert api.check_reply(cmd, r, searched=not tail) == [], (line, r)
+            if not r["ok"]:
+                codes.add(r["error"])
+        assert out["exit"] == api.exit_code(got), line
+        if line in SUCCESS_CASES[cmd]:
+            assert all(r["ok"] for r in got) and out["exit"] == 0, (line, got)
+    assert codes == set(api.COMMANDS[cmd]["errors"])
+
+
+def test_a_new_field_or_error_outside_the_table_is_found():
+    good = {"ok": True, "camera": "gate", "path": "/x.jpg", "bytes": 1, "width": 2, "height": 2,
+            "stills": [{"t": 1.0, "time": "x"}], "columns": 1, "source_width": 2, "source_height": 2, "region": "0,0,1,1",
+            "age_seconds": 0.0, "decoded": 1, "ms": 1, "notes": []}
+    assert api.check_reply("look", good) == []
+    assert api.check_reply("look", dict(good, faces=3)) == ["reply.faces is not in the table"]
+    assert api.check_reply("look", {k: v for k, v in good.items() if k != "region"}) == ["reply.region is missing"]
+    assert api.check_reply("look", dict(good, width="2")) == ["reply.width is str, not integer"]
+    assert api.check_reply("look", dict(good, stills=[{"t": 1.0}])) == ["reply.stills[0].time is missing"]
+    bad = api.failure("busy", "x", "gate")
+    assert "not one of nova look's errors" in api.check_reply("look", bad)[0]
+    with pytest.raises(ValueError):
+        api.failure("on_fire", "x")
+    rec = {"kind": "lost", "t": 1.0, "time": "x", "reason": "r", "peak_ratio": 2.0}
+    assert api.check_fields(rec, api.EVENT, event=True) == [".peak_ratio does not belong here".join(["reply", ""])]
+
+
+def test_every_error_code_in_the_code_is_one_of_the_table():
+    """A camera process's error (recent.py, clip.py, activity.py, control.py) and the launcher's carry a code of
+    api.ERRORS; control.py's `unknown_command` is the one the launcher turns into not_running."""
+    used = set()
+    for f in glob.glob(os.path.join(ROOT, "*.py")):
+        text = open(f, encoding="utf-8").read()
+        used |= set(re.findall(r'failure\(\s*"(\w+)"', text))
+        used |= set(re.findall(r'"error": "(\w+)"', text))
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "LookError" and len(node.args) > 1:
+                used.add(node.args[1].value)
+    assert used - {"unknown_command"} <= set(api.ERRORS), used - set(api.ERRORS)
+    assert {"not_held", "busy", "bad_parameter", "no_pictures", "failed"} <= used
+
+
+def test_no_reply_carries_a_camera_s_address_password_or_options(world):
+    from api_world import SECRET
+    lines = [line for c in FIVE for line in SUCCESS_CASES[c] + ERROR_CASES[c] if "--wait" not in line]
+    for line in lines + ["cameras", "events --from 00:00", "look gate"]:
+        out = _run(world, line)["stdout"] if "--" in line or line.startswith("look") else world.run(line)["stdout"]
+        assert SECRET not in out and "192.0.2." not in out and "rtsp" not in out and "rtmp" not in out, line
+
+
+def test_the_help_of_a_command_is_its_part_of_the_manual(world, capsys):
+    for cmd in FIVE:
+        assert cams.main([cmd, "--help"]) == 0
+        assert capsys.readouterr().out == api.command_text(cmd)
+        assert cams.main(["api", cmd]) == 0
+        assert capsys.readouterr().out == api.command_text(cmd)
+        assert api.command_text(cmd) in api.manual()
+    assert cams.main(["api"]) == 0 and capsys.readouterr().out == api.manual()
+    assert cams.main(["api", "--json"]) == 0 and json.loads(capsys.readouterr().out)["api"] == api.API
+    assert cams.main(["api", "nothing"]) == 2 and json.loads(capsys.readouterr().out)["error"] == "bad_parameter"
+    usage = cams.USAGE
+    for cmd in FIVE:
+        assert f"nova {cmd}" in usage
+
+
+def test_the_openapi_document_has_every_command_and_parameter():
+    doc = api.openapi()
+    json.dumps(doc)
+    assert doc["openapi"].startswith("3.1")
+    for cmd in FIVE:
+        method, path = api.COMMANDS[cmd]["http"]
+        op = doc["paths"][api.HTTP_PREFIX + path][method.lower()]
+        names = {p["name"] for p in op["parameters"]}
+        assert names == {p.name for p in api.COMMANDS[cmd]["params"] if p.http}, cmd
+        for e in api.COMMANDS[cmd]["errors"]:
+            assert e in op["responses"][str(api.ERRORS[e][1])]["description"]
+    assert set(doc["components"]["schemas"]) >= {"moment", "held", "event", "sample", "failure"}
+
+
+# ---------------------------------------------------------------- (3) the examples are real output
+
+def _masked(cmd, text):
+    """An example's output with what varies from run to run (api.F varies: ms, an encoder's bytes) made equal."""
+    varies = {f.name for f in api.COMMANDS[cmd]["fields"] if f.varies}
+    out = []
+    for line in text.splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            out.append(re.sub(r"\b\d+ kB\b", "* kB", line))
+            continue
+        if r.get("ok"):
+            r.update({k: "*" for k in varies if k in r})
+        out.append(json.dumps(r))
+    return out
+
+
+def test_every_example_in_the_manual_is_what_nova_prints(tmp_path):
+    """Each example of the table run again against the made-up cameras on the fixed clock prints what the manual
+    shows (`python docs/gen_api.py --examples` writes them)."""
+    import api_world
+    tz = os.environ.get("TZ")
+    if not api_world.utc():
+        pytest.skip("the time zone cannot be set here")
+    try:
+        w = api_world.World(tmp_path)
+        for cmd in FIVE:
+            for args, _ in api.COMMANDS[cmd]["examples"]:
+                stored = api.example_output(cmd, args)
+                assert stored is not None, f"no output for `nova {cmd} {args}`: run python docs/gen_api.py --examples"
+                got = w.run(f"{cmd} {args}")
+                assert got["exit"] == stored["exit"], args
+                assert _masked(cmd, got["stdout"]) == _masked(cmd, stored["stdout"]), f"nova {cmd} {args}"
+        assert set(api.EXAMPLES) == {f"{c} {a}".strip() for c in FIVE for a, _ in api.COMMANDS[c]["examples"]}
+    finally:
+        if tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = tz
+        time.tzset()
+
+
+# ---------------------------------------------------------------- (4) docs/agents.md is current
+
+def test_docs_agents_md_is_what_nova_api_prints():
+    page = open(os.path.join(ROOT, "docs", "agents.md"), encoding="utf-8").read()
+    assert page == api.manual(), "docs/agents.md is out of date: python docs/gen_api.py"
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "docs", "gen_api.py"), "--check"], capture_output=True,
+                       text=True)
+    assert r.returncode == 0, r.stderr
+    assert len(page.splitlines()) < 480                     # read whole by a model that starts from nothing
+    for word in ("Claude", "claude", "/home/andy", "raptor", "192.168."):
+        assert word not in page
+
+
+def test_the_user_guide_points_to_the_contract_and_lists_no_reply_fields_of_its_own():
+    guide = open(os.path.join(ROOT, "docs", "user-guide.md"), encoding="utf-8").read()
+    assert guide.count("agents.md") >= 3
+    for old in ("`age`", "`source` (the camera", "`pictures` (the time", "`n` pictures", "`after`"):
+        assert old not in guide, old
+
+
+# ---------------------------------------------------------------- (5) fast: no Qt, no PyAV in the launcher
+
+def test_the_launcher_answers_these_commands_without_qt_or_pyav(tmp_path):
+    """`nova api`, `nova cameras`, `nova events` (files and a camera's memory) and the launcher's side of
+    `nova look` and `nova clip` import neither PySide6 nor av nor numpy: a model waits for each of them."""
+    ini = tmp_path / "cameras.ini"
+    ev = tmp_path / "events" / "gate"
+    ev.mkdir(parents=True)
+    (ev / "2026-12-12.events.jsonl").write_text(json.dumps({"kind": "lost", "t": 1797040800.0, "time": "x",
+                                                            "reason": "r"}) + "\n")
+    ini.write_text(f"[gate]\nurl = rtsp://192.0.2.1/\nopts = --events-dir {tmp_path / 'events'}\n"
+                   "[yard]\nurl = rtsp://192.0.2.2/\n")
+    os.chmod(ini, 0o600)
+    script = textwrap.dedent(f"""
+        import sys, json
+        sys.path.insert(0, {ROOT!r})
+        import cams
+        def control(address, request, timeout=3.0):
+            if request["cmd"] == "status":
+                return {{"ok": True, "uptime": 99, "playing": True, "video": "640x360"}}
+            if request["cmd"] == "events":
+                return {{"ok": True, "events": []}}
+            return {{"ok": True, "path": request.get("path", "/x"), "bytes": 1}}
+        cams.read_pids = lambda: {{"gate": {{"pid": 1, "control": "g"}}, "yard": {{"pid": 2, "control": "y"}}}}
+        cams.alive = lambda pid: True
+        cams.control = control
+        for words in (["api"], ["api", "--openapi"], ["cameras", "--json"], ["events", "--from", "1797000000"],
+                      ["look", "--json"], ["clip", "gate", "--from", "-1m", "--json"], ["samples", "yard"]):
+            cams.main(["-c", {str(ini)!r}] + words)
+        heavy = [m for m in ("PySide6", "av", "numpy") if m in sys.modules]
+        print("HEAVY", heavy, file=sys.stderr)
+    """)
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path / "run"), XDG_CACHE_HOME=str(tmp_path / "cache"))
+    r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, cwd=str(tmp_path))
+    assert "HEAVY []" in r.stderr, r.stderr[-2000:]

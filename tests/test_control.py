@@ -90,7 +90,7 @@ def test_status_place_stop_and_errors(app, address):
     assert (status["record"], status["stream"], status["audio"]) == ("on", "waiting", "off")
     assert status["status"].startswith("Unreachable")          # no frame yet: the overlay text counts
     assert place == {"ok": True} and View.placed == ("10,20,640,360", "0,0,1,1")
-    assert bad["ok"] is False and "dance" in bad["error"]
+    assert bad["ok"] is False and bad["error"] == "unknown_command" and "dance" in bad["message"]
     assert stop == {"ok": True}
     app.processEvents(); time.sleep(0.05); app.processEvents()
     assert quits == [1]
@@ -207,22 +207,25 @@ def test_a_still_is_made_while_the_camera_goes_on(app, address, tmp_path):
     finally:
         srv.close()
     assert look["ok"] and look["path"] == path and (look["width"], look["height"]) == (320, 180)
-    assert len(look["pictures"]) == 1 and open(path, "rb").read()[:3] == b"\xff\xd8\xff"
+    assert len(look["stills"]) == 1 and open(path, "rb").read()[:3] == b"\xff\xd8\xff"
     assert threads == ["look"] * 3                          # not the thread of the event loop
-    assert status["recent"]["packets"] == 25 and status["recent"]["seconds"] == 60.0
-    assert zoomed["ok"] and zoomed["region"] == [160, 90, 160, 90]
-    assert not bad["ok"] and "nothing in memory from that time" in bad["error"] and bad["held"]["packets"] == 25
+    assert status["held"]["bytes"] > 0 and status["recent_seconds"] == 60.0 and status["video_codec"] == "h264"
+    assert zoomed["ok"] and zoomed["region"] == "0.5,0.5,0.5,0.5"
+    assert not bad["ok"] and bad["error"] == "not_held" and "nothing in memory from that time" in bad["message"]
+    assert bad["held"] == status["held"]
     assert "last 0:00:0" in cams.live_state(dict(status, ok=True)) and "in memory (0 MB)" in cams.live_state(dict(status, ok=True))
 
 
 def test_a_camera_without_that_memory_says_so(app, address, tmp_path):
     srv = ControlServer(address, "cam1", Core(), None, lambda: None)       # (an older worker, or one whose memory failed)
     reply = srv.handle({"cmd": "look", "path": str(tmp_path / "still.jpg")})
-    assert not reply["ok"] and "keeps no pictures in memory" in reply["error"]
-    assert "recent" not in srv.status()
+    assert not reply["ok"] and reply["error"] == "no_pictures" and "keeps no pictures in memory" in reply["message"]
+    assert "held" not in srv.status()
     class Core2(Core):
         vid_worker = type("W", (), {"last_frame_time": 0.0, "recent": kept(tmp_path, seconds=0.0)})()
-    assert "recent" not in ControlServer(address, "cam1", Core2(), None, lambda: None).status()   # no --recent: not in `nova status`
+    st = ControlServer(address, "cam1", Core2(), None, lambda: None).status()
+    assert st["recent_seconds"] == 0 and st["held"]["bytes"] > 0                   # `nova cameras` says what it holds
+    assert "in memory" not in cams.live_state(dict(st, ok=True))                  # no --recent: not in `nova status`
 
 
 def test_whoever_asked_and_left_gets_no_reply(app, address):
@@ -250,8 +253,9 @@ def test_events_and_samples_are_answered_from_the_camera_s_memory(app, address):
     finally:
         srv.close()
     assert [(r["kind"], r.get("state")) for r in events["events"]] == [("motion", "end"), ("lost", None)]
-    assert [s["n"] for s in samples["samples"]] == [10, 10]
+    assert [s["pictures"] for s in samples["samples"]] == [10, 10]
     assert status["activity"] == {"motion": 1, "sound": 0, "lost": 1, "last": round(t + 7, 3), "dir": None}
     assert "events of the last hour: motion 1 sound 0 lost 1" in cams.live_state(dict(status, ok=True))
     reply = ControlServer(address, "cam1", Core(), None, lambda: None).handle({"cmd": "events"})
-    assert not reply["ok"] and "keeps no record of what happens" in reply["error"]     # an older worker
+    assert not reply["ok"] and reply["error"] == "not_recorded"                      # an older worker
+    assert "keeps no record of what happens" in reply["message"]

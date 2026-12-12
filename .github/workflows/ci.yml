@@ -46,6 +46,8 @@ jobs:
                                      if any(k in n for k in ("nvenc", "cuvid", "qsv", "amf", "videotoolbox", "vaapi", "d3d11", "mf"))))
       - name: Generated doc tables are current
         run: python docs/gen_keys.py --check
+      - name: The agents' manual is current (docs/agents.md = nova api)
+        run: python docs/gen_api.py --check
       - name: Launcher help
         run: ./nova -h
       - name: Tests

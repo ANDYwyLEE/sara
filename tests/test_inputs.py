@@ -204,8 +204,9 @@ def test_control_requests_are_checked():
     import control
     fake = SimpleNamespace(status=lambda: {"pid": 1}, quit_fn=lambda: None, place=lambda g, z: {"ok": True, "g": g, "z": z})
     handle = control.ControlServer.handle
-    assert handle(fake, "not a dict") == {"ok": False, "error": "unknown command None"}
-    assert handle(fake, {"cmd": "format"}) == {"ok": False, "error": "unknown command 'format'"}
+    assert handle(fake, "not a dict") == {"ok": False, "error": "unknown_command", "message": "unknown command None"}
+    assert handle(fake, {"cmd": "format"}) == {"ok": False, "error": "unknown_command",
+                                               "message": "unknown command 'format'"}
     assert handle(fake, {"cmd": "status"}) == {"ok": True, "pid": 1}
     assert handle(fake, {"cmd": "place", "geometry": "1,2,3,4"}) == {"ok": True, "g": "1,2,3,4", "z": None}
 

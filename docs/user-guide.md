@@ -10,6 +10,10 @@
 - [Zoom](#zoom)
 - [Audio](#audio)
 - [Snapshots](#snapshots)
+- [For programs and AI agents](#for-programs-and-ai-agents)
+- [Stills from memory: nova look](#stills-from-memory-nova-look)
+- [Clips from memory: nova clip](#clips-from-memory-nova-clip)
+- [What happened: nova events and nova samples](#what-happened-nova-events-and-nova-samples)
 - [Where settings are stored](#where-settings-are-stored)
 - [Environment variables](#environment-variables)
 - [Logs](#logs)
@@ -135,10 +139,12 @@ nova run    [ID]     [options]       one camera in this terminal: log on screen,
 nova stop   [ID ...] [--timeout S]   stop cameras started by start/record (saves state like Ctrl-C)
 nova restart [ID ...] [options]      stop, then start again as launched (record stays record, layout stays)
 nova status                          launched cameras: running or exited, uptime, and what each is doing now
+nova cameras [ID ...]                what cameras there are, whether each runs, what its memory and event files hold
+nova events [ID ...] [options]       what happened: motion, sound, a lost connection, with their times
+nova samples ID [options]            one line a second: pictures, their bytes, the sound level
 nova look   [ID ...] [options]       a still of each running camera, or of a moment its memory holds, as a JPEG
 nova clip   ID --from WHEN [options] a video file of a stretch its memory holds: as it came, or made small
-nova events [ID ...] [options]       what happened: motion, sound, a lost connection, with their times
-nova samples ID --from WHEN          one line a second: pictures, their bytes, the sound level
+nova api [COMMAND]                   the manual of those five for programs and AI agents (docs/agents.md)
 nova list                            cameras, enabled state and options (passwords masked)
 nova find [NETWORK | ADDRESS ...]    look for cameras on the network and add the ones you pick to cameras.ini
 nova doctor                          versions, drivers, the FFmpeg build, cameras.ini summary: paste it into a bug report
@@ -317,6 +323,19 @@ What cameras send is decoded by the FFmpeg inside PyAV: G.711 µ-law and A-law, 
 
 **S** saves the current frame as `snapshots/<camera>_YYYYMMDD_HHMMSS.png` (`--snapshot-dir` / `--output-dir` change the folder). The PNG is encoded off the GUI thread; the full frame is saved regardless of zoom.
 
+## For programs and AI agents
+
+Five commands read what the running cameras hold and never change a camera: `nova cameras` (what there is), `nova events` (what happened), `nova samples` (the raw numbers of every second), `nova look` (stills) and `nova clip` (video). They answer a person in short lines and a program, with `--json`, in one JSON object a line, every one with `ok` and `camera`, and a failure with an error code, a sentence and the call that would work. The exit code is 0 when all went well, 2 when the request itself is wrong, 1 when a camera gave nothing. They use the same words everywhere (a moment is `t` and `time`, a region of the picture `rx,ry,rw,rh`), and they import neither Qt nor PyAV, so the launcher answers in tens of milliseconds.
+
+**[docs/agents.md](agents.md) is their exact contract**: every option with its values and default, every field of every reply, every error, and examples that are Nova's real output. It is written for an AI model that has never seen Nova and is given that page alone; `nova api` prints the same page, `nova api look` (or `nova look --help`) one command's part, `nova api --json` the table it is all made from, and `nova api --openapi` the same as an OpenAPI 3.1 document for an HTTP server to come. The sections below describe the commands for people.
+
+```
+$ nova cameras
+gate   running  1920x1080 h264 10 fps + pcm_mulaw  memory 02:03:20.4 to 02:13:20.4 (0:10:00, 23 MB)  events on disk since 2026-12-01 00:00
+yard   running  2560x1440 hevc 15 fps  memory 02:13:18.1 to 02:13:20.3 (0:00:02, 1 MB)
+porch  not running
+```
+
 ## Stills from memory: nova look
 
 Every running camera keeps the video it was sent last in memory, as it came, and `nova look` makes stills of it: for a person at a terminal, a script, or an AI agent that watches the cameras with you and should not be sent video. It asks the camera's process over its control channel, so it takes no second connection to the camera, and it works for a camera in a window, one that records, and one that does neither.
@@ -345,7 +364,7 @@ yard  02:13:20.3  1280x720  61 kB  /run/user/1000/nova/look/yard-20261212-021320
 - **`--zoom rx,ry,rw,rh`** is a region as fractions of the picture, as for a window (`0.5,0.4,0.2,0.2`: a fifth of the width and of the height, from the middle rightwards). It is cut out of the decoded picture before anything is made smaller, so a region of a 2160p camera is a still of up to its own pixels where the whole picture at that width would show a tenth of them. This is the way to read a number plate or look into a nest box: ask for the region, not for a larger picture.
 - **A camera for stills alone**: `nova start ID --headless --recent 10m` (or those options in the camera's `opts`) keeps the packets and decodes nothing: a 1080p camera at 10 pictures a second took 0.5 % of a core that way and a 2160p HEVC camera at 8 Mbit/s 2.4 %. The log says `not decoded: its packets are kept for nova look`. With `-r` or `-t` beside it the camera is decoded or copied as ever.
 - **The files** go to a folder of the session that only you can read (`$XDG_RUNTIME_DIR/nova/look` on Linux, which is memory; the temporary folder elsewhere), and stills older than an hour are removed from it at the next `nova look`. Files named with `-o` or `--dir` are yours to keep.
-- **`--json`** prints one line per camera: `ok`, `path`, `width`, `height`, `pictures` (the time of each still, in the sheet's order, as text and as seconds since 1970), `columns`, `source` (the camera's picture size), `region` (the pixels shown), `age` (seconds since the newest still's picture arrived), `notes`, and `error` with `held` (what memory holds) where there is no still. The exit code is 1 when a camera gave none.
+- **`--json`** prints one line per camera, which says what the still shows: the moment of each picture on it, the region of the camera's picture, how old the newest picture was, what it cost; a camera that gave none says why, with what its memory holds. The fields are in [docs/agents.md](agents.md#nova-look). The exit code is 1 when a camera gave none.
 - **The newest picture is old** (`! its newest picture is 41 s old: the camera is not sending`): the camera's stream has stopped or is reconnecting; the still is the last picture that came.
 - An AV1 camera on an FFmpeg build that decodes AV1 only through a GPU (the custom build's, [docs/custom-ffmpeg.md](custom-ffmpeg.md)) has no stills yet, and neither has a capture device that sends uncompressed pictures; the reply says so.
 
@@ -385,7 +404,7 @@ gate  keys  02:08:20.2 to 02:13:21.2  301.1 s  152 pictures  640x360 h264  2.0 M
 - **A clip is one connection**: a stretch over a reconnect ends where the connection ended, and says so (`! the camera's connection ended at 02:11:04.2: the clip ends there`); ask again from the next one. A stretch before what memory holds begins where memory begins, and says that too. A clip is 15 minutes at most. It has no sound yet.
 - **One clip at a time per camera.** A second one asked for while one is made is refused at once with what runs (`a clip of this camera is being made (--as video from 02:08:20.2, begun 12 s ago)`); stills are made beside it. The camera's window and recording go on: the clip is written on a thread of its own. The 1080p camera at 25 a second recorded with `-e copy` while each kind of clip of it was made, `--as video` with one thread and with four: its recording had every picture, one every 40 ms without a gap.
 - **The files** go to `~/.cache/nova/clips` (`$XDG_CACHE_HOME`; `~/Library/Caches/nova/clips` on a Mac, `%LOCALAPPDATA%\nova\clips` on Windows), on disk: the folder of the stills is memory on Linux, and five minutes of an 8 Mbit/s camera are 300 MB. At every `nova clip` that writes there, clips older than a day are removed, then the oldest while the others take more than 2 GB, and no clip is written there while the disk has less than 1 GB free. Files named with `-o` or `--dir` are yours to keep.
-- **`--json`** prints one line: `ok`, `path`, `bytes`, `as`, `from` and `to` (`t` in seconds since 1970 and `time` as text), `seconds` (the file's length), `pictures` (in the file), `decoded`, `codec`, `encoder`, `width`, `height`, `source` (the camera's picture size), `ms`, `notes`, and `error` with `held` where there is no clip. The exit code is 1 without one. The launcher waits a minute and two seconds for every second asked for.
+- **`--json`** prints one line: the file, when its first and last picture came, its length, its pictures and how many were decoded, its codec and size, and why there is none where there is none; the fields are in [docs/agents.md](agents.md#nova-clip). The exit code is 1 without one. The launcher waits a minute and two seconds for every second asked for.
 - **How far back** is what `--recent` keeps (see `nova look`); a copy of a camera that keeps only its last key picture interval is a clip of a second or two.
 
 ## What happened: nova events and nova samples
@@ -410,12 +429,12 @@ porch  02:41:07.9  lost: no picture for 10 s; reconnecting
 porch  02:41:19.0  back after 11 s
 ```
 
-- **Samples**, one a second: `t` (seconds since 1970), `n` pictures, `b` bytes of the pictures that are not key pictures, `k` bytes of key pictures, `a` the loudest sound in that second in dBFS (the RMS level of a sound frame; `null` without sound). A second in which nothing came has `n` 0. They are the raw numbers: whatever Nova's rule below misses, a program can find in them by a rule of its own.
-- **Motion**: the baseline is the median size of the pictures that are not key pictures over the last five minutes, learned from the pictures that were not active, and it needs 50 of them before the first event. A picture is active above three times the baseline and 400 bytes above it; two active pictures within a second begin a `motion` event, and it ends five seconds after the last active one. The record of its end has `begin`, `seconds`, `peak` (the largest picture as a multiple of the baseline), `pictures` and `bytes` (of the active pictures) and `base` (the baseline in bytes). Sizes are per picture, so a camera whose packets come in bursts does not look active, and key pictures never are.
+- **Samples**, one a second: the pictures that came, the bytes of the key pictures and of the others, and the loudest sound in that second in dBFS (the RMS level of a sound frame; none without sound). A second in which nothing came has 0 pictures. They are the raw numbers: whatever Nova's rule below misses, a program can find in them by a rule of its own. Without `--from`, `nova samples` gives the last minute.
+- **Motion**: the baseline is the median size of the pictures that are not key pictures over the last five minutes, learned from the pictures that were not active, and it needs 50 of them before the first event. A picture is active above three times the baseline and 400 bytes above it; two active pictures within a second begin a `motion` event, and it ends five seconds after the last active one. The record of its end says when it began and ended, the largest picture as a multiple of the baseline, the active pictures and their bytes, and the baseline in bytes. Sizes are per picture, so a camera whose packets come in bursts does not look active, and key pictures never are.
 - **A change that stays** (the light goes on, the camera is turned, day turns to night) is active for as long as it stays: an event is cut after five minutes (`"more": true`), the baseline is then learned from the last minute, and the picture as it is now makes no event.
-- **Sound**: a sound frame is active 12 dB above the room's own level (the median of each second's loudest frame over five minutes, which it needs 30 seconds of) and above -50 dBFS; two active frames within a second begin a `sound` event, which ends as a motion event does, with `peak` and `base` in dBFS. The level comes from the sound Nova decodes anyway; G.711, most cameras' sound, is decoded with everything else.
-- **`lost`** says why the connection went or the camera could not be reached (`reason`), once for a loss however many attempts fail after it; **`back`** says when the first packet came again and how long it was gone (`after`).
-- **Begin and end are two records.** `--follow` and `--wait` print a `begin` as soon as it is written (0.5 s after the second active picture on the test camera), so whoever waits is woken when it begins; a search prints an event once, by its end, and an event that has not ended by its begin. A program reads the keys it knows and leaves the others: later versions add to the records.
+- **Sound**: a sound frame is active 12 dB above the room's own level (the median of each second's loudest frame over five minutes, which it needs 30 seconds of) and above -50 dBFS; two active frames within a second begin a `sound` event, which ends as a motion event does, with the loudest frame and the room's level in dBFS. The level comes from the sound Nova decodes anyway; G.711, most cameras' sound, is decoded with everything else.
+- **`lost`** says why the connection went or the camera could not be reached, once for a loss however many attempts fail after it; **`back`** says when the first packet came again and how long it was gone.
+- **Begin and end are two records.** `--follow` and `--wait` print a `begin` as soon as it is written (0.5 s after the second active picture on the test camera), so whoever waits is woken when it begins; a search prints an event once, by its end, and an event that has not ended by its begin. A program reads the keys it knows and leaves the others: later versions add to the records. Every field of a record is in [docs/agents.md](agents.md#nova-events).
 - **A camera that sends a constant bit rate** fills every picture to the same size whatever moves: its sizes say little and Nova's rule finds little there. The samples show it (`b` flat); such a camera can be set to a variable bit rate in its own settings. A camera that sends key pictures only (MJPEG) has no motion events.
 - The constants can be set for all cameras in the environment (`[env]` in `cameras.ini`): `NOVA_MOTION_RATIO` (3), `NOVA_MOTION_FLOOR` (400 bytes), `NOVA_QUIET_S` (5), `NOVA_EVENT_MAX_S` (300), `NOVA_SOUND_DB` (12).
 - **In memory and on disk**: every camera keeps the last hour in memory, which costs nothing worth naming (about 5 µs a packet on a 24-core PC). `--events` (in the camera's `opts`) writes it to disk as well, into `events/NAME/` (beside `videos/`, under `--output-dir` where one is given; `--events-dir DIR` names the folder and implies `--events`): `YYYY-MM-DD.samples.jsonl`, one line a minute with arrays of 60, and `YYYY-MM-DD.events.jsonl`, one line a record. The files are this user's own, and days older than `NOVA_EVENTS_DAYS` (30) are removed by the camera. They answer when the camera is not running; for a running camera without `--events`, `nova events` and `nova samples` ask the camera for its last hour. `--follow` and `--wait` read the files and need `--events`.

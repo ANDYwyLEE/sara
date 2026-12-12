@@ -61,9 +61,10 @@ def test_a_second_counts_its_pictures_their_bytes_and_the_loudest_sound():
     a.sound(-31.5, T0 + 0.6)
     a.video(140, False, T0 + 2.5)          # a second without anything between them
     s = {x["t"]: x for x in a.samples(T0, T0 + 2)}
-    assert s[int(T0)] == {"t": int(T0), "time": activity.stamp(T0)[:19], "n": 3, "b": 280, "k": 20000, "a": -31.5}
-    assert (s[int(T0) + 1]["n"], s[int(T0) + 1]["a"]) == (0, None)        # no sound: None, not a level
-    assert s[int(T0) + 2]["b"] == 140 and len(s) == 3
+    assert s[int(T0)] == {"t": int(T0), "time": activity.stamp(T0), "pictures": 3, "other_bytes": 280,
+                          "key_bytes": 20000, "sound_dbfs": -31.5}
+    assert (s[int(T0) + 1]["pictures"], s[int(T0) + 1]["sound_dbfs"]) == (0, None)        # no sound: None, not a level
+    assert s[int(T0) + 2]["other_bytes"] == 140 and len(s) == 3
 
 
 def test_samples_are_written_one_line_a_minute_and_read_back_as_memory_has_them(tmp_path):
@@ -100,7 +101,7 @@ def test_a_minute_written_when_the_connection_went_and_again_at_its_end_counts_o
     a.video(170, False, T0 + 30)
     a.video(150, False, T0 + 61)
     rows = activity.read_samples(str(tmp_path), T0, T0 + 59)
-    assert len(rows) == 60 and sum(r["n"] for r in rows) == 2 and rows[30]["b"] == 170
+    assert len(rows) == 60 and sum(r["pictures"] for r in rows) == 2 and rows[30]["other_bytes"] == 170
 
 
 def test_samples_ask_for_nothing_that_has_not_come_yet(clock):
@@ -129,10 +130,10 @@ def test_a_still_scene_makes_no_event_and_a_moving_one_makes_one_with_its_begin_
     recs = a.events()
     assert kinds(recs) == [("motion", "begin"), ("motion", "end")]
     begin, done = recs
-    assert begin["t"] == pytest.approx(t, abs=1e-3) and 100 <= begin["base"] <= 160
-    assert done["begin"] == begin["t"] and done["t"] == pytest.approx(end - 0.1, abs=1e-3)
+    assert begin["t"] == pytest.approx(t, abs=1e-3) and 100 <= begin["base_bytes"] <= 160 and begin["from"]["t"] == begin["t"]
+    assert done["from"]["t"] == begin["t"] and done["to"]["t"] == done["t"] and done["t"] == pytest.approx(end - 0.1, abs=1e-3)
     assert done["pictures"] == 40 and done["bytes"] == 40 * 3000
-    assert done["peak"] == pytest.approx(3000 / done["base"], abs=0.1)
+    assert done["peak_ratio"] == pytest.approx(3000 / done["base_bytes"], abs=0.1)
     assert done["seconds"] == pytest.approx(3.9, abs=0.05) and done["more"] is False
 
 
@@ -235,7 +236,7 @@ def test_a_sound_above_the_room_s_own_level_is_an_event():
     quiet_room(a, 10, start=t + 2, seed=2)
     begin, end = a.events()
     assert (begin["kind"], begin["state"], end["state"]) == ("sound", "begin", "end")
-    assert end["peak"] == -12.0 and end["frames"] == 50 and -56 < end["base"] < -51
+    assert end["peak_dbfs"] == -12.0 and end["sound_frames"] == 50 and -56 < end["base_dbfs"] < -51
     assert end["seconds"] == pytest.approx(1.96, abs=0.05)
 
 
@@ -290,7 +291,7 @@ def test_the_connection_s_loss_is_said_once_and_its_return_with_the_time_it_was_
     a.video(150, False, T0 + 70)
     recs = a.events()
     assert kinds(recs) == [("lost", None), ("back", None)]
-    assert recs[0]["reason"] == "no picture for 10 s; reconnecting" and recs[1]["after"] == 58.0
+    assert recs[0]["reason"] == "no picture for 10 s; reconnecting" and recs[1]["seconds"] == 58.0
 
 
 def test_a_camera_that_cannot_be_reached_from_the_start_is_lost():
@@ -311,7 +312,7 @@ def test_a_lost_connection_ends_the_motion_it_was_in_and_a_stop_ends_what_is_ope
     t = still_scene(b, 60)
     moving(b, t, 2.0)
     b.close()
-    assert b.events()[-1]["note"] == "Nova stopped" and b.events()[-1]["state"] == "end"
+    assert b.events()[-1]["notes"] == ["Nova stopped"] and b.events()[-1]["state"] == "end"
 
 
 # ---------------------------------------------------------------- records and files
@@ -345,7 +346,7 @@ def test_a_search_gives_an_event_once_and_an_open_one_by_its_begin(tmp_path):
                                                                       ("motion", "begin")]
     assert activity.read_events(str(tmp_path), start=t2 + 1) == []
     first_end = search[0]
-    within = activity.read_events(str(tmp_path), start=first_end["begin"] - 5, end=first_end["begin"] + 0.5)
+    within = activity.read_events(str(tmp_path), start=first_end["from"]["t"] - 5, end=first_end["from"]["t"] + 0.5)
     assert within == [first_end]                            # an event that began in the stretch and ended after it
     assert activity.read_events(str(tmp_path), kinds=["sound"]) == []
     assert a.events(kinds=["motion"], ends=True) == search
@@ -397,9 +398,10 @@ def test_the_control_channel_s_request():
     assert reply["ok"] and kinds(reply["events"]) == [("lost", None)]
     assert kinds(activity.answer(a, {"cmd": "events"})["events"]) == [("motion", "end"), ("lost", None)]
     rows = activity.answer(a, {"cmd": "samples", "from": T0 + 10, "to": T0 + 19})["samples"]
-    assert [r["t"] for r in rows] == list(range(int(T0) + 10, int(T0) + 20)) and rows[0]["n"] == 10
+    assert [r["t"] for r in rows] == list(range(int(T0) + 10, int(T0) + 20)) and rows[0]["pictures"] == 10
     assert not activity.answer(a, {"cmd": "events", "from": "noon"})["ok"]
-    assert "kinds are some of" in activity.answer(a, {"cmd": "events", "kinds": ["fox"]})["error"]
+    fox = activity.answer(a, {"cmd": "events", "kinds": ["fox"]})
+    assert fox["error"] == "bad_parameter" and "kinds are some of" in fox["message"]
 
 
 def test_a_picture_costs_little_time():
@@ -453,8 +455,8 @@ def test_the_worker_hands_over_every_packet_every_sound_frame_and_the_end_of_the
     with av.open(camera_with_sound(tmp_path)) as c:
         w._stream_loop(c, "file")
     rows = w.activity.samples()
-    assert sum(r["n"] for r in rows) == 30 and sum(r["k"] for r in rows) > 0 and sum(r["b"] for r in rows) > 0
-    assert max(r["a"] for r in rows if r["a"] is not None) == pytest.approx(-6.0, abs=0.5)
+    assert sum(r["pictures"] for r in rows) == 30 and sum(r["key_bytes"] for r in rows) > 0 and sum(r["other_bytes"] for r in rows) > 0
+    assert max(r["sound_dbfs"] for r in rows if r["sound_dbfs"] is not None) == pytest.approx(-6.0, abs=0.5)
     assert kinds(w.activity.events()) == [("lost", None)] and w.activity.events()[0]["reason"] == "the stream ended"
     assert any(n.endswith(".events.jsonl") for n in os.listdir(tmp_path / "events"))
 

@@ -64,21 +64,7 @@ nova - start and stop the Nova cameras listed in cameras.ini (template: cameras.
   nova stop   [ID ...] [--timeout S]       stop cameras started by start/record (saves state like Ctrl-C)
   nova restart [ID ...] [nova.py options]  stop, then start again as launched (record stays record, layout stays)
   nova status                              launched cameras: running or exited, uptime, recording/stream state
-  nova look   [ID ...] [--at WHEN]         a still of each running camera (or of the given ids) as a JPEG, made of
-              [--from WHEN [--to WHEN] [--tiles N]]   what the camera holds in memory; with --from a sheet of N
-              [--zoom rx,ry,rw,rh] [--width W]        stills, each with its time.  WHEN: -10s, -2m, 14:03:20,
-              [-o FILE | --dir DIR] [--json]          "2026-12-12 02:13:20".  --zoom cuts a region out of the
-                                           camera's own pixels.  The past needs --recent TIME on the camera
-  nova clip   ID --from WHEN [--to WHEN]   a video file of what the camera holds in memory: the camera's packets
-              [--as copy|keys|video]       as they came (copy), its key pictures (keys), or every picture
-              [--width W] [--fps F]        decoded, at most F a second (video); keys and video are scaled to
-              [--speed N]                  W (640) and encoded, --speed N plays them N times as fast.  One
-              [-o FILE | --dir DIR] [--json]  connection, 15 min at most, no sound yet
-  nova events [ID ...] [--from WHEN] [--to WHEN]  what happened: motion, sound, lost/back records (the last
-              [--kind motion,sound,lost]          hour unless --from says), from the files of a camera with
-              [--follow | --wait [S]] [--json]    --events, else from a running camera's memory.  --follow prints
-                                           records as they come, --wait the first new one (exit 1 after S s)
-  nova samples ID --from WHEN [--to WHEN] [--json]  one line a second: pictures, their bytes, sound level
+{api_usage}
   nova list                                cameras, enabled state and options (passwords masked)
   nova find [NETWORK | ADDRESS ...]        look for cameras on the network (ONVIF, RTSP), ask for the user name and
                                            password of the ones you pick, and add them to cameras.ini
@@ -117,6 +103,8 @@ except Exception:  # pragma: no cover - util.py missing only in a broken checkou
     def no_display(env): return False
     def parse_when(t, now=None): raise ValueError("util.py is missing")
     NO_DISPLAY = ""
+import api                          # noqa: E402  (the five commands for programs: their lines below come from it)
+USAGE = USAGE.replace("{api_usage}", api.usage())
 
 MAX_ID_LEN = 64        # a camera id names a log file and a socket; longer ids are refused
 
@@ -1199,9 +1187,9 @@ def live_state(st):
     for k in ("record", "stream"):
         if st.get(k) not in (None, "off", "n/a"):
             parts.append(f"{k} {st[k]}")
-    held = st.get("recent") or {}
-    if held.get("from") and held.get("to"):
-        parts.append(f"last {fmt_uptime(held['to'] - held['from'])} in memory ({held.get('bytes', 0) / 1048576:.0f} MB)")
+    held = st.get("held") or {}
+    if st.get("recent_seconds") and held.get("from"):
+        parts.append(f"last {fmt_uptime(held['seconds'])} in memory ({held.get('bytes', 0) / 1048576:.0f} MB)")
     act = st.get("activity")
     if act:
         counts = " ".join(f"{k} {act.get(k, 0)}" for k in ("motion", "sound", "lost"))
@@ -1221,6 +1209,190 @@ def runtime_dir():
     return os.path.join(base, "nova")
 
 
+# ------------------------------------------------------------------ cameras, events, samples, look, clip
+# The commands a program or an AI agent uses.  Their options, replies and errors are api.py's table: they are read
+# by api.parse_cli (the HTTP server will read a query with the same function), every reply has `ok` and `camera`,
+# and a failure has an error code of api.ERRORS with a message and a hint.  None of them imports Qt or PyAV here.
+
+def _ordered(cmd, reply):
+    """A reply's fields in the order of the table (what is not in it last, where the tests find it)."""
+    import api
+    names = [f.name for f in (api.ENVELOPE + api.FAILURE if not reply.get("ok") else api.COMMANDS[cmd]["fields"])]
+    out = {k: reply[k] for k in names if k in reply}
+    out.update((k, v) for k, v in reply.items() if k not in out)
+    return out
+
+
+def _put(cmd, reply, as_json, text=None):
+    """Print one reply: a JSON line, or for a person its text (`text(reply)`; a failure has a line of its own)."""
+    if as_json:
+        print(json.dumps(_ordered(cmd, reply)), flush=True)
+    elif not reply.get("ok"):
+        print(failure_line(reply), flush=True)
+    elif text is not None:
+        print(text(reply), flush=True)
+
+
+def failure_line(reply, w=0):
+    who = reply.get("camera") or "nova"
+    line = f"{who:<{w}}  {reply['error']}: {reply['message']}"
+    return line + (f"\n{'':<{max(w, len(who))}}  hint: {reply['hint']}" if reply.get("hint") else "")
+
+
+def _arg(v):
+    """A WHEN in a hint: the moment's seconds, which every shell passes as they are."""
+    return f"{v:.1f}" if isinstance(v, float) else str(v)
+
+
+def _hint(cmd, cid, code, values, held=None):
+    """The call that would work after this error, where there is one."""
+    span = held and held.get("from") and held.get("to")
+    if code in ("unknown_camera", "not_running"):
+        return "nova cameras"
+    if code == "not_held" and span:
+        if cmd == "look" and values.get("at") is not None:
+            near = held["from"] if values["at"] < held["from"]["t"] else held["to"]
+            return f"nova look {cid} --at {_arg(near['t'])}"
+        if cmd == "look":
+            return f"nova look {cid} --from {_arg(held['from']['t'])} --to {_arg(held['to']['t'])}"
+        as_ = values.get("as") or "copy"
+        return f"nova clip {cid} --from {_arg(held['from']['t'])}" + ("" if as_ == "copy" else f" --as {as_}")
+    if code == "busy":
+        return f"nova {cmd} {cid} " + " ".join(f"--{k} {_arg(values[k])}" for k in ("from", "to", "as")
+                                               if values.get(k) is not None)
+    if code == "timeout":
+        return "nova cameras"
+    if code == "not_recorded":
+        return f"nova {cmd} {cid} --from {'-1m' if cmd == 'samples' else '-10m'}" if cid else "nova cameras"
+    return None
+
+
+def _from_camera(cmd, cid, reply, values, waited):
+    """A camera process's reply as the launcher gives it on: with `camera`, and a failure with its hint."""
+    import api
+    if reply is None:
+        return api.failure("timeout", f"{cid} did not answer in {waited:.0f} s.", cid, hint=_hint(cmd, cid, "timeout",
+                                                                                                   values))
+    if reply.get("ok"):
+        return {"ok": True, "camera": cid, **{k: v for k, v in reply.items() if k not in ("ok", "camera")}}
+    code, message = reply.get("error"), reply.get("message")
+    if code == "unknown_command" or str(code).startswith("unknown command"):
+        code, message = "not_running", f"{cid} runs a Nova without `nova {cmd}`; its owner has to restart it."
+    elif code not in api.ERRORS:                        # a Nova of before the table: its error is a sentence
+        code, message = "failed", str(code or message or "no reason given")
+    facts = {"held": reply["held"]} if "held" in reply else {}
+    return api.failure(code, message, cid, hint=_hint(cmd, cid, code, values, reply.get("held")), **facts)
+
+
+def _not_running(cmd, cid, values):
+    import api
+    return api.failure("not_running", f"{cid} is not running (its owner starts it).", cid,
+                       hint=_hint(cmd, cid, "not_running", values))
+
+
+def _statuses(entries):
+    """{camera id: its status reply, or None} for {id: pid-file entry} of running cameras, asked side by side."""
+    out = {}
+
+    def ask(cid, entry):
+        st = control(entry.get("control"), {"cmd": "status"})
+        out[cid] = st if st and st.get("ok") else None
+
+    threads = [threading.Thread(target=ask, args=item, daemon=True) for item in entries.items()]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    return out
+
+
+def _running():
+    return {k: v for k, v in read_pids().items() if alive(v["pid"])}
+
+
+def _name_now():
+    t = time.time()
+    return time.strftime("%Y%m%d-%H%M%S", time.localtime(t)) + f"-{int(t * 1000) % 1000:03d}"
+
+
+def _folder(values, default):
+    """The folder a file goes to: --dir (made if need be), else default(); (folder, None) or (None, failure)."""
+    import api
+    if values.get("dir"):
+        try:
+            os.makedirs(values["dir"], exist_ok=True)
+        except OSError as e:
+            return None, api.failure("bad_parameter", f"cannot make {values['dir']}: {e.strerror or e}.")
+        return values["dir"], None
+    return default()
+
+
+# ------------------------------------------------------------------ nova cameras
+
+def events_since(folder):
+    """The moment of the oldest record in a camera's event files; None without any."""
+    import activity
+    found = []
+    for what in (activity.EVENTS, activity.SAMPLES):
+        files = activity.day_files(folder, what) if folder else []
+        if files:
+            found += [r["t"] for r in activity.read_lines(files[0])[:1] if isinstance(r.get("t"), (int, float))]
+    return min(found) if found else None
+
+
+def camera_line(r, w):
+    """What `nova cameras` prints for one camera."""
+    from api import stamp
+    parts = [f"{r['camera']:<{w}}", "running" if r["running"] else "not running"]
+    if r["running"]:
+        if r.get("width"):
+            parts.append(f"{r['width']}x{r['height']} {r.get('video_codec') or '?'}"
+                         + (f" {r['fps']:g} fps" if r.get("fps") else "")
+                         + (f" + {r['audio_codec']}" if r.get("audio_codec") else ""))
+        held = r.get("held") or {}
+        if held.get("from"):
+            size = (f"{held['bytes'] / 1048576:.0f} MB" if held["bytes"] >= 1048576 else
+                    f"{max(1, round(held['bytes'] / 1024))} kB")
+            parts.append(f"memory {held['from']['time'][11:]} to {held['to']['time'][11:]} "
+                         f"({fmt_uptime(held['seconds'])}, {size})")
+        if r.get("playing") is False:
+            parts.append("no picture: " + (r.get("overlay") or "?"))
+    if r.get("events_on_disk"):
+        since = r.get("events_since")
+        parts.append("events on disk" + (f" since {stamp(since['t'])[:16]}" if since else ""))
+    return "  ".join(parts) + (f"  ({r['name']})" if r.get("name") and r["name"] != r["camera"] else "")
+
+
+def cmd_cameras(values, defaults, env, cams, as_json):
+    import activity
+    from api import moment
+    chosen = [c for i in values["camera"] for c in cams if c.id == i] if values["camera"] else list(cams)
+    running = _running()
+    states = _statuses({c.id: running[c.id] for c in chosen if c.id in running})
+    w = max([len(c.id) for c in chosen] or [1])
+    for cam in chosen:
+        st = states.get(cam.id)
+        folder = events_folder(cam, defaults, st)
+        since = events_since(folder)
+        size = str((st or {}).get("video") or "")
+        wh = [int(v) for v in size.split("x")] if re.fullmatch(r"\d+x\d+", size) else [None, None]
+        playing = st.get("playing") if st else None
+        reply = {"ok": True, "camera": cam.id, "name": cam.name, "running": cam.id in running,
+                 "playing": playing, "width": wh[0], "height": wh[1], "fps": (st or {}).get("fps"),
+                 "video_codec": (st or {}).get("video_codec"),
+                 "audio_codec": (str(st["audio_codec"]).split()[0] if st and st.get("audio_codec") else None),
+                 "held": (st or {}).get("held"),
+                 "events_on_disk": bool(((st or {}).get("activity") or {}).get("dir") or
+                                        (folder and activity.day_files(folder, activity.SAMPLES))
+                                        or since is not None),
+                 "events_since": moment(since),
+                 "overlay": (" ".join(str(st.get("status") or "").split()) or None) if st and not playing else None}
+        _put("cameras", reply, as_json, lambda r: camera_line(r, w))
+    return 0
+
+
+# ------------------------------------------------------------------ nova look
+
 def look_dir():
     """Where `nova look` writes when no place is named: memory on Linux, and gone with the session.  What is
     older than LOOK_KEPT_S there is removed, so a program that asks every minute does not fill it."""
@@ -1236,98 +1408,64 @@ def look_dir():
     return d
 
 
-def look_options(extra, now=None):
-    """`nova look`'s options -> (the request for the cameras, the file, the folder, JSON output)."""
-    extra = list(extra)
-    req = {"cmd": "look"}
-    for name, key in (("--at", "at"), ("--from", "from"), ("--to", "to")):
-        v, _ = take_option(extra, name)
-        if v is not None:
-            try:
-                req[key] = parse_when(v, now)
-            except ValueError as e:
-                sys.exit(f"{name}: {e}")
-    if "at" in req and "from" in req:
-        sys.exit("--at is one moment, --from [--to] a stretch: give one of them")
-    if "to" in req and "from" not in req:
-        sys.exit("--to ends a stretch that --from begins")
-    for name, key, low, high in (("--tiles", "tiles", 2, 36), ("--width", "width", 16, 8192)):
-        v, _ = take_option(extra, name)
-        if v is not None:
-            if not v.isdigit() or not low <= int(v) <= high:
-                sys.exit(f"{name} needs a number from {low} to {high}, not {v!r}")
-            req[key] = int(v)
-    if "tiles" in req and "from" not in req:
-        sys.exit("--tiles is the count of stills on a sheet: it needs --from")
-    v, _ = take_option(extra, "--zoom")
-    if v is not None:
-        if parse_zoom(v) is None:
-            sys.exit(f"--zoom needs rx,ry,rw,rh as ratios of the picture (0.5,0.5,0.25,0.25), not {v!r}")
-        req["zoom"] = v
-    out, _ = take_option(extra, "-o")
-    folder, _ = take_option(extra, "--dir")
-    as_json = "--json" in extra
-    extra = [t for t in extra if t != "--json"]
-    if extra:
-        sys.exit(f"nova look does not know {extra[0]!r} (nova -h lists its options)")
-    return {k: v for k, v in req.items() if v is not None}, out, folder, as_json
-
-
 def look_line(cid, w, reply, asked_now):
     """What `nova look` prints for one camera."""
-    if not reply:
-        return f"{cid:<{w}}  no still: the camera does not answer (was it started before `nova look` existed?)"
     if not reply.get("ok"):
-        return f"{cid:<{w}}  no still: {reply.get('error')}"
-    pics = reply.get("pictures") or []
+        return failure_line(reply, w)
+    pics = reply.get("stills") or []
     when = (pics[0]["time"][11:] if len(pics) == 1 else
             f"{len(pics)} stills {pics[0]['time'][11:]} to {pics[-1]['time'][11:]}") if pics else "?"
     lines = [f"{cid:<{w}}  {when}  {reply.get('width')}x{reply.get('height')}  "
              f"{max(1, round(reply.get('bytes', 0) / 1024))} kB  {reply.get('path')}"]
-    if asked_now and (reply.get("age") or 0) >= 5:
-        lines.append(f"{'':<{w}}  ! its newest picture is {reply['age']:.0f} s old: the camera is not sending")
+    if asked_now and (reply.get("age_seconds") or 0) >= 5:
+        lines.append(f"{'':<{w}}  ! its newest picture is {reply['age_seconds']:.0f} s old: the camera is not sending")
     lines += [f"{'':<{w}}  ! {note}" for note in reply.get("notes") or []]
     return "\n".join(lines)
 
 
-def cmd_look(defaults, env, cams, args):
-    req, out, folder, as_json = look_options(args.extra)
-    pids = read_pids()
-    running = {k: v for k, v in pids.items() if alive(v["pid"])}
-    for cid in args.ids:
-        if cid not in running:
-            sys.exit(f"{cid}: not running" if cid in pids or any(c.id == cid for c in cams)
-                     else f"unknown camera id '{cid}' (have: {', '.join(c.id for c in cams) or 'none'})")
-    targets = {cid: running[cid] for cid in (args.ids or running)}
-    if not targets:
-        sys.exit("no camera is running (nova start, nova record)")
-    if out and len(targets) != 1:
-        sys.exit("-o names one file: give one camera id, or --dir for a folder")
-    if folder:
-        os.makedirs(folder, exist_ok=True)
-    else:
-        folder = look_dir()
-    t = time.time()
-    name = time.strftime("%Y%m%d-%H%M%S", time.localtime(t)) + f"-{int(t * 1000) % 1000:03d}"
-    replies = {}
+def look_request(values):
+    req = {"cmd": "look", "width": values["width"]}
+    for k in ("at", "from", "to", "zoom"):
+        if values.get(k) is not None:
+            req[k] = values[k]
+    if values.get("from") is not None:
+        req["tiles"] = values["tiles"]
+    return req
+
+
+def cmd_look(values, defaults, env, cams, as_json):
+    import api
+    running = _running()
+    ids = values["camera"] or [c.id for c in cams if c.id in running]
+    if not ids:
+        _put("look", api.failure("not_running", "no camera is running (their owner starts them).",
+                                 hint="nova cameras"), as_json)
+        return 1
+    replies = {cid: _not_running("look", cid, values) for cid in ids if cid not in running}
+    targets = {cid: running[cid] for cid in ids if cid in running}
+    folder = None
+    if targets and not values.get("o"):
+        folder, bad = _folder(values, lambda: (look_dir(), None))
+        if bad:
+            _put("look", bad, as_json)
+            return 2
+    req, name = look_request(values), _name_now()
 
     def ask(cid, entry):
-        path = os.path.abspath(out or os.path.join(folder, f"{cid}-{name}.jpg"))
-        replies[cid] = control(entry.get("control"), dict(req, path=path), timeout=LOOK_ANSWER_S)
+        path = os.path.abspath(values.get("o") or os.path.join(folder, f"{cid}-{name}.jpg"))
+        replies[cid] = _from_camera("look", cid, control(entry.get("control"), dict(req, path=path),
+                                                         timeout=LOOK_ANSWER_S), values, LOOK_ANSWER_S)
 
     threads = [threading.Thread(target=ask, args=item, daemon=True) for item in targets.items()]
     for th in threads:
         th.start()
     for th in threads:
         th.join()
-    w = max(len(k) for k in targets)
-    for cid in targets:
-        reply = replies.get(cid)
-        if as_json:
-            print(json.dumps({"camera": cid, **(reply or {"ok": False, "error": "the camera does not answer"})}))
-        else:
-            print(look_line(cid, w, reply, "at" not in req and "from" not in req))
-    return 0 if all(r and r.get("ok") for r in replies.values()) else 1
+    w = max(len(k) for k in ids)
+    asked_now = values.get("at") is None and values.get("from") is None
+    for cid in ids:
+        _put("look", replies[cid], as_json, lambda r: look_line(cid, w, r, asked_now))
+    return api.exit_code(replies.values())
 
 
 # ------------------------------------------------------------------ nova clip
@@ -1344,11 +1482,12 @@ def cache_dir():
 
 
 def clip_dir(now=None):
-    """Where `nova clip` writes when no place is named: the user's cache folder on disk ($XDG_RUNTIME_DIR,
-    where stills go, is memory on Linux, and a five-minute copy of an 8 Mbit/s camera is 300 MB).  Clips
-    older than CLIPS_KEPT_S are removed there, then the oldest while the others take more than CLIPS_MAX_MB,
-    and no clip is made while the disk has less than CLIP_FREE_MB free: a program that asks for clips all
-    day does not fill the machine."""
+    """Where `nova clip` writes when no place is named -> (folder, None), or (None, why not): the user's cache
+    folder on disk ($XDG_RUNTIME_DIR, where stills go, is memory on Linux, and a five-minute copy of an 8 Mbit/s
+    camera is 300 MB).  Clips older than CLIPS_KEPT_S are removed there, then the oldest while the others take
+    more than CLIPS_MAX_MB, and no clip is made while the disk has less than CLIP_FREE_MB free: a program that
+    asks for clips all day does not fill the machine."""
+    import api
     d = os.path.join(cache_dir(), "clips")
     os.makedirs(d, mode=0o700, exist_ok=True)
     now = time.time() if now is None else now
@@ -1374,56 +1513,9 @@ def clip_dir(now=None):
     with contextlib.suppress(OSError):
         free = shutil.disk_usage(d).free
         if free < CLIP_FREE_MB << 20:
-            sys.exit(f"{d} has {free >> 20} MB free: no clip is written there below {CLIP_FREE_MB} MB "
-                     f"(-o FILE or --dir DIR names another place)")
-    return d
-
-
-def clip_options(extra, now=None):
-    """`nova clip`'s options -> (the request for the camera, the file, the folder, JSON output)."""
-    extra = list(extra)
-    req = {"cmd": "clip"}
-    for name, key in (("--from", "from"), ("--to", "to")):
-        v, _ = take_option(extra, name)
-        if v is not None:
-            try:
-                req[key] = parse_when(v, now)
-            except ValueError as e:
-                sys.exit(f"{name}: {e}")
-    if req.get("from") is None:
-        sys.exit("nova clip needs --from WHEN (-5m, 14:03:20, \"2026-12-12 02:13:20\")")
-    v, _ = take_option(extra, "--as")
-    if v is not None:
-        if v not in ("copy", "keys", "video"):
-            sys.exit(f"--as is copy, keys or video, not {v!r}")
-        req["as"] = v
-    for name, key, low, high, kind in (("--width", "width", 16, 8192, int), ("--fps", "fps", 0.1, 120, float),
-                                       ("--speed", "speed", 1, 1000, float)):
-        v, _ = take_option(extra, name)
-        if v is not None:
-            try:
-                n = kind(v)
-                if not low <= n <= high:
-                    raise ValueError
-            except ValueError:
-                sys.exit(f"{name} needs a number from {low:g} to {high:g}, not {v!r}")
-            req[key] = n
-    if req.get("as", "copy") == "copy" and any(k in req for k in ("width", "fps", "speed")):
-        sys.exit("--width, --fps and --speed are for --as keys and --as video: a copy is the camera's packets "
-                 "as they came")
-    if "fps" in req and req.get("as") != "video":
-        sys.exit("--fps is for --as video (--as keys has one picture per key picture)")
-    out, _ = take_option(extra, "-o")
-    folder, _ = take_option(extra, "--dir")
-    if out and folder:
-        sys.exit("-o names the file, --dir a folder: give one of them")
-    if out and os.path.splitext(out)[1].lower() not in (".mp4", ".mkv", ".mov"):
-        sys.exit(f"a clip is an .mp4, .mkv or .mov file, not {out!r}")
-    as_json = "--json" in extra
-    extra = [t for t in extra if t != "--json"]
-    if extra:
-        sys.exit(f"nova clip does not know {extra[0]!r} (nova -h lists its options)")
-    return {k: v for k, v in req.items() if v is not None}, out, folder, as_json
+            return None, api.failure("bad_parameter", f"{d} has {free >> 20} MB free: no clip is written there below "
+                                                      f"{CLIP_FREE_MB} MB.", hint="nova clip ... -o FILE or --dir DIR")
+    return d, None
 
 
 def clip_wait(req, now=None):
@@ -1435,10 +1527,8 @@ def clip_wait(req, now=None):
 
 def clip_line(cid, reply):
     """What `nova clip` prints."""
-    if not reply:
-        return f"{cid}  no clip: the camera does not answer (was it started before `nova clip` existed?)"
     if not reply.get("ok"):
-        return f"{cid}  no clip: {reply.get('error')}"
+        return failure_line(reply)
     a, b = reply["from"]["time"][11:], reply["to"]["time"][11:]
     lines = [f"{cid}  {reply.get('as')}  {a} to {b}  {reply.get('seconds', 0):.1f} s  {reply.get('pictures')} pictures  "
              f"{reply.get('width')}x{reply.get('height')} {reply.get('codec')}  "
@@ -1447,31 +1537,33 @@ def clip_line(cid, reply):
     return "\n".join(lines)
 
 
-def cmd_clip(defaults, env, cams, args):
-    req, out, folder, as_json = clip_options(args.extra)
-    if len(args.ids) != 1:
-        sys.exit("nova clip takes one camera id")
-    cid = args.ids[0]
-    pids = read_pids()
-    entry = pids.get(cid)
-    if not entry or not alive(entry["pid"]):
-        sys.exit(f"{cid}: not running" if entry or any(c.id == cid for c in cams)
-                 else f"unknown camera id '{cid}' (have: {', '.join(c.id for c in cams) or 'none'})")
-    if folder:
-        os.makedirs(folder, exist_ok=True)
-    elif not out:
-        folder = clip_dir()
-    t = time.time()
-    name = time.strftime("%Y%m%d-%H%M%S", time.localtime(t)) + f"-{int(t * 1000) % 1000:03d}"
-    path = os.path.abspath(out or os.path.join(folder, f"{cid}-{name}-{req.get('as', 'copy')}.mp4"))
-    reply = control(entry.get("control"), dict(req, path=path), timeout=clip_wait(req, t))
-    if reply and not reply.get("ok") and str(reply.get("error", "")).startswith("unknown command"):
-        reply = dict(reply, error="started by a Nova without clips: restart it")
-    if as_json:
-        print(json.dumps({"camera": cid, **(reply or {"ok": False, "error": "the camera does not answer"})}))
+def clip_request(values):
+    req = {"cmd": "clip", "from": values["from"], "as": values["as"]}
+    if values.get("to") is not None:
+        req["to"] = values["to"]
+    if values["as"] != "copy":
+        req.update(width=values["width"], speed=values["speed"])
+    if values["as"] == "video":
+        req["fps"] = values["fps"]
+    return req
+
+
+def cmd_clip(values, defaults, env, cams, as_json):
+    import api
+    cid = values["camera"][0]
+    entry = _running().get(cid)
+    if not entry:
+        reply = _not_running("clip", cid, values)
     else:
-        print(clip_line(cid, reply))
-    return 0 if reply and reply.get("ok") else 1
+        folder, reply = (None, None) if values.get("o") else _folder(values, clip_dir)
+        if reply is None:
+            req = clip_request(values)
+            path = os.path.abspath(values.get("o") or os.path.join(folder, f"{cid}-{_name_now()}-{req['as']}.mp4"))
+            wait = clip_wait(req)
+            reply = _from_camera("clip", cid, control(entry.get("control"), dict(req, path=path), timeout=wait),
+                                 values, wait)
+    _put("clip", reply, as_json, lambda r: clip_line(cid, r))
+    return api.exit_code([reply])
 
 
 # ------------------------------------------------------------------ nova events, nova samples
@@ -1503,142 +1595,131 @@ def events_folder(cam, defaults, st=None):
     return folder if base or os.path.isdir(folder) else None
 
 
-def events_options(extra, now=None):
-    """`nova events`' options -> {"from", "to", "kinds", "follow", "wait" (seconds, 0: no end, None: not
-    asked), "json"}."""
-    extra = list(extra)
-    o = {"from": None, "to": None, "kinds": None, "follow": "--follow" in extra, "wait": None,
-         "json": "--json" in extra}
-    extra = [t for t in extra if t not in ("--follow", "--json")]
-    for name in ("--from", "--to"):
-        v, _ = take_option(extra, name)
-        if v is not None:
-            try:
-                o[name[2:]] = parse_when(v, now)
-            except ValueError as e:
-                sys.exit(f"{name}: {e}")
-    if o["to"] is not None and o["from"] is None:
-        sys.exit("--to ends a stretch that --from begins")
-    v, _ = take_option(extra, "--kind")
-    if v is not None:
-        import activity
-        kinds = [k.strip() for k in v.split(",") if k.strip()]
-        if not kinds or not set(kinds) <= set(activity.KINDS):
-            sys.exit(f"--kind takes some of motion,sound,lost (back comes with lost), not {v!r}")
-        o["kinds"] = kinds
-    if "--wait" in extra:
-        i = extra.index("--wait")
-        extra.pop(i)
-        o["wait"] = 0.0
-        if i < len(extra) and not extra[i].startswith("-"):
-            try:
-                o["wait"] = float(extra.pop(i))
-            except ValueError:
-                sys.exit("--wait takes seconds, or nothing to wait as long as it takes")
-            if o["wait"] <= 0:
-                sys.exit("--wait takes seconds above 0, or nothing to wait as long as it takes")
-    if o["follow"] and o["wait"] is not None:
-        sys.exit("--follow prints every new record, --wait the first one: give one of them")
-    if extra:
-        sys.exit(f"nova events does not know {extra[0]!r} (nova -h lists its options)")
-    return o
-
-
 def event_line(cid, w, rec, today=None):
     """What `nova events` prints for one record."""
+    import activity
     today = today or time.strftime("%Y-%m-%d")
-    when = str(rec.get("time") or "")
-    when = when[11:] if when.startswith(today) else when
     kind, state = rec.get("kind"), rec.get("state")
+    when = str(rec.get("time") or "")
+    if state == "end":
+        when = activity.stamp(activity.begin_of(rec) or rec.get("t", 0))
+    when = when[11:] if when.startswith(today) else when
     if kind == "lost":
         what = f"lost: {rec.get('reason')}"
     elif kind == "back":
-        what = f"back after {rec.get('after', 0):.0f} s"
+        what = f"back after {rec.get('seconds', 0):.0f} s"
     elif state == "begin":
         what = f"{kind} begins"
     elif kind == "motion":
-        from activity import stamp
-        begun = stamp(rec.get("begin", 0))
-        when = begun[11:] if begun.startswith(today) else begun
-        what = (f"motion {rec.get('seconds', 0):.1f} s, {rec.get('pictures')} pictures up to {rec.get('peak')} times "
-                f"the usual {rec.get('base')} bytes")
+        what = (f"motion {rec.get('seconds', 0):.1f} s, {rec.get('pictures')} pictures up to {rec.get('peak_ratio')} "
+                f"times the usual {rec.get('base_bytes')} bytes")
     else:
-        from activity import stamp
-        begun = stamp(rec.get("begin", 0))
-        when = begun[11:] if begun.startswith(today) else begun
-        what = f"sound {rec.get('seconds', 0):.1f} s, up to {rec.get('peak')} dBFS (usual {rec.get('base')})"
+        what = f"sound {rec.get('seconds', 0):.1f} s, up to {rec.get('peak_dbfs')} dBFS (usual {rec.get('base_dbfs')})"
     if rec.get("more"):
         what += ", goes on (cut at its longest)"
-    if rec.get("note"):
-        what += f" ({rec['note']})"
+    for note in rec.get("notes") or []:
+        what += f" ({note})"
     return f"{cid:<{w}}  {when}  {what}"
 
 
-def _camera_states(cams, ids):
-    """[(camera, its status reply or None)] for the ids (all cameras without), unknown ids refused."""
-    chosen = select(cams, ids, only_enabled=False) if ids else list(cams)
-    pids = read_pids()
-    out = []
-    for cam in chosen:
-        e = pids.get(cam.id)
-        st = control(e.get("control"), {"cmd": "status"}) if e and alive(e["pid"]) else None
-        out.append((cam, st if st and st.get("ok") else None, e))
-    return out
-
-
-def cmd_events(defaults, env, cams, args):
-    o = events_options(args.extra)
+def _memory_from(st, now):
+    """Where a running camera's memory of events begins: an hour ago, or its start."""
     import activity
-    states = _camera_states(cams, args.ids)
-    folders = {cam.id: events_folder(cam, defaults, st) for cam, st, _ in states}
-    w = max([len(c.id) for c, _, _ in states] or [1])
+    return max(now - activity.HOUR_S, now - float(st.get("uptime") or activity.HOUR_S))
+
+
+def _has_files(folder):
+    import activity
+    return bool(folder and (activity.day_files(folder, activity.EVENTS) or activity.day_files(folder, activity.SAMPLES)))
+
+
+def cmd_events(values, defaults, env, cams, as_json):
+    import api
+    import activity
+    named = values["camera"]
+    chosen = [c for i in named for c in cams if c.id == i] if named else list(cams)
+    running = _running()
+    states = _statuses({c.id: running[c.id] for c in chosen if c.id in running})
+    folders = {c.id: events_folder(c, defaults, states.get(c.id)) for c in chosen}
+    w = max([len(c.id) for c in chosen] or [1])
+    now, kinds, to = time.time(), values["kind"], values["to"]
+    tail = values["follow"] or values["wait"] is not None
+    if tail:
+        have = {cid: f for cid, f in folders.items()
+                if f and (_has_files(f) or ((states.get(cid) or {}).get("activity") or {}).get("dir"))}
+        missing = [cid for cid in folders if cid not in have]
+        if (named and missing) or not have:
+            cid = missing[0] if named and len(missing) == 1 else None
+            reply = api.failure("not_recorded", (f"{', '.join(missing)} write{'s' if len(missing) == 1 else ''} no "
+                                                 f"event files" if named else "no camera writes event files")
+                                + ": --follow and --wait read them, and a camera writes them with --events.", cid,
+                                hint=_hint("events", cid, "not_recorded", values) if cid else "nova cameras")
+            _put("events", reply, as_json)
+            return 1
+        folders = have
+    replies = []
+    if not tail or "from" in values.given:
+        start = values["from"]
+        for cam in chosen:
+            cid, st, folder = cam.id, states.get(cam.id), folders.get(cam.id)
+            if _has_files(folder):
+                reply = {"ok": True, "camera": cid, "from": api.moment(start), "to": api.moment(to or now),
+                         "source": "files", "events": activity.read_events(folder, start, to, kinds), "notes": []}
+            elif st is not None:
+                begins = _memory_from(st, now)
+                if (to or now) < begins:
+                    reply = api.failure("not_recorded", f"{cid} writes no event files (--events), and its memory holds "
+                                                        f"events since {api.stamp(begins)} only.", cid,
+                                        hint=_hint("events", cid, "not_recorded", values))
+                else:
+                    asked = control(running[cid].get("control"),
+                                    {"cmd": "events", "from": start, "to": to, "kinds": kinds})
+                    reply = _from_camera("events", cid, asked, values, 3)
+                    if reply["ok"]:
+                        notes = [] if start >= begins - 60 else [
+                            f"{cid} writes no event files (--events): its memory holds events since "
+                            f"{api.stamp(begins)} (an hour at most); nothing before that can be searched"]
+                        reply = {"ok": True, "camera": cid, "from": api.moment(max(start, begins)),
+                                 "to": api.moment(to or now), "source": "memory", "events": reply.get("events") or [],
+                                 "notes": notes}
+            elif cid in running:
+                reply = api.failure("timeout", f"{cid} runs and does not answer.", cid, hint="nova cameras")
+            elif named:
+                reply = api.failure("not_recorded", f"{cid} is not running and writes no event files (--events).", cid,
+                                    hint="nova cameras")
+            else:
+                continue
+            replies.append(reply)
+        if as_json:
+            for r in replies:
+                _put("events", r, True)
+        else:
+            found = sorted(((rec["t"], r["camera"], rec) for r in replies if r["ok"] for rec in r["events"]),
+                           key=lambda x: (x[0], x[1]))
+            for _, cid, rec in found:
+                print(event_line(cid, w, rec), flush=True)
+            for r in replies:
+                if not r["ok"]:
+                    print(failure_line(r, w))
+                else:
+                    for note in r["notes"]:
+                        print(f"{r['camera']:<{w}}  ! {note}")
+        if not tail:
+            return api.exit_code(replies)
 
     def show(cid, rec):
-        print(json.dumps({"camera": cid, **rec}) if o["json"] else event_line(cid, w, rec), flush=True)
+        _put("events", {"ok": True, "camera": cid, "events": [rec]}, as_json, lambda r: event_line(cid, w, rec))
 
-    tail = o["follow"] or o["wait"] is not None
-    if tail:
-        have = {cid: f for cid, f in folders.items() if f}
-        if args.ids and len(have) < len(folders):
-            sys.exit("; ".join(f"{cid} writes no events to disk" for cid in folders if not folders[cid])
-                     + ": --follow and --wait read the files, which a camera writes with --events")
-        if not have:
-            sys.exit("no camera writes events to disk: --follow and --wait read the files, which a camera writes "
-                     "with --events (in its opts in cameras.ini)")
-        folders = have
-    rc = 0
-    if not tail or o["from"] is not None:
-        start = o["from"] if o["from"] is not None else time.time() - EVENTS_BACK_S
-        found, quiet = [], []
-        for cam, st, e in states:
-            folder = folders.get(cam.id)
-            if folder and activity.day_files(folder, activity.EVENTS):
-                recs = activity.read_events(folder, start, o["to"], o["kinds"])
-            elif st is not None:
-                reply = control(e.get("control"), {"cmd": "events", "from": start, "to": o["to"], "kinds": o["kinds"]})
-                if not reply or not reply.get("ok"):
-                    why = (reply or {}).get("error") or "the camera does not answer"
-                    if why.startswith("unknown command"):
-                        why = "started by a Nova without events: restart it"
-                    quiet.append(f"{cam.id}: {why}")
-                    continue
-                recs = reply.get("events") or []
-            else:
-                if args.ids:
-                    quiet.append(f"{cam.id}: not running, and no event files (a camera writes them with --events)")
-                continue
-            found += [(r["t"], cam.id, r) for r in recs]
-        for _, cid, rec in sorted(found, key=lambda x: (x[0], x[1])):
-            show(cid, rec)
-        for q in quiet:
-            print(q, file=sys.stderr)
-        rc = 1 if quiet and not found else 0
-        if not tail:
-            return rc
     try:
-        return tail_events(folders, o["kinds"], o["wait"], show)
+        rc = tail_events(folders, kinds, values["wait"], show)
     except KeyboardInterrupt:
         return 0
+    if rc:
+        cid = named[0] if len(named) == 1 else None
+        _put("events", api.failure("timeout", f"no new record in {values['wait']:g} s.", cid,
+                                   hint=f"nova events {' '.join(named) + ' ' if named else ''}--wait {values['wait']:g}"),
+             as_json)
+    return rc
 
 
 def tail_events(folders, kinds, wait, show, clock=time.time, sleep=time.sleep):
@@ -1686,53 +1767,87 @@ def tail_events(folders, kinds, wait, show, clock=time.time, sleep=time.sleep):
         sleep(EVENTS_POLL_S)
 
 
-def cmd_samples(defaults, env, cams, args):
-    extra = list(args.extra)
-    as_json = "--json" in extra
-    extra = [t for t in extra if t != "--json"]
-    span = {}
-    for name in ("--from", "--to"):
-        v, _ = take_option(extra, name)
-        if v is not None:
-            try:
-                span[name[2:]] = parse_when(v)
-            except ValueError as e:
-                sys.exit(f"{name}: {e}")
-    if extra:
-        sys.exit(f"nova samples does not know {extra[0]!r} (nova -h lists its options)")
-    if len(args.ids) != 1:
-        sys.exit("nova samples takes one camera id")
-    if span.get("from") is None:
-        sys.exit("nova samples needs --from WHEN (-10m, 14:03:20, \"2026-12-12 02:13:20\")")
+def sample_lines(r):
+    """What `nova samples` prints."""
+    rows = r["samples"]
+    if not rows:
+        return f"{r['camera']}  no samples from {r['from']['time']} to {r['to']['time'][11:]}"
+    out = [f"{r['camera']}  {rows[0]['time']} to {rows[-1]['time'][11:]}  {len(rows)} s",
+           f"{'time':<10}  {'pictures':>8}  {'key bytes':>9}  {'other bytes':>11}  {'dBFS':>6}"]
+    for s in rows:
+        a = "" if s.get("sound_dbfs") is None else f"{s['sound_dbfs']:.1f}"
+        out.append(f"{s['time'][11:]:<10}  {s['pictures']:>8}  {s['key_bytes']:>9}  {s['other_bytes']:>11}  {a:>6}")
+    out += [f"! {note}" for note in r["notes"]]
+    return "\n".join(out)
+
+
+def cmd_samples(values, defaults, env, cams, as_json):
+    import api
     import activity
-    (cam, st, e), = _camera_states(cams, args.ids)
+    cid = values["camera"][0]
+    cam = next(c for c in cams if c.id == cid)
+    entry = _running().get(cid)
+    st = _statuses({cid: entry})[cid] if entry else None
     folder = events_folder(cam, defaults, st)
     on_disk = bool(folder and activity.day_files(folder, activity.SAMPLES))
-    if not on_disk and st is None:
-        sys.exit(f"{cam.id}: not running, and no sample files (a camera writes them with --events)")
-    rows = activity.read_samples(folder, span["from"], span.get("to")) if on_disk else []
-    if st is not None:
-        # a running camera's memory: the minute it is counting is in no file yet (one line a minute)
-        reply = control(e.get("control"), {"cmd": "samples", "from": span["from"], "to": span.get("to")})
-        if reply and reply.get("ok"):
-            got = {r["t"]: r for r in rows}
-            got.update({r["t"]: r for r in reply.get("samples") or []})
-            rows = [got[t] for t in sorted(got)]
-        elif not on_disk:
-            sys.exit(f"{cam.id}: {(reply or {}).get('error') or 'the camera does not answer'}")
-    if as_json:
-        for r in rows:
-            print(json.dumps({"camera": cam.id, **r}))
+    now, start, to = time.time(), values["from"], values["to"]
+    reply, notes = None, []
+    if not on_disk and entry and st is None:
+        reply = api.failure("timeout", f"{cid} runs and does not answer.", cid, hint="nova cameras")
+    elif not on_disk and st is None:
+        reply = api.failure("not_recorded", f"{cid} is not running and writes no sample files (--events).", cid,
+                            hint="nova cameras")
+    else:
+        rows = activity.read_samples(folder, start, to) if on_disk else []
+        if not on_disk and (to or now) < _memory_from(st, now):
+            reply = api.failure("not_recorded", f"{cid} writes no sample files (--events), and its memory holds the "
+                                                f"seconds since {api.stamp(_memory_from(st, now))} only.", cid,
+                                hint=_hint("samples", cid, "not_recorded", values))
+        elif st is not None:
+            # a running camera's memory: the minute it is counting is in no file yet (one line a minute)
+            asked = _from_camera("samples", cid, control(entry.get("control"), {"cmd": "samples", "from": start,
+                                                                              "to": to}), values, 3)
+            if asked["ok"]:
+                got = {r["t"]: r for r in rows}
+                got.update({r["t"]: r for r in asked.get("samples") or []})
+                rows = [got[t] for t in sorted(got)]
+                if not on_disk and start < _memory_from(st, now) - 60:
+                    notes.append(f"{cid} writes no sample files (--events): its memory holds the seconds since "
+                                 f"{api.stamp(_memory_from(st, now))} (an hour at most)")
+            elif not on_disk:
+                reply = asked
+        if reply is None:
+            reply = {"ok": True, "camera": cid, "from": api.moment(rows[0]["t"] if rows else start),
+                     "to": api.moment(rows[-1]["t"] if rows else (to or now)),
+                     "source": "files" if on_disk else "memory", "samples": rows, "notes": notes}
+    _put("samples", reply, as_json, sample_lines)
+    return api.exit_code([reply])
+
+
+API_COMMANDS = {"cameras": cmd_cameras, "events": cmd_events, "samples": cmd_samples, "look": cmd_look,
+                "clip": cmd_clip}
+
+
+def api_command(cmd, tokens, config):
+    """`nova cameras|events|samples|look|clip ...`: read the request by the table, then run it."""
+    import api
+    if any(t in ("-h", "--help") for t in tokens):
+        print(api.command_text(cmd), end="")
         return 0
-    if not rows:
-        print(f"{cam.id}: no samples from that time")
-        return 1
-    print(f"{cam.id}  {rows[0]['time']} to {rows[-1]['time'][11:]}  {len(rows)} s\n"
-          f"{'time':<8}  {'pictures':>8}  {'bytes':>9}  {'key bytes':>9}  {'dBFS':>6}")
-    for r in rows:
-        a = "" if r.get("a") is None else f"{r['a']:.1f}"
-        print(f"{r['time'][11:]:<8}  {r['n']:>8}  {r['b']:>9}  {r['k']:>9}  {a:>6}")
-    return 0
+    values, bad = api.parse_cli(cmd, tokens)
+    as_json = api.wants_json(cmd, tokens)
+    if bad:
+        _put(cmd, bad, as_json)
+        return 2
+    defaults, env, cams = load(config, quiet=True)
+    known = {c.id for c in cams}
+    for cid in values["camera"]:
+        if cid not in known:
+            _put(cmd, api.failure("unknown_camera", f"no camera has the id {cid!r}; there are: "
+                                                    f"{', '.join(c.id for c in cams) or 'none'}.", cid,
+                                  hint="nova cameras"), as_json)
+            return 2
+    return API_COMMANDS[cmd](values, defaults, env, cams, as_json)
 
 
 def cmd_run(defaults, env, cams, args):
@@ -1933,8 +2048,7 @@ def layout_apply(layout, name):
 
 
 COMMANDS = {"list": cmd_list, "start": cmd_start, "record": cmd_record, "stop": cmd_stop, "restart": cmd_restart,
-            "status": cmd_status, "look": cmd_look, "clip": cmd_clip, "run": cmd_run, "layout": cmd_layout, "events": cmd_events,
-            "samples": cmd_samples}
+            "status": cmd_status, "run": cmd_run, "layout": cmd_layout}
 
 
 def take_option(extra, name):
@@ -1990,6 +2104,11 @@ def main(argv=None):
         return 0
     if cmd == "desktop":
         return cmd_desktop(tokens)
+    if cmd == "api":                                 # the manual of the commands below: no cameras.ini needed
+        import api
+        return api.main(tokens)
+    if cmd in API_COMMANDS:
+        return api_command(cmd, tokens, config)
     if cmd == "find":                                # works without cameras.ini: it can write the first one
         import camfind
         cams = load(config, quiet=True)[2] if os.path.exists(config) else []

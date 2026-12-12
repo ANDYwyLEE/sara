@@ -73,25 +73,27 @@ def cam(tmp_path_factory):
 def test_without_a_time_the_packets_since_the_last_key_picture_are_kept(cam):
     r = filled(cam, n=37)                                   # key pictures at 0, 10, 20, 30
     held = r.held()
-    assert held["packets"] == 7 and held["from"] == T0 + 3.0 and held["to"] == T0 + 3.6
+    assert len(r._kept) == 7 and held["from"]["t"] == T0 + 3.0 and held["to"]["t"] == T0 + 3.6
+    assert held["seconds"] == 0.6 and held["to"]["time"] == recent.stamp(T0 + 3.6)
     jpeg, info = r.look()
     assert which(pixels(jpeg)) == 36 and info["decoded"] == 7
-    assert info["pictures"] == [{"t": T0 + 3.6, "time": recent.stamp(T0 + 3.6)}]
+    assert info["stills"] == [{"t": T0 + 3.6, "time": recent.stamp(T0 + 3.6)}]
 
 
 def test_a_time_is_kept_and_never_less_than_back_to_the_last_key_picture(cam):
     r = filled(cam, seconds=2.0, n=60)
     held = r.held()
-    assert held["to"] - held["from"] == pytest.approx(2.0) and held["seconds"] == 2.0
+    assert r._kept[-1].t - r._kept[0].t == pytest.approx(2.0)
+    assert held["to"]["t"] - held["from"]["t"] == pytest.approx(1.9) and held["seconds"] == 1.9   # from its key picture
     slow = filled(cam, seconds=0.5, n=20, every=1.0)       # a key picture every 10 s, half a second asked for
-    assert slow.held()["packets"] == 10 and which(pixels(slow.look()[0])) == 19
+    assert len(slow._kept) == 10 and which(pixels(slow.look()[0])) == 19
 
 
 def test_the_memory_a_camera_may_take_is_limited_whatever_the_time(cam, caplog):
     with caplog.at_level(logging.INFO):
         r = filled(cam, seconds=3600.0, max_bytes=20_000)
     held = r.held()
-    assert held["bytes"] <= 20_000 < held["bytes"] + 20_000 and held["packets"] < 60
+    assert held["bytes"] <= 20_000 < held["bytes"] + 20_000 and len(r._kept) < 60
     said = [m for m in caplog.messages if "--recent" in m]
     assert len(said) == 1 and "NOVA_RECENT_MB" in said[0]   # said once, not for every packet
     assert which(pixels(r.look()[0])) == 59                 # the newest is still there
@@ -107,7 +109,7 @@ def test_megabytes_come_from_the_environment(monkeypatch):
 def test_a_clock_that_is_set_back_does_not_reorder_what_is_kept(cam):
     r = filled(cam, seconds=60.0, n=20)
     r.add(b"x", False, t=T0 - 500.0)
-    assert r.held()["to"] == T0 + 1.9
+    assert r.held()["to"]["t"] == T0 + 1.9
 
 
 def test_pictures_that_are_not_compressed_are_not_kept(tmp_path):
@@ -121,7 +123,7 @@ def test_pictures_that_are_not_compressed_are_not_kept(tmp_path):
             c.mux(s.encode(f))
         c.mux(s.encode())
     r = filled(path, seconds=60.0)
-    assert r.held()["packets"] == 0
+    assert len(r._kept) == 0 and r.held() == {"from": None, "to": None, "seconds": 0.0, "bytes": 0}
     with pytest.raises(LookError, match="no picture yet"):
         r.look()
 
@@ -133,10 +135,11 @@ def test_a_still_is_the_picture_the_camera_showed_at_that_moment(cam):
     for i, decoded in ((0, 1), (7, 8), (10, 1), (34, 5), (59, 10)):
         jpeg, info = r.look(at=at(i))
         assert which(pixels(jpeg)) == i and info["decoded"] == decoded, i
-        assert info["pictures"][0]["t"] == pytest.approx(T0 + i * 0.1)
-        assert (info["width"], info["height"], info["columns"]) == (W, H, 1) and info["source"] == [W, H]
+        assert info["stills"][0]["t"] == pytest.approx(T0 + i * 0.1)
+        assert (info["width"], info["height"], info["columns"]) == (W, H, 1)
+        assert (info["source_width"], info["source_height"], info["region"]) == (W, H, "0,0,1,1")
     assert which(pixels(r.look(at=T0 + 100.0)[0])) == 59    # past the newest: the newest
-    assert r.look()[1]["age"] == pytest.approx(1000.0 - 5.9, abs=0.1)
+    assert r.look()[1]["age_seconds"] == pytest.approx(1000.0 - 5.9, abs=0.1)
 
 
 def test_a_still_is_never_larger_than_the_camera_s_picture(cam):
@@ -166,7 +169,8 @@ def test_a_region_is_cut_out_of_the_camera_s_own_pixels(tmp_path):
         jpeg, info = r.look(zoom=zoom)
         rgb = pixels(jpeg)
         assert rgb.shape == (180, 320, 3) and abs(float(rgb.mean()) - level) < 3, zoom
-        assert info["region"] == [int(zoom[0] * 640), int(zoom[1] * 360), 320, 180] and info["source"] == [640, 360]
+        assert info["region"] == f"{zoom[0]:g},{zoom[1]:g},0.5,0.5"
+        assert (info["source_width"], info["source_height"]) == (640, 360)
     jpeg, info = r.look(zoom=(0.25, 0.25, 0.5, 0.5), width=160)     # across all four, made smaller
     rgb = pixels(jpeg)
     assert rgb.shape == (90, 160, 3)
@@ -194,7 +198,7 @@ def test_a_sheet_shows_the_stills_row_by_row_each_with_its_time(cam):
     assert (info["width"], info["height"]) == (3 * W, 2 * H)
     shown = [which(rgb[y:y + H, x:x + W]) for y in (0, H) for x in (0, W, 2 * W)]
     assert shown == [31, 32, 33, 34, 35, 36]
-    assert [p["t"] for p in info["pictures"]] == pytest.approx([T0 + i * 0.1 for i in range(31, 37)])
+    assert [p["t"] for p in info["stills"]] == pytest.approx([T0 + i * 0.1 for i in range(31, 37)])
     assert info["decoded"] == 7                             # from the key picture at 30 on, once
     corner = rgb[H - 9:H, 0:60]                             # the first still's time: white on black
     assert (corner < 40).mean() > 0.5 and (corner > 200).mean() > 0.1
@@ -215,7 +219,7 @@ def test_moments_that_show_the_same_picture_make_one_still(cam):
     r = filled(cam, seconds=60.0, n=11)
     r.add(b"", False, t=T0 + 30.0)                          # nothing came for half a minute
     jpeg, info = r.look(start=T0 + 12.0, end=T0 + 14.0, tiles=4)
-    assert len(info["pictures"]) == 1 and which(pixels(jpeg)) == 10
+    assert len(info["stills"]) == 1 and which(pixels(jpeg)) == 10
 
 
 def test_a_long_stretch_between_key_pictures_is_not_decoded_whole(cam, monkeypatch):
@@ -231,13 +235,13 @@ def test_a_moment_before_what_is_held_is_answered_with_what_is_held(cam):
     r = filled(cam, seconds=3.0)                            # holds 2.9 to 5.9: from the key picture at 3.0 on
     with pytest.raises(LookError) as e:
         r.look(at=T0 - 60.0)
-    assert "nothing in memory from that time" in str(e.value) and "a longer --recent keeps more" in str(e.value)
+    assert "nothing in memory from that time" in str(e.value) and "a longer --recent, its owner's option, keeps more" in str(e.value)
     assert which(pixels(r.look(at=T0 + 2.5)[0])) == 30      # within a second of it: the oldest picture
     with pytest.raises(LookError, match="nothing in memory"):
         r.look(start=T0 - 60.0, end=T0 - 30.0)
     jpeg, info = r.look(start=T0 - 60.0, tiles=2, width=2 * W)
-    assert "memory begins at" in info["notes"][0] and info["pictures"][0]["t"] == pytest.approx(T0 + 3.0)
-    assert "--recent keeps more" in str(pytest.raises(LookError, filled(cam, n=37).look, at=T0).value)
+    assert "memory begins at" in info["notes"][0] and info["stills"][0]["t"] == pytest.approx(T0 + 3.0)
+    assert "keeps more with --recent" in str(pytest.raises(LookError, filled(cam, n=37).look, at=T0).value)
 
 
 def test_nothing_can_be_shown_before_the_first_key_picture(cam):
@@ -325,26 +329,28 @@ def test_a_request_writes_the_file_and_says_what_it_shows(cam, tmp_path):
     path = str(tmp_path / "still.jpg")
     reply = recent.answer(r, {"cmd": "look", "path": path, "at": at(25), "zoom": "0,0,0.5,0.5", "width": 100})
     assert reply["ok"] and reply["path"] == path and reply["bytes"] == len(open(path, "rb").read())
-    assert (reply["width"], reply["height"]) == (100, 56) and reply["region"] == [0, 0, 160, 90]
+    assert (reply["width"], reply["height"]) == (100, 56) and reply["region"] == "0,0,0.5,0.5"
     assert recent.answer(r, {"cmd": "look", "path": path, "at": at(25)})["ok"]
     assert which(pixels(open(path, "rb").read())) == 25 and not (tmp_path / "still.jpg.part").exists()
     sheet = recent.answer(r, {"cmd": "look", "path": path, "from": at(20), "to": at(25)})
-    assert sheet["ok"] and len(sheet["pictures"]) == recent.TILES and sheet["columns"] == 3
+    assert sheet["ok"] and len(sheet["stills"]) == recent.TILES and sheet["columns"] == 3
 
 
 def test_a_request_that_cannot_be_answered_says_why(cam, tmp_path):
     r = filled(cam, seconds=60.0)
     path = str(tmp_path / "still.jpg")
     ask = lambda **kw: recent.answer(r, {"cmd": "look", "path": path, **kw})      # noqa: E731
-    assert "path" in recent.answer(r, {"cmd": "look"})["error"]
-    assert "path" in recent.answer(r, {"cmd": "look", "path": "still.jpg"})["error"]       # a path of its own folder
-    assert "zoom is rx,ry,rw,rh" in ask(zoom="1,2,3")["error"] and "zoom" in ask(zoom=[0, 0, 2, 2])["error"]
-    assert "width" in ask(width=4)["error"] and "width" in ask(width="wide")["error"]
-    assert "times in seconds" in ask(at="noon")["error"]
+    assert "path" in recent.answer(r, {"cmd": "look"})["message"]
+    assert "path" in recent.answer(r, {"cmd": "look", "path": "still.jpg"})["message"]     # a path of its own folder
+    assert "zoom is rx,ry,rw,rh" in ask(zoom="1,2,3")["message"] and "zoom" in ask(zoom=[0, 0, 2, 2])["message"]
+    assert "width" in ask(width=4)["message"] and "width" in ask(width="wide")["message"]
+    assert "times in seconds" in ask(at="noon")["message"]
+    assert {ask(width=4)["error"], ask(at="noon")["error"]} == {"bad_parameter"}
     early = ask(at=T0 - 99.0)
-    assert not early["ok"] and "nothing in memory" in early["error"] and early["held"]["packets"] == 60
+    assert not early["ok"] and early["error"] == "not_held" and "nothing in memory" in early["message"]
+    assert early["held"]["from"]["t"] == T0
     gone = recent.answer(r, {"cmd": "look", "path": str(tmp_path / "no" / "such" / "still.jpg")})
-    assert not gone["ok"] and "cannot write" in gone["error"]
+    assert not gone["ok"] and "cannot write" in gone["message"]
 
 
 # ---------------------------------------------------------------- the decoder's thread
@@ -380,7 +386,7 @@ def test_a_camera_that_only_keeps_its_packets_is_not_decoded(app, cam, tmp_path,
         videoworker._VideoDecode.open = real
     assert not opened and w._session_frames == 60 and w.size() == (W, H)
     assert any("First packet (h264 320x180) not decoded: its packets are kept for `nova look`" in m for m in caplog.messages)
-    assert w.recent.held()["packets"] == 60
+    assert len(w.recent._kept) == 60
     assert which(pixels(w.recent.look()[0])) == 59
 
 
@@ -388,7 +394,7 @@ def test_without_that_a_headless_camera_is_decoded_as_ever(app, cam, tmp_path, c
     w = a_worker(tmp_path, recent=60)                       # --headless --recent -r: the recorder takes pictures
     with caplog.at_level(logging.INFO), av.open(cam) as c:
         w._stream_loop(c, "file")
-    assert any("First frame (h264, SW)" in m for m in caplog.messages) and w.recent.held()["packets"] == 60
+    assert any("First frame (h264, SW)" in m for m in caplog.messages) and len(w.recent._kept) == 60
 
 
 def test_core_says_when_nothing_takes_a_camera_s_pictures(app, tmp_path, monkeypatch):
@@ -466,9 +472,9 @@ def test_nova_look_gets_a_still_from_a_running_camera(tmp_path, monkeypatch):
         assert reply and reply["ok"], f"{reply}\n{said()}"
         assert (reply["width"], reply["height"]) == (W, H) and 0 <= which(pixels(open(path, "rb").read())) < 60
         sheet = cams.control(address, {"cmd": "look", "path": path, "from": time.time() - 30, "tiles": 4}, timeout=30)
-        assert sheet["ok"] and 1 <= len(sheet["pictures"]) <= 4, sheet
+        assert sheet["ok"] and 1 <= len(sheet["stills"]) <= 4, sheet
         status = cams.control(address, {"cmd": "status"})
-        assert status["recent"]["seconds"] == 30 and status["recent"]["packets"] > 0 and status["video"] == f"{W}x{H}"
+        assert status["recent_seconds"] == 30 and status["held"]["bytes"] > 0 and status["video"] == f"{W}x{H}"
         p.send_signal(signal.CTRL_BREAK_EVENT if windows else signal.SIGINT)
         try:
             p.wait(timeout=30)

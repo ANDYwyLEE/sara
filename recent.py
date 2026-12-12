@@ -28,6 +28,7 @@ from fractions import Fraction
 import av
 import numpy as np
 
+from api import stamp, moment, region_text          # noqa: F401  (stamp: a moment's text, for clip.py too)
 from dispframe import rgba_array
 from util import short_err
 
@@ -75,7 +76,10 @@ _FONT = {
 
 
 class LookError(Exception):
-    """Why there is no still: said to whoever asked, in their terms."""
+    """Why there is no still or clip: said to whoever asked, in their terms, with a code of api.ERRORS."""
+    def __init__(self, message, code="no_pictures"):
+        super().__init__(message)
+        self.code = code
 
 
 class _Conn:
@@ -109,9 +113,6 @@ def clock_text(t, tenths=True):
     return f"{text}.{int(round((whole - math.floor(whole)) * 10)) % 10}" if tenths else text
 
 
-def stamp(t):
-    """2026-12-12 02:13:20.4: a moment with its day, for a reply."""
-    return time.strftime("%Y-%m-%d ", time.localtime(t)) + clock_text(t)
 
 
 class Recent:
@@ -191,12 +192,24 @@ class Recent:
 
     # ------------------------------------------------------------------ whoever asks
     def held(self):
-        """What is in memory: {"from", "to"} (times), "seconds" asked for, "packets", "bytes"; times None when
-        nothing is."""
+        """What is in memory, in a reply's words (api.py: `held`): {"from", "to"} (moments, None when nothing
+        is), "seconds" from one to the other, "bytes".  It begins at the oldest key picture: what came before it
+        cannot be decoded, and a still or a clip of an earlier moment is one of that picture."""
         with self._lock:
             q = self._kept
-            return {"from": q[0].t if q else None, "to": q[-1].t if q else None, "seconds": self.seconds,
-                    "packets": len(q), "bytes": self._bytes}
+            first = next((k.t for k in q if k.key), None)
+            a, b, size = (first, q[-1].t, self._bytes) if first is not None else (None, None, self._bytes)
+        return {"from": moment(a), "to": moment(b), "seconds": round(b - a, 1) if a is not None else 0.0,
+                "bytes": size}
+
+    @property
+    def codec(self):
+        """The video codec of the open connection (or of the last one kept); None before the first."""
+        conn = self._conn
+        if conn is None:
+            with self._lock:
+                conn = self._kept[-1].conn if self._kept else None
+        return conn.codec if conn is not None else None
 
     def look(self, at=None, start=None, end=None, tiles=1, zoom=None, width=WIDTH):
         """(a JPEG, what it shows).  One still of the moment `at` (None: the newest picture), or with `start`
@@ -204,9 +217,9 @@ class Recent:
         with its time in its corner.  `zoom`: the region (rx, ry, rw, rh) as ratios of the picture, cut out
         of the camera's own pixels; `width`: of the JPEG, which is never larger than those pixels.
 
-        What it shows: {"pictures": [{"t", "time"}, ...] in the sheet's order, "width", "height", "columns",
-        "source": [w, h] of the camera's picture, "region": [x, y, w, h] in its pixels, "age": seconds the
-        newest still is old, "decoded": packets, "ms": the time it took, "notes": [...]}."""
+        What it shows (api.py, `look`): {"stills": [moment, ...] in the sheet's order, "width", "height",
+        "columns", "source_width", "source_height" of the camera's picture, "region": rx,ry,rw,rh of it,
+        "age_seconds": how old the newest still is, "decoded": packets, "ms": the time it took, "notes": [...]}."""
         t0 = time.monotonic()
         with self._lock:
             kept = list(self._kept)
@@ -224,7 +237,7 @@ class Recent:
             b = last if end is None else min(float(end), last)
             a = float(start)
             if b < first - EARLY_S or a > b:
-                raise LookError(_not_held(first, last, self.seconds))
+                raise LookError(_not_held(first, last, self.seconds), "not_held")
             if a < first - EARLY_S:
                 notes.append(f"memory begins at {clock_text(first)}: the sheet begins there, not at {clock_text(a)}")
             a = max(a, first)
@@ -232,7 +245,7 @@ class Recent:
         else:
             t = last if at is None else float(at)
             if t < first - EARLY_S:
-                raise LookError(_not_held(first, last, self.seconds))
+                raise LookError(_not_held(first, last, self.seconds), "not_held")
             wanted_t = [min(max(t, first), last)]
 
         wanted = [self._index(kept, times, keys, t) for t in wanted_t]
@@ -254,9 +267,11 @@ class Recent:
             raise LookError("the decoder made no picture of what is in memory")
         shown = sorted(stills)                                  # indices of the packets whose pictures they are
         tile = stills[shown[0]]
-        info = {"pictures": [{"t": round(kept[i].t, 3), "time": stamp(kept[i].t)} for i in shown],
-                "source": list(tile.source), "region": list(tile.region), "decoded": decoded,
-                "age": round(max(0.0, self._clock() - kept[shown[-1]].t), 1), "notes": notes}
+        sw, sh = tile.source
+        x, y, w, h = tile.region
+        info = {"stills": [moment(kept[i].t) for i in shown], "source_width": sw, "source_height": sh,
+                "region": region_text((x / sw, y / sh, w / sw, h / sh)), "decoded": decoded,
+                "age_seconds": round(max(0.0, self._clock() - kept[shown[-1]].t), 1), "notes": notes}
         if len(shown) == 1 and not sheet:
             canvas, info["columns"] = tile.rgb, 1
         else:
@@ -277,7 +292,7 @@ class Recent:
         if not self._clipping.acquire(blocking=False):
             what, since = self._clip_what or ("a clip", time.monotonic())
             raise LookError(f"a clip of this camera is being made ({what}, begun {time.monotonic() - since:.0f} s "
-                            f"ago): one at a time, ask again when it is done")
+                            f"ago): one at a time, ask again when it is done", "busy")
         try:
             how = kw.get("as_") or "copy"
             self._clip_what = (f"--as {how} from {clock_text(start)}", time.monotonic())
@@ -377,7 +392,7 @@ def decoder(conn, threads=THREADS, what="a still"):
             ctx.thread_type = "AUTO"
         ctx.open()
     except Exception as e:
-        raise LookError(f"no decoder for the camera's {conn.codec}: {short_err(e)}")
+        raise LookError(f"no decoder for the camera's {conn.codec}: {short_err(e)}")      # (no_pictures)
     return ctx
 
 
@@ -398,8 +413,9 @@ def give_back():
 
 
 def _not_held(first, last, seconds):
-    more = ("--recent keeps more" if not seconds else
-            "a longer --recent keeps more" if last - first >= 0.8 * seconds else "the camera was started then")
+    more = ("the camera keeps more with --recent, its owner's option" if not seconds else
+            "a longer --recent, its owner's option, keeps more" if last - first >= 0.8 * seconds else
+            "the camera was started then")
     return (f"nothing in memory from that time: it holds {clock_text(first)} to {clock_text(last)} "
             f"({last - first:.0f} s; {more})")
 
@@ -517,40 +533,42 @@ def jpeg(rgb):
 # ---------------------------------------------------------------------- a request from the control channel
 
 def answer(recent, request):
-    """`{"cmd": "look", ...}` of the control channel (control.py) -> its reply.  The JPEG is written to
-    request["path"]; "at", "from", "to" are times as time.time() counts them."""
+    """`{"cmd": "look", ...}` of the control channel (control.py) -> its reply (api.py: `look`; an error with a
+    code of api.ERRORS).  The JPEG is written to request["path"]; "at", "from", "to" are times as time.time()
+    counts them."""
+    from api import failure
     path = request.get("path")
     if not path or not os.path.isabs(path):
-        return {"ok": False, "error": "look needs the path of the file to write"}
+        return failure("bad_parameter", "look needs the absolute path of the file to write.")
     zoom = request.get("zoom")
     if zoom is not None:
         from util import parse_zoom
         zoom = parse_zoom(zoom if isinstance(zoom, str) else ",".join(str(v) for v in zoom))
         if zoom is None:
-            return {"ok": False, "error": "zoom is rx,ry,rw,rh: ratios of the picture, e.g. 0.5,0.25,0.25,0.25"}
+            return failure("bad_parameter", "zoom is rx,ry,rw,rh: fractions of the picture, e.g. 0.5,0.25,0.25,0.25.")
     try:
         width = int(request.get("width") or WIDTH)
         if not 16 <= width <= 8192:
             raise ValueError
     except (TypeError, ValueError):
-        return {"ok": False, "error": "width is the JPEG's width in pixels, 16 to 8192"}
+        return failure("bad_parameter", "width is the JPEG's width in pixels, 16 to 8192.")
     try:
         at, start, end = (None if request.get(k) is None else float(request[k]) for k in ("at", "from", "to"))
         tiles = int(request.get("tiles") or TILES)
     except (TypeError, ValueError):
-        return {"ok": False, "error": "at, from and to are times in seconds, tiles a count"}
+        return failure("bad_parameter", "at, from and to are times in seconds, tiles a count.")
     try:
         data, info = recent.look(at=at, start=start, end=end, tiles=tiles, zoom=zoom, width=width)
     except LookError as e:
-        return {"ok": False, "error": str(e), "held": recent.held()}
+        return failure(e.code, str(e), held=recent.held())
     except Exception as e:
         logging.warning(f"[Recent] a still could not be made: {type(e).__name__}: {short_err(e)}")
-        return {"ok": False, "error": f"{type(e).__name__}: {short_err(e)}"}
+        return failure("failed", f"{type(e).__name__}: {short_err(e)}", held=recent.held())
     part = f"{path}.part"
     try:
         with open(part, "wb") as f:
             f.write(data)
         os.replace(part, path)
     except OSError as e:
-        return {"ok": False, "error": f"cannot write {path}: {e.strerror or e}"}
+        return failure("bad_parameter", f"cannot write {path}: {e.strerror or e}.")
     return {"ok": True, "path": path, "bytes": len(data), **info}

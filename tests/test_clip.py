@@ -167,7 +167,7 @@ def test_video_is_every_picture_decoded_at_most_fps_kept_and_scaled(cam, tmp_pat
 def test_a_clip_is_never_wider_than_the_camera_s_pictures(cam, tmp_path):
     path = str(tmp_path / "wide.mp4")
     info = fill(cam).clip(path, T0, at(20), as_="video", width=4000)
-    assert (info["width"], info["height"]) == (W, H) and info["source"] == [W, H]
+    assert (info["width"], info["height"]) == (W, H) and (info["source_width"], info["source_height"]) == (W, H)
 
 
 def test_a_codec_this_build_decodes_only_on_a_gpu_is_named_but_copied(cam, tmp_path, monkeypatch):
@@ -280,45 +280,53 @@ def test_a_request_that_cannot_be_answered_says_why(cam, tmp_path):
     r = fill(cam, seconds=1.0)
     path = str(tmp_path / "x.mp4")
     ask = lambda **kw: clip.answer(r, {"cmd": "clip", "path": path, "from": T0, **kw})     # noqa: E731
-    assert "path" in clip.answer(r, {"cmd": "clip", "from": T0})["error"]
-    assert "path" in clip.answer(r, {"cmd": "clip", "path": "x.mp4", "from": T0})["error"]
-    assert "from" in clip.answer(r, {"cmd": "clip", "path": path})["error"]
-    assert "as is one of" in ask(**{"as": "gif"})["error"]
-    assert "width" in ask(**{"as": "keys", "width": 2})["error"]
-    assert "speed" in ask(**{"as": "keys", "speed": 0.5})["error"]
-    assert "--as keys and --as video" in ask(width=320)["error"]
-    assert ".mp4" in clip.answer(r, {"cmd": "clip", "path": str(tmp_path / "x.avi"), "from": T0})["error"]
+    said = lambda reply: (reply["error"], reply["message"])                               # noqa: E731
+    assert "path" in clip.answer(r, {"cmd": "clip", "from": T0})["message"]
+    assert "path" in clip.answer(r, {"cmd": "clip", "path": "x.mp4", "from": T0})["message"]
+    assert "from" in clip.answer(r, {"cmd": "clip", "path": path})["message"]
+    assert "as is one of" in ask(**{"as": "gif"})["message"]
+    assert "width" in ask(**{"as": "keys", "width": 2})["message"]
+    assert "speed" in ask(**{"as": "keys", "speed": 0.5})["message"]
+    assert "as keys and as video" in ask(width=320)["message"]
+    avi = clip.answer(r, {"cmd": "clip", "path": str(tmp_path / "x.avi"), "from": T0})
+    assert said(avi)[0] == "bad_parameter" and ".mp4" in said(avi)[1]
     gone = ask(to=T0 + 0.5)
-    assert not gone["ok"] and "nothing in memory" in gone["error"] and gone["held"]["packets"] > 0
+    assert not gone["ok"] and gone["error"] == "not_held" and "nothing in memory" in gone["message"]
+    assert gone["held"]["bytes"] > 0
     nowhere = clip.answer(r, {"cmd": "clip", "path": str(tmp_path / "no" / "such.mp4"), "from": T0})
-    assert not nowhere["ok"] and "such.mp4" in nowhere["error"]
+    assert not nowhere["ok"] and nowhere["error"] == "bad_parameter" and "such.mp4" in nowhere["message"]
 
 
 # ---------------------------------------------------------------- the launcher
 
 def test_the_launcher_s_options_become_the_request():
-    req, out, folder, as_json = cams.clip_options(["--from", "-5m", "--as", "video", "--fps", "5", "--width", "320",
-                                                   "--json", "-o", "x.mp4"], now=T0)
-    assert req == {"cmd": "clip", "from": T0 - 300, "as": "video", "fps": 5.0, "width": 320}
-    assert (out, folder, as_json) == ("x.mp4", None, True)
-    req, *_ = cams.clip_options(["--from", "-5m", "--to", "-1m", "--as", "keys", "--speed", "10"], now=T0)
-    assert req == {"cmd": "clip", "from": T0 - 300, "to": T0 - 60, "as": "keys", "speed": 10.0}
+    import api
+    values, bad = api.parse_cli("clip", ["gate", "--from", "-5m", "--as", "video", "--fps", "5", "--width", "320",
+                                         "--json", "-o", "x.mp4"], now=T0)
+    assert bad is None and cams.clip_request(values) == {"cmd": "clip", "from": T0 - 300, "as": "video", "fps": 5.0,
+                                                         "width": 320, "speed": 1}
+    assert (values["o"], values["dir"], values["json"]) == ("x.mp4", None, True)
+    values, _ = api.parse_cli("clip", ["gate", "--from", "-5m", "--to", "-1m", "--as", "keys", "--speed", "10"], now=T0)
+    assert cams.clip_request(values) == {"cmd": "clip", "from": T0 - 300, "to": T0 - 60, "as": "keys", "speed": 10.0,
+                                         "width": 640}
+    values, _ = api.parse_cli("clip", ["gate", "--from", "-5m"], now=T0)
+    assert cams.clip_request(values) == {"cmd": "clip", "from": T0 - 300, "as": "copy"}      # a copy: as it came
 
 
 @pytest.mark.parametrize("words, said", [
-    ([], "needs --from"),
-    (["--from", "-1m", "--as", "gif"], "--as is copy, keys or video"),
-    (["--from", "-1m", "--width", "320"], "for --as keys and --as video"),
-    (["--from", "-1m", "--as", "keys", "--fps", "5"], "--fps is for --as video"),
-    (["--from", "-1m", "--as", "video", "--speed", "0"], "--speed needs a number"),
-    (["--from", "-1m", "-o", "x.gif"], ".mp4, .mkv or .mov"),
-    (["--from", "-1m", "-o", "x.mp4", "--dir", "d"], "give one of them"),
-    (["--from", "-1m", "--loud"], "does not know '--loud'"),
+    ([], "needs `--from`"),
+    (["--from", "-1m", "--as", "gif"], "`--as` is copy or keys or video, not 'gif'"),
+    (["--from", "-1m", "--width", "320"], "`--width` is for `--as keys` and `--as video`"),
+    (["--from", "-1m", "--as", "keys", "--fps", "5"], "`--fps` is for `--as video`"),
+    (["--from", "-1m", "--as", "video", "--speed", "0"], "`--speed` takes a number from 1 to 1000"),
+    (["--from", "-1m", "-o", "x.gif"], ".mp4 or .mkv or .mov"),
+    (["--from", "-1m", "-o", "x.mp4", "--dir", "d"], "Give `-o` or `--dir`, not both"),
+    (["--from", "-1m", "--loud"], "does not know `--loud`"),
 ])
 def test_the_launcher_refuses_what_a_clip_cannot_be(words, said):
-    with pytest.raises(SystemExit) as e:
-        cams.clip_options(words, now=T0)
-    assert said in str(e.value)
+    import api
+    values, bad = api.parse_cli("clip", ["gate"] + words, now=T0)
+    assert values is None and bad["error"] == "bad_parameter" and said in bad["message"]
 
 
 def test_the_launcher_waits_longer_for_a_longer_stretch():
@@ -333,8 +341,8 @@ def test_clips_go_to_the_cache_on_disk_which_cannot_fill_up(tmp_path, monkeypatc
     if os.name == "nt":
         monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
     monkeypatch.setattr(cams.sys, "platform", "linux" if os.name != "nt" else cams.sys.platform)
-    d = cams.clip_dir()
-    assert d == os.path.join(str(tmp_path / "cache"), "nova", "clips")
+    d, bad = cams.clip_dir()
+    assert d == os.path.join(str(tmp_path / "cache"), "nova", "clips") and bad is None
     now = time.time()
 
     def made(name, mb, age):
@@ -350,8 +358,8 @@ def test_clips_go_to_the_cache_on_disk_which_cannot_fill_up(tmp_path, monkeypatc
     cams.clip_dir(now)
     assert [os.path.exists(p) for p in (old, a, b, c, other)] == [False, False, True, True, True]
     monkeypatch.setattr(cams, "CLIP_FREE_MB", 1 << 40)
-    with pytest.raises(SystemExit, match="MB free: no clip is written there"):
-        cams.clip_dir(now)
+    d, bad = cams.clip_dir(now)
+    assert d is None and bad["error"] == "bad_parameter" and "MB free: no clip is written there" in bad["message"]
 
 
 def test_the_launcher_says_what_the_clip_holds():
@@ -362,8 +370,8 @@ def test_the_launcher_says_what_the_clip_holds():
     assert cams.clip_line("gate", reply) == (
         "gate  keys  15:40:00.0 to 15:45:00.0  300.0 s  151 pictures  640x360 h264  3.0 MB  1.2 s to make  /c/x.mp4\n"
         "      ! video only: a clip has no sound yet")
-    assert cams.clip_line("gate", {"ok": False, "error": "no"}) == "gate  no clip: no"
-    assert "does not answer" in cams.clip_line("gate", None)
+    no = {"ok": False, "camera": "gate", "error": "busy", "message": "a clip is made.", "hint": "nova clip gate"}
+    assert cams.clip_line("gate", no) == "gate  busy: a clip is made.\n      hint: nova clip gate"
 
 
 # ---------------------------------------------------------------- end to end

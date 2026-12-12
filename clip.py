@@ -25,7 +25,7 @@ from fractions import Fraction
 
 import av
 
-from recent import LookError, clock_text, stamp, decoder, EARLY_S
+from recent import LookError, clock_text, moment, decoder, EARLY_S
 from util import short_err
 
 KINDS = ("copy", "keys", "video")
@@ -51,18 +51,18 @@ THREADS = max(1, min(4, (os.cpu_count() or 1) // 4))
 
 def make(kept, path, start, end=None, as_="copy", width=WIDTH, fps=FPS, speed=1.0, held_s=0.0, threads=None):
     """Write the clip of `kept` from `start` to `end` (None: the newest packet) to `path` (.mp4, .mov, .mkv)
-    -> what it holds: {"path", "bytes", "as", "from": {"t", "time"} and "to" (when its first and its last
-    picture came), "seconds" (its length), "pictures", "codec", "width", "height", "source" [w, h],
-    "decoded" (pictures decoded for it), "notes", "ms"}.  LookError where there is none, said in the
-    asker's terms."""
+    -> what it holds (api.py, `clip`): {"path", "bytes", "as", "from" and "to" (moments: when its first and
+    its last picture came), "seconds" (its length), "pictures", "decoded" (pictures decoded for it), "codec",
+    "encoder", "width", "height", "source_width", "source_height", "ms", "notes"}.  LookError where there is
+    none, said in the asker's terms."""
     t0 = time.monotonic()
     if as_ not in KINDS:
-        raise LookError(f"--as is one of {', '.join(KINDS)}, not {as_!r}")
+        raise LookError(f"--as is one of {', '.join(KINDS)}, not {as_!r}", "bad_parameter")
     fmt = FORMATS.get(os.path.splitext(path)[1].lower())
     if fmt is None:
-        raise LookError(f"a clip is a file ending in {', '.join(FORMATS)}")
+        raise LookError(f"a clip is a file ending in {', '.join(FORMATS)}", "bad_parameter")
     if not os.path.isdir(os.path.dirname(path) or "."):
-        raise LookError(f"cannot write {path}: there is no such folder")
+        raise LookError(f"cannot write {path}: there is no such folder", "bad_parameter")
     notes = []
     run = stretch(kept, start, end, notes, held_s)
     times = timeline(run)
@@ -76,7 +76,7 @@ def make(kept, path, start, end=None, as_="copy", width=WIDTH, fps=FPS, speed=1.
         info.update(_length(part))
         os.replace(part, path)
     except OSError as e:
-        raise LookError(f"cannot write {path}: {e.strerror or e}")
+        raise LookError(f"cannot write {path}: {e.strerror or e}", "bad_parameter")
     finally:
         if os.path.exists(part):
             try:
@@ -87,9 +87,9 @@ def make(kept, path, start, end=None, as_="copy", width=WIDTH, fps=FPS, speed=1.
     size, ms = os.path.getsize(path), round((time.monotonic() - t0) * 1000)
     logging.info(f"[Clip] --as {as_} {clock_text(run[0].t)} to {clock_text(run[-1].t)}: {info['pictures']} pictures, "
                  f"{size / 1048576:.1f} MB in {ms / 1000:.1f} s -> {path}")
-    return {"path": path, "bytes": size, "as": as_,
-            "from": {"t": round(run[0].t, 3), "time": stamp(run[0].t)},
-            "to": {"t": round(run[-1].t, 3), "time": stamp(run[-1].t)}, **info, "notes": notes, "ms": ms}
+    return {"path": path, "bytes": size, "as": as_, "from": moment(run[0].t), "to": moment(run[-1].t),
+            "seconds": info.pop("seconds"), "pictures": info.pop("pictures"), "decoded": info.pop("decoded"),
+            "codec": info.pop("codec"), "encoder": info.pop("encoder", None), **info, "ms": ms, "notes": notes}
 
 
 # ---------------------------------------------------------------------- which packets, at which times
@@ -106,12 +106,14 @@ def stretch(kept, start, end, notes, held_s=0.0):
     a = float(start)
     b = last if end is None else min(float(end), last)
     if a > last:
-        raise LookError(f"nothing in memory from that time yet: the newest picture came at {clock_text(last)}")
+        raise LookError(f"nothing in memory from that time yet: the newest picture came at {clock_text(last)}",
+                        "not_held")
     if b < first - EARLY_S or a > b:
-        more = ("--recent keeps more" if not held_s else
-                "a longer --recent keeps more" if last - first >= 0.8 * held_s else "the camera was started then")
+        more = ("the camera keeps more with --recent, its owner's option" if not held_s else
+                "a longer --recent, its owner's option, keeps more" if last - first >= 0.8 * held_s else
+                "the camera was started then")
         raise LookError(f"nothing in memory from that time: it holds {clock_text(first)} to {clock_text(last)} "
-                        f"({last - first:.0f} s; {more})")
+                        f"({last - first:.0f} s; {more})", "not_held")
     if a < first:
         if a < first - EARLY_S:
             notes.append(f"memory begins at {clock_text(first)}: the clip begins there, not at {clock_text(a)}")
@@ -173,7 +175,8 @@ def _copy(run, path, fmt, notes):
     conn = run[0].conn
     cam = conn.cam
     if cam is None:
-        raise LookError(f"the camera's {conn.codec} packets cannot be written as they are; --as video can")
+        raise LookError(f"the camera's {conn.codec} packets cannot be written as they are; --as video can",
+                        "bad_parameter")
 
     def packet(p):
         return CamPacket(p.data, p.pts, p.dts, p.tb, p.key, cam, p.dur)
@@ -188,9 +191,9 @@ def _copy(run, path, fmt, notes):
                      fps=_rate(run), encoder="copy", source_codec=cam.codec, first=first, audio_enable=False,
                      mux_opts=mux, timestamps=watch, clock=lambda: now[0])
     except CopyRefused as e:
-        raise LookError(f"{e}; --as video can") from e
+        raise LookError(f"{e}; --as video can", "bad_parameter") from e
     except av.error.FFmpegError as e:
-        raise LookError(f"the file cannot be made: {short_err(e)}") from e
+        raise LookError(f"the file cannot be made: {short_err(e)}", "failed") from e
     try:
         for p in run:
             pk = first if p is run[0] else packet(p)
@@ -202,8 +205,9 @@ def _copy(run, path, fmt, notes):
             w.write_packet(pk)
     finally:
         w.close()
-    return {"codec": cam.codec, "width": cam.width or conn.width, "height": cam.height or conn.height,
-            "source": [cam.width or conn.width, cam.height or conn.height], "pictures": w.v_frames, "decoded": 0}
+    w_, h_ = cam.width or conn.width, cam.height or conn.height
+    return {"codec": cam.codec, "encoder": None, "width": w_, "height": h_, "source_width": w_, "source_height": h_,
+            "pictures": w.v_frames, "decoded": 0}
 
 
 # ---------------------------------------------------------------------- --as keys, --as video
@@ -230,7 +234,7 @@ def _encoder(container, w, h, rate):
         except Exception as e:
             why = f"{name}: {short_err(e)}"
             logging.debug(f"[Clip] {why}")
-    raise LookError(f"no encoder for the clip ({why})")
+    raise LookError(f"no encoder for the clip ({why})", "failed")
 
 
 def _encoded(run, times, path, fmt, as_, width, fps, speed, threads, notes):
@@ -301,42 +305,43 @@ def _encoded(run, times, path, fmt, as_, width, fps, speed, threads, notes):
         out.close()
         del ctx
     ow, oh = state["size"]
-    return {"codec": "h264", "encoder": name, "width": ow, "height": oh, "source": state["source"],
-            "pictures": state["n"], "decoded": decoded}
+    return {"codec": "h264", "encoder": name, "width": ow, "height": oh, "source_width": state["source"][0],
+            "source_height": state["source"][1], "pictures": state["n"], "decoded": decoded}
 
 
 # ---------------------------------------------------------------------- a request from the control channel
 
 def answer(recent, request):
     """`{"cmd": "clip", "path": FILE, "from": T, "to": T, "as": ..., "width": W, "fps": F, "speed": N}` of the
-    control channel (control.py) -> its reply.  Times as time.time() counts them."""
+    control channel (control.py) -> its reply (api.py: `clip`).  Times as time.time() counts them."""
+    from api import failure
     path = request.get("path")
     if not path or not os.path.isabs(path):
-        return {"ok": False, "error": "clip needs the path of the file to write"}
+        return failure("bad_parameter", "clip needs the absolute path of the file to write.")
     try:
         start = float(request["from"])
         end = None if request.get("to") is None else float(request["to"])
     except (KeyError, TypeError, ValueError):
-        return {"ok": False, "error": "a clip needs from (and may have to): times in seconds"}
+        return failure("bad_parameter", "a clip needs from (and may have to): times in seconds.")
     as_ = request.get("as") or "copy"
     if as_ not in KINDS:
-        return {"ok": False, "error": f"as is one of {', '.join(KINDS)}"}
+        return failure("bad_parameter", f"as is one of {', '.join(KINDS)}.")
     try:
         width = int(request.get("width") or WIDTH)
         if not 16 <= width <= 8192:
             raise ValueError
     except (TypeError, ValueError):
-        return {"ok": False, "error": "width is the clip's width in pixels, 16 to 8192"}
+        return failure("bad_parameter", "width is the clip's width in pixels, 16 to 8192.")
     try:
         fps = float(request.get("fps") or FPS)
         speed = float(request.get("speed") or 1.0)
         if not (0.1 <= fps <= 120 and 1.0 <= speed <= MAX_SPEED):
             raise ValueError
     except (TypeError, ValueError):
-        return {"ok": False, "error": f"fps is 0.1 to 120 pictures a second, speed 1 to {MAX_SPEED:.0f}"}
+        return failure("bad_parameter", f"fps is 0.1 to 120 pictures a second, speed 1 to {MAX_SPEED:.0f}.")
     if as_ == "copy" and (speed != 1.0 or request.get("fps") or request.get("width")):
-        return {"ok": False, "error": "a copy is the camera's packets as they came: --width, --fps and --speed "
-                                      "are for --as keys and --as video"}
+        return failure("bad_parameter", "a copy is the camera's packets as they came: width, fps and speed are for "
+                                        "as keys and as video.")
     try:
         threads = request.get("threads")             # (not an option of nova clip: for measuring THREADS)
         threads = None if threads is None else max(1, min(16, int(threads)))
@@ -345,8 +350,8 @@ def answer(recent, request):
     try:
         info = recent.clip(path, start, end, as_=as_, width=width, fps=fps, speed=speed, threads=threads)
     except LookError as e:
-        return {"ok": False, "error": str(e), "held": recent.held()}
+        return failure(e.code, str(e), held=recent.held())
     except Exception as e:
         logging.warning(f"[Clip] a clip could not be made: {type(e).__name__}: {short_err(e)}")
-        return {"ok": False, "error": f"{type(e).__name__}: {short_err(e)}"}
+        return failure("failed", f"{type(e).__name__}: {short_err(e)}", held=recent.held())
     return {"ok": True, **info}
