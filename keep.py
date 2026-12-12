@@ -199,7 +199,13 @@ def locked(rules=None, wait_s=LOCK_WAIT_S):
 # ---------------------------------------------------------------------- whose folders
 
 def _real(folder):
-    return os.path.normcase(os.path.realpath(os.path.abspath(folder)))
+    real = os.path.realpath(os.path.abspath(folder))
+    if os.name == "nt":                 # \\?\C:\x is C:\x, \\?\UNC\host\share is \\host\share (realpath keeps a prefix given)
+        if real[:8].upper() == "\\\\?\\UNC\\":
+            real = "\\\\" + real[8:]
+        elif real.startswith("\\\\?\\"):
+            real = real[4:]
+    return os.path.normcase(real)
 
 
 def _inside(a, b):

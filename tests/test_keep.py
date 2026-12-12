@@ -240,6 +240,41 @@ def test_a_folder_such_as_the_root_or_the_home_folder_is_refused(tmp_path, monke
     assert len(os.listdir(home)) == 3
 
 
+def _short(path):
+    """Windows: the 8.3 name of an existing path, or None where the disk keeps none."""
+    import ctypes
+    buf = ctypes.create_unicode_buffer(1024)
+    n = ctypes.windll.kernel32.GetShortPathNameW(str(path), buf, 1024)
+    return buf.value if n and buf.value.lower() != str(path).lower() else None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows' ways of naming one folder: drive letters, \\\\?\\, 8.3 names, case")
+def test_on_windows_every_name_of_a_folder_is_that_folder_to_the_guards(tmp_path):
+    """A disk's root, the home folder, Nova's folder and another camera's folder are refused under any name Windows
+    gives them: either slash, any case, the \\\\?\\ prefix (realpath keeps it where it is given: the home folder
+    named so was let through), an 8.3 name; a folder on another drive is never inside one on this drive."""
+    home = tmp_path / "home"
+    drive = os.path.splitdrive(str(tmp_path))[0]
+    for root in (drive + "\\", drive.lower() + "/", "\\", "/", "\\\\?\\" + drive + "\\", "\\\\.\\" + drive + "\\"):
+        assert keep.unsafe(root) == "its folder is the root of a disk", root
+    for name in (str(home).upper(), str(home).replace("\\", "/"), "\\\\?\\" + str(home), str(home) + "\\.",
+                 str(home / "x") + "\\..", _short(home), "\\\\?\\" + str(tmp_path)):
+        if name:
+            assert keep.unsafe(name) == "its folder is the home folder or a folder above it", name
+    for name in ("\\\\?\\" + keep.HERE, keep.HERE.upper()):
+        assert keep.unsafe(name) == "its folder is Nova's own folder or a folder above it", name
+    rec = tmp_path / "videos" / "A Long Camera Folder"
+    files = days_of(rec, 5)
+    for other in ("\\\\?\\" + str(rec), str(rec).lower(), _short(rec), _short(rec.parent)):
+        if other:
+            got = run(tmp_path, rec, {"days": 1}, others={"yard": folders(other)})
+            assert got.refused and "yard" in got.refused and got.gone == [], other
+    assert all(os.path.exists(p) for p in files)
+    elsewhere = ("Z:" if drive.upper() != "Z:" else "Y:") + "\\videos\\yard"
+    assert not keep._inside(keep._real(elsewhere), keep._real(str(rec)))
+    assert run(tmp_path, rec, {"days": 1}, others={"yard": folders(elsewhere)}, dry=True).refused is None
+
+
 # ---------------------------------------------------------------- the rule itself
 
 def test_a_rule_out_of_range_is_refused_by_the_table_and_deletes_nothing_from_the_file(tmp_path):
