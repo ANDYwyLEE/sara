@@ -622,6 +622,36 @@ def test_nova_stream_ended_by_its_reader_ends_quietly_with_its_last_line(tmp_pat
         assert len(decoded(video)[1]) == 20
 
 
+@pytest.mark.parametrize("gap", [0, 0.001, 0.05])
+def test_a_second_signal_while_nova_stream_ends_changes_nothing(tmp_path, gap):
+    """Ctrl-C in a terminal reaches a reader and its `nova stream` at once, and a reader that ends its stream with
+    SIGTERM sends a second signal: the first ends it, quietly, with its last line and exit 0.  (The example
+    detector met a traceback and exit 1 when the second came while the first was being handled, and death by
+    SIGTERM when it came after, 2026-12-12.)"""
+    import signal
+    import subprocess
+    if os.name == "nt":
+        pytest.skip("nova stream is not on Windows yet")
+    env = dict(os.environ, FAKE_NOVA_DIR=str(tmp_path), FAKE_NOVA_OPEN="1", QT_QPA_PLATFORM="offscreen")
+    p = subprocess.Popen([str(fake_nova(tmp_path)), "stream", "gate", "--json"], env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        first = p.stderr.readline().decode()
+        time.sleep(0.5)
+        p.send_signal(signal.SIGINT)
+        time.sleep(gap)
+        p.send_signal(signal.SIGTERM)
+        video = p.stdout.read()
+        rest = p.stderr.read().decode()
+        code = p.wait(10)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    said = (first + rest).splitlines()
+    assert code == 0 and len(said) == 2, first + rest
+    assert json.loads(said[1])["ended"] == "closed" and len(decoded(video)[1]) == 20
+
+
 def test_the_manual_s_program_for_reading_a_stream_runs_as_it_is_written(tmp_path, monkeypatch):
     """The program of "Reading a stream" in the manual, run as the text stands, against the real launcher in a
     process of its own (the made-up cameras of api_world): it reads the first line from standard error, decodes

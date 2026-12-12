@@ -693,10 +693,13 @@ COMMANDS = {
             "picture when its video is the same, and ends with `changed` when it is not (a stream asked for during "
             "the reconnect waits for the new video's first key picture, up to 10 s, then `no_pictures`). A reader "
             "more than 10 s behind the camera (beyond where it asked to begin) ends with `fell_behind`: the camera "
-            "never waits for a reader (one that then takes nothing for 30 s more is cut off, also `fell_behind`). "
-            "`stopped`: the camera was stopped. `closed`: the reader ended it, and "
-            "`nova stream` ends quietly after a whole picture: SIGINT or SIGTERM (a SIGINT its caller ignores, as "
-            "a script's background job does, stays ignored), or the reader closed its end of the pipe. Every end "
+            "never waits for a reader (one that then takes nothing for 30 s more is cut off, also `fell_behind`); "
+            "opened again `--from` its last picture's moment, it begins with the key picture before that moment, "
+            "so the pictures up to it come again (skip those). `stopped`: the camera was stopped. `closed`: the "
+            "reader ended it, and `nova stream` ends quietly after a whole picture: SIGINT or SIGTERM (a SIGINT its "
+            "caller ignores, as a script's background job does, stays ignored; a second signal changes nothing, as "
+            "when Ctrl-C reaches a reader and its `nova stream` at once and the reader sends SIGTERM too), or the "
+            "reader closed its end of the pipe. Every end "
             "has its last line on standard error and exit 0 (`timeout -s INT 10 nova stream ...` reads ten "
             "seconds; its exit 124 is timeout's own); nothing else is written there, and the Matroska stream ends after a whole picture (a reader sees a clean end). Only a camera's process that is killed "
             "mid-stream leaves no reason of its own: then the last line says `stopped`. A `--from` before what "
@@ -1519,7 +1522,10 @@ def watch(camera, since=None):                      # -> (why it ended, the mome
         with av.open(p.stdout, format="matroska") as c:
             v = c.streams.video[0]
             for frame in c.decode(v):
-                last = first["start"]["t"] + float(frame.pts * v.time_base)  # when it came: a WHEN
+                t = first["start"]["t"] + float(frame.pts * v.time_base)  # when it came: a WHEN
+                if since and round(t, 3) <= round(since, 3):
+                    continue                        # (again from `since`: from the key picture before it)
+                last = t
                 picture = frame.to_ndarray(format="bgr24")  # rows of pixels, for a model
         why = json.loads(p.stderr.readline())["ended"]  # the last line: why it ended
     p.wait()

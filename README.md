@@ -53,6 +53,7 @@ cp cameras.example.ini cameras.ini && chmod 600 cameras.ini   # or by hand: one 
 ./nova keep --days 90                   # how long recordings stay: says what would go, deletes after --yes
 ./nova api                              # brief an AI agent: give it this (the manual's core); it reads a command's page itself (nova api look)
 ./nova serve                            # the same commands over HTTP for an agent on another machine (token; the core at /v1/manual)
+venv/bin/python examples/detector/detector.py gate   # a detector beside Nova: reads nova stream, writes nova note (put your model in)
 ./nova restart                          # stop and start again, each camera the way it was launched
 ./nova stop
 ./nova doctor                           # versions, drivers, FFmpeg build, masked config: what a bug report needs

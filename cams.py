@@ -2134,7 +2134,8 @@ class _Stopper:
     reader of the Matroska stream sees it end after a whole picture), with its last line.  A signal that comes
     while a picture is being written lets that write finish; one that the reader does not take within LEAVE_S
     (it has stopped reading) is cut off then.  A SIGINT that the caller had ignored (a background job of a
-    script) stays ignored."""
+    script) stays ignored.  Signals after the first change nothing: Ctrl-C in a terminal reaches a reader and its
+    `nova stream` at once, and a reader that ends its stream with SIGTERM then sends a second."""
     LEAVE_S = 2.0
 
     def __init__(self):
@@ -2208,6 +2209,8 @@ class _Stopper:
             if self.writing:
                 raise _Leave()
             return
+        if self.asked:      # a second one (a terminal's Ctrl-C reaches the reader and nova stream, and the reader
+            return          # sends SIGTERM too): the first ends the stream (a traceback and no last line, 2026-12-12)
         self.asked = signal.Signals(sig).name
         self.message = f"the reader ended the stream ({self.asked})"
         if not self.writing:
@@ -2223,7 +2226,9 @@ class _Stopper:
         if signal.SIGALRM in self.old:
             signal.setitimer(signal.ITIMER_REAL, 0)
         for sig, old in self.old.items():
-            signal.signal(sig, old)
+            # after a reader's signal, one more until the process has ended would kill it before its last line
+            signal.signal(sig, signal.SIG_IGN if self.asked in ("SIGINT", "SIGTERM") and sig != signal.SIGALRM
+                          else old)
         self.old = {}
 
 

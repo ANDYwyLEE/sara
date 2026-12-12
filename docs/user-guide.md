@@ -505,6 +505,17 @@ gate   07:59:12.0  plate by detector: AB-123-CD  region 0.41,0.55,0.12,0.06
 - **Bounds**: a note is at most 4000 bytes, its stretch at most a day, its moment one that has come; at most 10 notes a second per camera (counted across every program that writes them; one more is told `busy`), so a program that runs away cannot fill the disk faster than that. Every note is written whole: notes from several programs and the camera's own records go into the same file at the same time without a line being cut or mixed with another (the file is opened to append and locked while a line is written, on Linux, macOS and Windows).
 - **Over HTTP** only where you started `nova serve --notes` ([above](#over-the-network-nova-serve)): that is your decision, since the token then lets its holder write. `NOVA_NOTES_PER_S` (10) changes the rate for all cameras.
 
+## A detector beside Nova: examples/detector
+
+Object detection, plate reading and any other model live outside Nova, as programs of their own that use its commands: they read a camera's pictures from `nova stream` and write what they found with `nova note`, and every other program and AI agent then finds it with `nova events`. A model keeps its own licence, libraries and GPU, changes as fast as it likes, and can crash or be restarted while Nova goes on recording; the camera keeps one connection, Nova's.
+
+[examples/detector](../examples/detector/) is that shape in one file (Python, PyAV and numpy): it reads the stream as the manual says a reader must (the first and last line, every end and what to do after it, SIGINT and SIGTERM), finds "something changed here" with a stand-in for a model (the grey difference between pictures a few tenths of a second apart), and writes one note per thing, not per picture, with the moment and the region `nova look --at T --zoom REGION` shows it with. Its README says where a real model goes (one function), how an agent reads the notes, and what a real detector adds (a tracker, a rate, its own log).
+
+```
+venv/bin/python examples/detector/detector.py gate --dry      # print the notes it would write
+nova events gate --kind change                               # the notes it wrote
+```
+
 ## How long footage stays: nova keep
 
 Without a rule Nova keeps every recording for ever and a camera's event files 30 days (`NOVA_EVENTS_DAYS`). `nova keep` sets, per camera, how long they stay, and Nova removes what is older by itself; no cron job or scheduled task is needed.
