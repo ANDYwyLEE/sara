@@ -53,11 +53,12 @@ def camera_trouble(world, line):
 
 
 def as_over_http(cmd, reply):
-    """A command line's --json reply as nova serve gives it: `url` beside a file's path, the hint as a request."""
+    """A command line's --json reply as nova serve gives it: `url` in place of a file's path, the hint as a
+    request."""
     r = dict(reply)
     if r.get("ok") and r.get("path") and cmd in ("look", "clip"):
-        r["url"] = api.HTTP_FILES + os.path.basename(r["path"])
-    if not r.get("ok") and r.get("hint"):
+        r["url"] = api.HTTP_FILES + os.path.basename(r.pop("path"))
+    if r.get("hint"):
         r["hint"] = api.http_hint(r["hint"])
     if r.get("ok"):
         r.update({f.name: "*" for f in api.COMMANDS[cmd]["fields"] if f.varies and f.name in r})

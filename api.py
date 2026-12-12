@@ -80,7 +80,7 @@ class F:
     """A field of a reply.  `type`: string, number, integer, boolean, moment, held, or "list of X";
     `when`: where it is not in every reply of its kind; `null`: where it can be null; `varies`: a number that is
     different every time for the same request (the time it took; the size of what an encoder made); `door`:
-    "http" for a field that is in the replies over HTTP alone."""
+    "http" for a field that is in the replies over HTTP alone, "cli" for one of the command line alone."""
     def __init__(self, name, type, meaning, when=None, null=False, varies=False, kinds=None, optional=False,
                  door=None):
         self.name, self.type, self.meaning, self.when = name, type, meaning, when
@@ -119,8 +119,13 @@ VOCABULARY = [
                              "send one every 1 to 4 s. The pictures between hold only what changed since the one "
                              "before, so their size in bytes measures movement."),
     ("memory, held", "The packets a running camera keeps in memory, as they came: as far back as its `--recent` "
-                     "option says, else since its last key picture. `look` and `clip` work inside it alone. `held` "
-                     "says what it holds: `{\"from\": moment, \"to\": moment, \"seconds\", \"bytes\"}`."),
+                     "option says, else since its last key picture. `held` says what it holds: `{\"from\": moment, "
+                     "\"to\": moment, \"seconds\", \"bytes\"}`."),
+    ("recordings, recorded", "The video files a camera that records writes to disk (its owner's option), days or "
+                             "weeks of it. `look` and `clip` take a moment from memory where memory holds it, else "
+                             "from the recordings, also while the camera does not run; `source` in their reply says "
+                             "which. `recorded` says what the recordings hold: `{\"from\": moment, \"to\": moment, "
+                             "\"seconds\", \"bytes\", \"files\"}`, with gaps where the camera did not record."),
     ("zoom, region", "A rectangle of the picture as `rx,ry,rw,rh`: its left edge, top edge, width and height, each "
                      "a fraction of the picture from 0 to 1 (`0.5,0.5,0.5,0.5` is the lower right quarter). `zoom` "
                      "in a request, `region` in a reply: the same text."),
@@ -140,7 +145,8 @@ ERRORS = {
     "bad_parameter": (2, 400, "An option or its value is not one this command takes; the message says which."),
     "not_running": (1, 409, "The camera is not running (or runs a Nova that predates this command); only its "
                             "owner starts it."),
-    "not_held": (1, 404, "The camera's memory does not reach that time; `held` says what it holds."),
+    "not_held": (1, 404, "Neither the camera's memory nor its recordings hold that time; `held` and `recorded` say "
+                         "what they hold, `hint` asks for the nearest moment one of them has."),
     "not_recorded": (1, 404, "What was asked for is written to disk only with the camera's `--events` option, and "
                              "this camera does not write it (or not for that time)."),
     "no_pictures": (1, 409, "The camera has no picture that can be made into one yet: none has come, no key "
@@ -168,6 +174,8 @@ FAILURE = [
     F("hint", "string", "The call that would work, where there is one.", null=True),
     F("held", "held", "What the camera's memory holds; there only where the camera keeps pictures.",
       optional=True),
+    F("recorded", "recorded", "What the camera's recordings hold; there only where it has recordings.",
+      optional=True),
 ]
 
 # ---------------------------------------------------------------------- shared parameters and fields
@@ -182,7 +190,8 @@ JSON = P("json", "flag", "One JSON object a line, as the reply tables say; witho
 OK, CAMERA = ENVELOPE
 NOTES = F("notes", "list of string", "What was done in place of what was asked for, and why; usually empty.")
 HELD = F("held", "held", "What the camera's memory holds now.", null=True)
-PATH = F("path", "string", "The file written, an absolute path on this computer.")
+PATH = F("path", "string", "The file written, an absolute path on this computer (not over HTTP: `url` there).",
+         door="cli")
 URL = F("url", "string", "Over HTTP: the path on the server to GET, with the same token, for the file itself.",
         door="http")
 MS = F("ms", "integer", "How long it took to make, in milliseconds.", varies=True)
@@ -228,7 +237,14 @@ SAMPLE = [
     F("other_bytes", "integer", "Bytes of the others: what changed, the number motion is found in."),
     F("sound_dbfs", "number", "The loudest sound frame of that second; null without sound.", null=True),
 ]
-OBJECTS = {"moment": MOMENT, "held": HELD_FIELDS, "event": EVENT, "sample": SAMPLE}
+RECORDED_FIELDS = [F("from", "moment", "When the oldest recording's first picture came (to about a second for a "
+                                     "file of a Nova before 2026-12)."),
+                   F("to", "moment", "When the newest was last written to: while the camera records, a few "
+                                     "seconds ago."),
+                   F("seconds", "number", "From `from` to `to`, gaps and all."),
+                   F("bytes", "integer", "The files' size."), F("files", "integer", "How many files.")]
+SOURCE = F("source", "string", "memory or files (the recordings): where the pictures came from.")
+OBJECTS = {"moment": MOMENT, "held": HELD_FIELDS, "recorded": RECORDED_FIELDS, "event": EVENT, "sample": SAMPLE}
 
 
 # ---------------------------------------------------------------------- the five commands
@@ -244,7 +260,8 @@ COMMANDS = {
         "fields": [
             OK, CAMERA,
             F("name", "string", "Its name as people know it."),
-            F("running", "boolean", "Its process runs. Only a running camera has memory, `look` and `clip`."),
+            F("running", "boolean", "Its process runs. Only a running camera has memory; `look --at` and `clip` "
+                                    "reach its recordings also while it does not run."),
             F("playing", "boolean", "Pictures are coming now; false while it reconnects.", null=True),
             F("width", "integer", "Its picture's width.", null=True),
             F("height", "integer", "Its picture's height.", null=True),
@@ -252,6 +269,7 @@ COMMANDS = {
             F("video_codec", "string", "h264, hevc, ...", null=True),
             F("audio_codec", "string", "Its sound's codec (pcm_mulaw, aac, ...); null without sound.", null=True),
             F("held", "held", "What its memory holds now; null when it does not run.", null=True),
+            F("recorded", "recorded", "What its recordings hold; null without any.", null=True),
             F("events_on_disk", "boolean", "It writes events and samples to disk (`--events`): `events` and "
                                            "`samples` reach back days, also while it does not run. Otherwise "
                                            "they reach back an hour, from a running camera's memory."),
@@ -336,8 +354,8 @@ COMMANDS = {
                      ("yard --from 07:19:39 --to 07:19:42", "For a person: the yard's sound event, from memory.")],
     },
     "look": {
-        "summary": "Pictures as JPEG: a still of now or of a moment memory holds, a sheet of several moments, "
-                   "or a region in the camera's own pixels.",
+        "summary": "Pictures as JPEG: a still of now or of a moment memory or the recordings hold, a sheet of "
+                   "several moments, or a region in the camera's own pixels.",
         "http": ("GET", "/cameras/{camera}/look"),
         "params": [
             ID_MANY.but(meaning="Camera ids; without one, every running camera."),
@@ -356,7 +374,7 @@ COMMANDS = {
                   ("order", "from", "to"), ("one_of", "o", "dir"), ("one_camera", "o")],
         "reply": "One line per camera.",
         "fields": [
-            OK, CAMERA, PATH, URL,
+            OK, CAMERA, PATH, URL, SOURCE,
             F("bytes", "integer", "The JPEG's size.", varies=True),
             F("width", "integer", "The JPEG's width."),
             F("height", "integer", "The JPEG's height."),
@@ -372,9 +390,15 @@ COMMANDS = {
                    "failed"],
         "notes": [
             "Without `--recent` a camera holds only the pictures since its last key picture: a still of now and "
-            "nothing before. `held` in `nova cameras` says how far back each reaches.",
+            "nothing before. `held` and `recorded` in `nova cameras` say how far back each camera reaches.",
+            "A moment memory holds comes from memory; one before it from the recordings (`source`: files), also "
+            "while the camera does not run (then `--at` or `--from` is needed: there is no still of now). A sheet "
+            "may cross files; a moment where nothing was recorded is left out, with a note. A recording's newest "
+            "seconds are in memory alone while the camera records (it then holds 10 s at least): there is no gap "
+            "between the two.",
             "`--at`, and each still of a sheet, gives the camera's picture of that moment: the last one that had "
-            "arrived by then.",
+            "arrived by then. From the recordings to within one picture (a recording of a Nova before 2026-12: "
+            "about a second, and a note says so).",
             "A sheet spreads its stills evenly over the stretch; `--width` is the whole sheet's, rounded down to "
             "whole stills (a sheet of 6 at 1280 "
             "has stills about 420 wide). Stills at least two key picture intervals apart (camera's own, often 2 to 4 "
@@ -389,7 +413,7 @@ COMMANDS = {
                      ("porch --json", "A camera that does not run.")],
     },
     "clip": {
-        "summary": "Video as MP4: a stretch of memory as the camera sent it, or made small to be read.",
+        "summary": "Video as MP4: a stretch of memory or of the recordings as it is, or made small to be read.",
         "http": ("GET", "/cameras/{camera}/clip"),
         "params": [
             ID_ONE,
@@ -412,7 +436,7 @@ COMMANDS = {
                   ("only_as", "fps", "video"), ("order", "from", "to"), ("one_of", "o", "dir")],
         "reply": "One line.",
         "fields": [
-            OK, CAMERA, PATH, URL,
+            OK, CAMERA, PATH, URL, SOURCE,
             F("bytes", "integer", "The file's size.", varies=True),
             F("as", "string", "copy, keys or video."),
             F("from", "moment", "When its first picture came (at 0 s in the file)."),
@@ -421,24 +445,35 @@ COMMANDS = {
             F("pictures", "integer", "Pictures in the file."),
             DECODED,
             F("codec", "string", "The file's video codec."),
-            F("encoder", "string", "The encoder that made it; null for a copy.", null=True),
+            F("encoder", "string", "The encoder that made its pictures: for keys and video Nova's now; for a copy "
+                                   "of the recordings the one that recorded them (null: the camera's own pictures); "
+                                   "null for a copy of memory.", null=True),
             F("width", "integer", "The video's width."),
             F("height", "integer", "The video's height."),
             SOURCE_W, SOURCE_H, MS, NOTES,
+            F("hint", "string", "Where the clip ended before `--to` (the end of a recording's file, of the camera's "
+                                "connection, or 15 minutes): the call that goes on with what holds the time after "
+                                "(the next file, or memory); null when it reached `--to` or nothing holds what "
+                                "comes after it (a note says so).", null=True),
         ],
         "errors": ["unknown_camera", "bad_parameter", "not_running", "not_held", "no_pictures", "busy", "timeout",
                    "failed"],
         "notes": [
             "Every way begins at the key picture before `--from` (up to 4 s earlier; `from` in the reply says when). "
-            "A clip is one connection (it ends where the camera's connection ended, and says so), 15 min at most, "
-            "and has **no sound** yet: a `sound` event can be seen, not heard.",
+            "A clip is 15 min at most and one connection; from the recordings it is one file's stretch (a file "
+            "is often 30 min). Where it ends before `--to`, `hint` is the call that goes on.",
+            "From memory as from the recordings when memory does not reach `--from`, also while the camera does "
+            "not run (`source` says which). **Sound**: only `--as copy` of the recordings has it (the recording's "
+            "own, which the recorder encoded: AAC, whatever the camera sends; a note names it); keys, video and "
+            "any clip of memory are video alone.",
             "Five minutes on a 24-core PC: copy 0.06 to 0.23 s (18 to 288 MB); keys 0.2 to 0.8 s (about 2 MB, 150 "
             "pictures); video 2.2 s at 1080p and 10 pictures a second, 24 s at 2160p.",
             "One clip at a time per camera; stills are made beside it.",
         ],
         "examples": [("gate --from -60s --as keys --json", "The last minute's key pictures, small."),
-                     ("gate --from 02:13:20 --to 02:13:26 --json", "A stretch memory no longer holds: the "
-                                                                    "gate's event of the night.")],
+                     ("gate --from 1797041600.04 --to 1797041605.94 --json", "The gate's event of the night "
+                                                                              "(its `from` and `to`): memory no "
+                                                                              "longer holds it, the recordings do.")],
     },
 }
 
@@ -772,8 +807,8 @@ def check_fields(obj, fields, where="reply", event=False, searched=True, http=Fa
     for f in fields:
         if event:
             expected = _event_has(f, obj)
-        elif f.door == "http":
-            expected = http
+        elif f.door:
+            expected = http == (f.door == "http")
         elif f.when == SEARCHED:
             expected = searched
         else:
@@ -949,8 +984,8 @@ judge: Nova's own rule only measures sizes and levels."""
 WAY = """\
 ## A way of working, cheapest first
 
-1. `nova cameras --json`: which cameras run, how far back each one's memory (`held`) and its event files
-   (`events_since`) reach. About 50 ms.
+1. `nova cameras --json`: which cameras run, how far back each one's memory (`held`), its recordings
+   (`recorded`) and its event files (`events_since`) reach. About 50 ms.
 2. `nova events --from WHEN --json`: what happened, with moments. About 50 ms for a day of files. No pictures.
 3. `nova samples ID --from WHEN --to WHEN --json`: the numbers of every second around a moment, where an event
    is doubtful or missing.
@@ -962,12 +997,15 @@ WAY = """\
    `--as copy` is exact and large, `--as video` full motion and slower.
 
 A JPEG or a video's picture of W x H pixels costs a model about W x H / 784 tokens (1280x720: about 1200;
-640x360: about 300; a sheet is one picture). Read the file a reply's `path` names; ask for the width that is
-enough. An event's `from` and `to` go straight into `look` and `clip` as `--from` and `--to`, as numbers (`t`).
+640x360: about 300; a sheet is one picture). Read the file a reply's `path` names (over HTTP: GET its `url`);
+ask for the width that is enough. An event's `from` and `to` go straight into `look` and `clip` as `--from` and
+`--to`, as numbers (`t`).
 
-Memory reaches back minutes or less (`held` in `nova cameras`; often one or two minutes), event files days: an
-event older than `held.from` can be found but no longer seen. Look at a fresh event at once, before memory moves
-on; ask `events` for the stretch since your last question rather than for hours."""
+Memory reaches back minutes or less (`held` in `nova cameras`), event files days, and a camera that records
+has its recordings (`recorded`): there an event of last night can still be seen, from the files (`source`), as
+fast as from memory for a still, where `recorded` reaches back that far (event files may reach further). A camera that does not record can show an event only while memory holds it:
+look at a fresh event at once, and ask `events` for the stretch since your last question rather than for
+hours."""
 
 WOKEN = """\
 ## Being woken
@@ -986,9 +1024,10 @@ LIMITS = """\
 
 - Nova does not know what a picture shows; its events are sizes and levels. Wind in a tree, rain, headlights and
   the change from day to night (an event cut at 5 min, `"more": true`) are motion to it.
-- `look` and `clip` reach back only as far as memory (`held`). Recordings on disk are not reached by these commands
-  yet.
-- One clip at a time per camera; a clip is one connection, 15 min at most, without sound.
+- `look` and `clip` reach back as far as memory (`held`) or the recordings (`recorded`) do; a camera that does
+  not record cannot show what memory no longer holds.
+- One clip at a time per camera; a clip is one connection or one recording's file, 15 min at most; only a copy of
+  the recordings has sound.
 - These commands never start, stop or change a camera, and no reply carries a camera's address or password.
 - Files Nova writes without `-o`/`--dir` are removed by it: stills after an hour, clips after a day.
 - `nova serve` answers {at_once} requests at a time (a held `wait` or `follow` counts); one more is told `busy`."""
@@ -1059,7 +1098,7 @@ HTTP_EXAMPLES = [
      ""),
     ("/v1/cameras/gate/look?from=-60s&tiles=4&width=640", "A sheet of the last minute: its `url` is the JPEG.", ""),
     ("/v1/files/gate-20261212-080000-000.jpg", "The JPEG itself, with the same token.", "-o sheet.jpg"),
-    ("/v1/cameras/gate/clip?from=02:13:20&to=02:13:26", "A failure: the status says it too, and `hint` is the "
+    ("/v1/cameras/yard/clip?from=02:13:20&to=02:13:26", "A failure: the status says it too, and `hint` is the "
                                                          "request that would work.", ""),
     ("/v1/events?camera=gate&wait=1", "Waiting to be woken: nothing new came within the second.", ""),
     ("/v1/cameras", "Without the token.", "no token"),
@@ -1165,7 +1204,7 @@ def openapi():
                 q.update(schema={"type": "array", "items": {"type": "string", "examples": ["gate"]}},
                          explode=True, style="form")
             params.append(q)
-        reply = _object_schema(spec["fields"])
+        reply = _object_schema([f for f in spec["fields"] if f.door != "cli"])
         if any(p.type == "camera" and p.many and p.http for p in spec["params"]):
             # several cameras: a line of one that gave nothing is a failure in a reply that is 200
             reply = {"anyOf": [reply, {"$ref": "#/components/schemas/failure"}]}
@@ -1206,36 +1245,34 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                'needs the header `Authorization: Bearer TOKEN` with its token; its owner has it.", '
                                '"hint": null}\n',
                      'type': 'application/x-ndjson'},
- 'GET /v1/cameras/gate/clip?from=02:13:20&to=02:13:26': {'status': 404,
-                                                         'stdout': '{"ok": false, "camera": "gate", "error": '
+ 'GET /v1/cameras/gate/look?from=-60s&tiles=4&width=640': {'status': 200,
+                                                           'stdout': '{"ok": true, "camera": "gate", "url": '
+                                                                     '"/v1/files/gate-20261212-080000-000.jpg", '
+                                                                     '"source": "memory", "bytes": 13870, "width": '
+                                                                     '640, "height": 360, "stills": [{"t": '
+                                                                     '1797062340.04, "time": "2026-12-12 '
+                                                                     '07:59:00.0"}, {"t": 1797062360.04, "time": '
+                                                                     '"2026-12-12 07:59:20.0"}, {"t": '
+                                                                     '1797062380.04, "time": "2026-12-12 '
+                                                                     '07:59:40.0"}, {"t": 1797062398.04, "time": '
+                                                                     '"2026-12-12 07:59:58.0"}], "columns": 2, '
+                                                                     '"source_width": 640, "source_height": 360, '
+                                                                     '"region": "0,0,1,1", "age_seconds": 2.0, '
+                                                                     '"decoded": 4, "ms": 63, "notes": []}\n',
+                                                           'type': 'application/x-ndjson'},
+ 'GET /v1/cameras/yard/clip?from=02:13:20&to=02:13:26': {'status': 404,
+                                                         'stdout': '{"ok": false, "camera": "yard", "error": '
                                                                    '"not_held", "message": "nothing in memory from '
                                                                    'that time: it holds 07:58:00.0 to 07:59:59.9 '
                                                                    "(120 s; a longer --recent, its owner's option, "
                                                                    'keeps more)", "hint": "GET '
-                                                                   '/v1/cameras/gate/clip?from=1797062280.0", '
+                                                                   '/v1/cameras/yard/clip?from=1797062280.0", '
                                                                    '"held": {"from": {"t": 1797062280.04, "time": '
                                                                    '"2026-12-12 07:58:00.0"}, "to": {"t": '
                                                                    '1797062399.94, "time": "2026-12-12 '
                                                                    '07:59:59.9"}, "seconds": 119.9, "bytes": '
                                                                    '245340}}\n',
                                                          'type': 'application/x-ndjson'},
- 'GET /v1/cameras/gate/look?from=-60s&tiles=4&width=640': {'status': 200,
-                                                           'stdout': '{"ok": true, "camera": "gate", "path": '
-                                                                     '"/run/user/1000/nova/look/gate-20261212-080000-000.jpg", '
-                                                                     '"url": '
-                                                                     '"/v1/files/gate-20261212-080000-000.jpg", '
-                                                                     '"bytes": 13870, "width": 640, "height": 360, '
-                                                                     '"stills": [{"t": 1797062340.04, "time": '
-                                                                     '"2026-12-12 07:59:00.0"}, {"t": '
-                                                                     '1797062360.04, "time": "2026-12-12 '
-                                                                     '07:59:20.0"}, {"t": 1797062380.04, "time": '
-                                                                     '"2026-12-12 07:59:40.0"}, {"t": '
-                                                                     '1797062398.04, "time": "2026-12-12 '
-                                                                     '07:59:58.0"}], "columns": 2, "source_width": '
-                                                                     '640, "source_height": 360, "region": '
-                                                                     '"0,0,1,1", "age_seconds": 2.0, "decoded": 4, '
-                                                                     '"ms": 12, "notes": []}\n',
-                                                           'type': 'application/x-ndjson'},
  'GET /v1/events?camera=gate&from=02:00&to=03:00': {'status': 200,
                                                     'stdout': '{"ok": true, "camera": "gate", "from": {"t": '
                                                               '1797040800.0, "time": "2026-12-12 02:00:00.0"}, '
@@ -1258,7 +1295,8 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
  'GET /v1/files/gate-20261212-080000-000.jpg': {'status': 200, 'stdout': '', 'type': 'image/jpeg'},
  'cameras': {'exit': 0,
              'stdout': 'gate   running  640x360 h264 10 fps  memory 07:58:00.0 to 07:59:59.9 (0:01:59, 240 kB)  '
-                       'events on disk since 2026-12-12 02:12  (Front gate)\n'
+                       'recordings 2026-12-12 02:12 to 02:15 (1 files, 1 MB)  events on disk since 2026-12-12 '
+                       '02:12  (Front gate)\n'
                        'yard   running  640x360 h264 10 fps + aac  memory 07:58:00.0 to 07:59:59.9 (0:01:59, 240 '
                        'kB)\n'
                        'porch  not running\n'},
@@ -1267,37 +1305,45 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                               'true, "width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", '
                               '"audio_codec": null, "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 '
                               '07:58:00.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, '
-                              '"seconds": 119.9, "bytes": 245340}, "events_on_disk": true, "events_since": {"t": '
-                              '1797041520.0, "time": "2026-12-12 02:12:00.0"}, "overlay": null}\n'
+                              '"seconds": 119.9, "bytes": 245340}, "recorded": {"from": {"t": 1797041520.04, '
+                              '"time": "2026-12-12 02:12:00.0"}, "to": {"t": 1797041700.04, "time": "2026-12-12 '
+                              '02:15:00.0"}, "seconds": 180.0, "bytes": 388762, "files": 1}, "events_on_disk": '
+                              'true, "events_since": {"t": 1797041520.0, "time": "2026-12-12 02:12:00.0"}, '
+                              '"overlay": null}\n'
                               '{"ok": true, "camera": "yard", "name": "yard", "running": true, "playing": true, '
                               '"width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", "audio_codec": '
                               '"aac", "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 07:58:00.0"}, '
                               '"to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 119.9, '
-                              '"bytes": 245340}, "events_on_disk": false, "events_since": null, "overlay": null}\n'
+                              '"bytes": 245340}, "recorded": null, "events_on_disk": false, "events_since": null, '
+                              '"overlay": null}\n'
                               '{"ok": true, "camera": "porch", "name": "porch", "running": false, "playing": null, '
                               '"width": null, "height": null, "fps": null, "video_codec": null, "audio_codec": '
-                              'null, "held": null, "events_on_disk": false, "events_since": null, "overlay": '
-                              'null}\n'},
+                              'null, "held": null, "recorded": null, "events_on_disk": false, "events_since": '
+                              'null, "overlay": null}\n'},
  'clip gate --from -60s --as keys --json': {'exit': 0,
                                             'stdout': '{"ok": true, "camera": "gate", "path": '
                                                       '"/home/me/.cache/nova/clips/gate-20261212-080000-000-keys.mp4", '
-                                                      '"bytes": 25717, "as": "keys", "from": {"t": 1797062338.04, '
-                                                      '"time": "2026-12-12 07:58:58.0"}, "to": {"t": '
-                                                      '1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": '
-                                                      '62.0, "pictures": 32, "decoded": 31, "codec": "h264", '
-                                                      '"encoder": "libx264", "width": 640, "height": 360, '
-                                                      '"source_width": 640, "source_height": 360, "ms": 27, '
-                                                      '"notes": ["video only: a clip has no sound yet"]}\n'},
- 'clip gate --from 02:13:20 --to 02:13:26 --json': {'exit': 1,
-                                                    'stdout': '{"ok": false, "camera": "gate", "error": '
-                                                              '"not_held", "message": "nothing in memory from that '
-                                                              'time: it holds 07:58:00.0 to 07:59:59.9 (120 s; a '
-                                                              'longer --recent, its owner\'s option, keeps more)", '
-                                                              '"hint": "nova clip gate --from 1797062280.0", '
-                                                              '"held": {"from": {"t": 1797062280.04, "time": '
-                                                              '"2026-12-12 07:58:00.0"}, "to": {"t": '
-                                                              '1797062399.94, "time": "2026-12-12 07:59:59.9"}, '
-                                                              '"seconds": 119.9, "bytes": 245340}}\n'},
+                                                      '"source": "memory", "bytes": 25717, "as": "keys", "from": '
+                                                      '{"t": 1797062338.04, "time": "2026-12-12 07:58:58.0"}, '
+                                                      '"to": {"t": 1797062399.94, "time": "2026-12-12 '
+                                                      '07:59:59.9"}, "seconds": 62.0, "pictures": 32, "decoded": '
+                                                      '31, "codec": "h264", "encoder": "libx264", "width": 640, '
+                                                      '"height": 360, "source_width": 640, "source_height": 360, '
+                                                      '"ms": 19, "notes": ["video only: a clip of memory has no '
+                                                      'sound"], "hint": null}\n'},
+ 'clip gate --from 1797041600.04 --to 1797041605.94 --json': {'exit': 0,
+                                                              'stdout': '{"ok": true, "camera": "gate", "path": '
+                                                                        '"/home/me/.cache/nova/clips/gate-20261212-080000-000-copy.mp4", '
+                                                                        '"source": "files", "bytes": 13356, "as": '
+                                                                        '"copy", "from": {"t": 1797041600.04, '
+                                                                        '"time": "2026-12-12 02:13:20.0"}, "to": '
+                                                                        '{"t": 1797041605.94, "time": "2026-12-12 '
+                                                                        '02:13:25.9"}, "seconds": 6.0, "pictures": '
+                                                                        '60, "decoded": 0, "codec": "h264", '
+                                                                        '"encoder": null, "width": 640, "height": '
+                                                                        '360, "source_width": 640, '
+                                                                        '"source_height": 360, "ms": 2, "notes": '
+                                                                        '[], "hint": null}\n'},
  'events gate --from 02:00 --to 03:00 --json': {'exit': 0,
                                                 'stdout': '{"ok": true, "camera": "gate", "from": {"t": '
                                                           '1797040800.0, "time": "2026-12-12 02:00:00.0"}, "to": '
@@ -1321,22 +1367,24 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
  'look gate --from -60s --tiles 4 --width 640 --json': {'exit': 0,
                                                         'stdout': '{"ok": true, "camera": "gate", "path": '
                                                                   '"/run/user/1000/nova/look/gate-20261212-080000-000.jpg", '
-                                                                  '"bytes": 13870, "width": 640, "height": 360, '
-                                                                  '"stills": [{"t": 1797062340.04, "time": '
-                                                                  '"2026-12-12 07:59:00.0"}, {"t": 1797062360.04, '
-                                                                  '"time": "2026-12-12 07:59:20.0"}, {"t": '
-                                                                  '1797062380.04, "time": "2026-12-12 '
-                                                                  '07:59:40.0"}, {"t": 1797062398.04, "time": '
-                                                                  '"2026-12-12 07:59:58.0"}], "columns": 2, '
-                                                                  '"source_width": 640, "source_height": 360, '
-                                                                  '"region": "0,0,1,1", "age_seconds": 2.0, '
-                                                                  '"decoded": 4, "ms": 10, "notes": []}\n'},
+                                                                  '"source": "memory", "bytes": 13870, "width": '
+                                                                  '640, "height": 360, "stills": [{"t": '
+                                                                  '1797062340.04, "time": "2026-12-12 '
+                                                                  '07:59:00.0"}, {"t": 1797062360.04, "time": '
+                                                                  '"2026-12-12 07:59:20.0"}, {"t": 1797062380.04, '
+                                                                  '"time": "2026-12-12 07:59:40.0"}, {"t": '
+                                                                  '1797062398.04, "time": "2026-12-12 '
+                                                                  '07:59:58.0"}], "columns": 2, "source_width": '
+                                                                  '640, "source_height": 360, "region": "0,0,1,1", '
+                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 11, '
+                                                                  '"notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
-                                '"/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "bytes": 5375, "width": '
-                                '640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 '
-                                '07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": '
-                                '"0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 10, "notes": []}\n'},
+                                '"/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", '
+                                '"bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, '
+                                '"time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, '
+                                '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, '
+                                '"ms": 10, "notes": []}\n'},
  'look porch --json': {'exit': 1,
                        'stdout': '{"ok": false, "camera": "porch", "error": "not_running", "message": "porch is '
                                  'not running (its owner starts it).", "hint": "nova cameras"}\n'},

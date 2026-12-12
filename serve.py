@@ -5,7 +5,7 @@ seconds holds its own thread, the other requests and the cameras go on.
 Nothing about these commands is written here: a query is read by api.parse_query (the table's rules, the same
 function the launcher reads a command line with), the request is run by cams.answer (the launcher's own code: it
 asks the camera processes over their control channels and reads the event files), and the reply is the
-command's `--json` reply.  The server adds what HTTP needs and the table says: `url` beside a file's `path`, a
+command's `--json` reply.  The server adds what HTTP needs and the table says: `url` in place of a file's `path`, a
 hint as the request that would work, the status of the error code, and the codes of the server itself
 (`unauthorized`, `not_found`, `busy` when api.HTTP_AT_ONCE requests are being answered).
 
@@ -243,8 +243,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """A command's reply as it goes over HTTP: `url` beside a file's path, the hint as a request."""
         reply = dict(reply)
         if reply.get("ok") and cmd in ("look", "clip") and reply.get("path"):
-            reply["url"] = self.server.hand_out(reply["path"])
-        if not reply.get("ok") and reply.get("hint"):
+            # a path on this server is of no use to the caller, and names its owner's folders: `url` in its place
+            reply["url"] = self.server.hand_out(reply.pop("path"))
+        if reply.get("hint"):
             reply["hint"] = api.http_hint(reply["hint"])
         return cams._ordered(cmd, reply) if cmd else reply
 

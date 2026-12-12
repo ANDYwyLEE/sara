@@ -17,6 +17,7 @@ A moment is the time a packet arrived at this computer, not the camera's own clo
 and start again (docs/recording.md), and what is asked for is "what was there at 02:13:20", by the clock of
 whoever asks."""
 import bisect
+import contextlib
 import logging
 import math
 import os
@@ -53,6 +54,8 @@ MAX_TILES = 36
 MAX_DECODED = 1500              # packets decoded for one request at most; past it the stills are key pictures
 KEYS_FROM = 2.0                 # a sheet whose stills are this many key picture intervals apart is made of key pictures
 EARLY_S = 1.0                   # a moment this much before what is held is answered with the oldest picture held
+RECORDING_S = 10.0              # while the camera records, memory holds at least this (Recent.hold_at_least)
+BURST_RUN = 3                   # packets in a row that come faster than their timestamps go are a burst (Recent.came)
 WIDTH = 1280                    # of the JPEG, where none is asked for
 JPEG_Q = 3                      # FFmpeg's scale for a JPEG, 2 (best) to 31
 LABEL_GLYPH = 160               # a label's glyphs are scaled by the still's width over this (a 5x7 font)
@@ -202,6 +205,63 @@ class Recent:
         return {"from": moment(a), "to": moment(b), "seconds": round(b - a, 1) if a is not None else 0.0,
                 "bytes": size}
 
+    def hold_at_least(self, seconds):
+        """Memory holds at least these seconds from now on (the recorder's: a file being written can be read up
+        to its last fragment, which is up to a key picture interval of the recording and its encoder's delay
+        behind, 4 s of a 1080p camera at 10 pictures a second with libx264; what is newer comes from memory, and
+        the pictures since the camera's last key picture alone may be less)."""
+        if self.seconds < seconds:
+            self.seconds = float(seconds)
+
+    def came(self, pts=None, stamp=None):
+        """(when the open connection's packet with this pts came, as the stream's own flow has it; whether that
+        is settled) -> (None, False) where memory does not hold it.  The recorder writes it into a file it
+        begins (recorder._came), whose later pictures are that moment + their distance in the timestamps.
+        `stamp` (seconds of the connection's timestamps) in place of pts: asked again for a packet memory may
+        no longer hold.
+
+        Not always the moment the packet was taken: the seconds of video FFmpeg reads while it opens a stream
+        come at once (3 s of the 1080p test camera's, December 2026: taken one after the other as fast as they
+        are decoded), and a file begun with one of them would put every later picture that much after it
+        came.  Such a burst is BURST_RUN packets or more in a row, each taken in less than half the time its
+        timestamp says it follows the one before by: the packet's moment is then the burst's last one less
+        the distance in timestamps (a camera's timestamps that step while its packets come one by one,
+        docs/recording.md, are a single packet, not a run).  Until a packet has come at its pace after it (the
+        packet may be the newest, or a burst may still go on), the moment is not settled: the recorder asks
+        again (recorder._settle)."""
+        conn = self._conn
+        with self._lock:
+            run = [k for k in self._kept if k.conn is conn] if conn is not None else []
+
+        def at(k):
+            v = k.dts if k.dts is not None else k.pts
+            return None if v is None or not k.tb else float(v * k.tb)
+
+        def rushed(x, y):               # y came after x faster than their timestamps say
+            a, b = at(x), at(y)
+            return a is not None and b is not None and 0.0 < b - a < 1.0 and y.t - x.t < 0.5 * (b - a)
+
+        if pts is not None:
+            i = next((j for j in range(len(run) - 1, -1, -1) if run[j].pts == pts), None)
+            mine = at(run[i]) if i is not None else None
+        else:
+            i = next((j for j, k in enumerate(run) if at(k) is not None and at(k) >= stamp - 1e-6), None)
+            mine = stamp
+        if i is None:
+            return None, False
+        if mine is None:
+            return run[i].t, True
+        j, h = i, i
+        while j + 1 < len(run) and rushed(run[j], run[j + 1]):
+            j += 1
+        while h > 0 and rushed(run[h - 1], run[h]):
+            h -= 1
+        burst = j - h >= BURST_RUN - 1
+        settled = j < len(run) - 1      # a packet that came at its pace since: the burst, if any, is over
+        if not burst:
+            j = i
+        return min(run[i].t, run[j].t - (at(run[j]) - mine)), settled
+
     @property
     def codec(self):
         """The video codec of the open connection (or of the last one kept); None before the first."""
@@ -212,77 +272,12 @@ class Recent:
         return conn.codec if conn is not None else None
 
     def look(self, at=None, start=None, end=None, tiles=1, zoom=None, width=WIDTH):
-        """(a JPEG, what it shows).  One still of the moment `at` (None: the newest picture), or with `start`
-        a sheet of `tiles` stills, evenly spread from `start` to `end` (None: the newest), row by row, each
-        with its time in its corner.  `zoom`: the region (rx, ry, rw, rh) as ratios of the picture, cut out
-        of the camera's own pixels; `width`: of the JPEG, which is never larger than those pixels.
-
-        What it shows (api.py, `look`): {"stills": [moment, ...] in the sheet's order, "width", "height",
-        "columns", "source_width", "source_height" of the camera's picture, "region": rx,ry,rw,rh of it,
-        "age_seconds": how old the newest still is, "decoded": packets, "ms": the time it took, "notes": [...]}."""
-        t0 = time.monotonic()
+        """(a JPEG, what it shows) of what memory holds: look_kept, which says what the options are.  One
+        still at a time (a wall asked about all at once decodes on few cores)."""
         with self._lock:
             kept = list(self._kept)
-        if not kept:
-            raise LookError("no picture yet: the camera has not sent one since Nova started")
-        times = [k.t for k in kept]
-        keys = [i for i, k in enumerate(kept) if k.key]
-        if not keys:
-            raise LookError("no key picture in memory yet: the camera's next one makes a still possible")
-        first, last = kept[keys[0]].t, times[-1]
-        notes = []
-        sheet = start is not None
-        if sheet:
-            n = max(2, min(MAX_TILES, int(tiles or 0)))
-            b = last if end is None else min(float(end), last)
-            a = float(start)
-            if b < first - EARLY_S or a > b:
-                raise LookError(_not_held(first, last, self.seconds), "not_held")
-            if a < first - EARLY_S:
-                notes.append(f"memory begins at {clock_text(first)}: the sheet begins there, not at {clock_text(a)}")
-            a = max(a, first)
-            wanted_t = [a + (b - a) * i / (n - 1) for i in range(n)]
-        else:
-            t = last if at is None else float(at)
-            if t < first - EARLY_S:
-                raise LookError(_not_held(first, last, self.seconds), "not_held")
-            wanted_t = [min(max(t, first), last)]
-
-        wanted = [self._index(kept, times, keys, t) for t in wanted_t]
-        gop = _key_interval(kept, keys)
-        step = (wanted_t[-1] - wanted_t[0]) / (len(wanted_t) - 1) if len(wanted_t) > 1 else 0.0
-        by_key = sheet and gop and step >= KEYS_FROM * gop
-        if not by_key and _cost(keys, wanted) > MAX_DECODED:
-            by_key = True
-            notes.append(f"a key picture comes every {gop:.0f} s: the still is the last key picture" if not sheet else
-                         "too many pictures between the stills to decode them all: each is a key picture")
-        if by_key:
-            wanted = [_nearest_key(times, keys, t) for t in wanted_t]
-        wanted = sorted(set(wanted))
-
-        tile_w = max(16, width // _columns(len(wanted))) if sheet else width
-        with self._asked:
-            stills, decoded = self._decode(kept, keys, wanted, zoom, tile_w)
-        if not stills:
-            raise LookError("the decoder made no picture of what is in memory")
-        shown = sorted(stills)                                  # indices of the packets whose pictures they are
-        tile = stills[shown[0]]
-        sw, sh = tile.source
-        x, y, w, h = tile.region
-        info = {"stills": [moment(kept[i].t) for i in shown], "source_width": sw, "source_height": sh,
-                "region": region_text((x / sw, y / sh, w / sw, h / sh)), "decoded": decoded,
-                "age_seconds": round(max(0.0, self._clock() - kept[shown[-1]].t), 1), "notes": notes}
-        if len(shown) == 1 and not sheet:
-            canvas, info["columns"] = tile.rgb, 1
-        else:
-            tenths = step < 2.0
-            canvas, info["columns"] = _sheet([(stills[i].rgb, clock_text(kept[i].t, tenths)) for i in shown])
-        info["height"], info["width"] = canvas.shape[:2]
-        data = jpeg(canvas)
-        del stills, tile, canvas
-        give_back()
-        info["ms"] = round((time.monotonic() - t0) * 1000)
-        return data, info
+        return look_kept(kept, at, start, end, tiles, zoom, width, now=self._clock(), held_s=self.seconds,
+                         asked=self._asked)
 
     def clip(self, path, start, end=None, **kw):
         """A clip of what memory holds from `start` to `end` (None: the newest packet) written to `path`
@@ -307,72 +302,165 @@ class Recent:
             self._clip_what = None
             self._clipping.release()
 
-    # ------------------------------------------------------------------ which packets
-    @staticmethod
-    def _index(kept, times, keys, t):
-        """The packet whose picture was the camera's at time t: the last that had come by then, and of the
-        connection of the key picture before it (what a new connection sends before its first key picture
-        cannot be decoded: the picture of that time is the last one of the connection before)."""
+def look_kept(kept, at=None, start=None, end=None, tiles=1, zoom=None, width=WIDTH, now=None, held_s=0.0,
+              asked=None, not_held=None, gop=None, moments=None):
+    """(a JPEG, what it shows) of a list of packets (_Kept, in the order they are decoded in: memory's, or a
+    recording's, recordings.py).  One still of the moment `at` (None: the newest picture), or with `start`
+    a sheet of `tiles` stills, evenly spread from `start` to `end` (None: the newest), row by row, each
+    with its time in its corner.  `zoom`: the region (rx, ry, rw, rh) as ratios of the picture, cut out
+    of the camera's own pixels; `width`: of the JPEG, which is never larger than those pixels.  `not_held`:
+    the message for a moment the packets do not reach, from (first, last) (memory's words without it); `gop`:
+    the seconds between key pictures where the packets are not all of a stretch (a recording's, read around
+    each moment), else they say it; `moments`: the sheet's moments where they are not evenly spread (those of
+    a stretch of recordings that has gaps).
+
+    What it shows (api.py, `look`): {"stills": [moment, ...] in the sheet's order, "width", "height",
+    "columns", "source_width", "source_height" of the camera's picture, "region": rx,ry,rw,rh of it,
+    "age_seconds": how old the newest still is, "decoded": packets, "ms": the time it took, "notes": [...]}."""
+    t0 = time.monotonic()
+    now = time.time() if now is None else now
+    not_held = not_held or (lambda a, b: _not_held(a, b, held_s))
+    if not kept:
+        raise LookError("no picture yet: the camera has not sent one since Nova started")
+    times = [k.t for k in kept]
+    keys = [i for i, k in enumerate(kept) if k.key]
+    if not keys:
+        raise LookError("no key picture in memory yet: the camera's next one makes a still possible")
+    first, last = kept[keys[0]].t, max(times)
+    notes = []
+    sheet = start is not None
+    if sheet:
+        n = max(2, min(MAX_TILES, int(tiles or 0)))
+        b = last if end is None else min(float(end), last)
+        a = float(start)
+        if b < first - EARLY_S or a > b:
+            raise LookError(not_held(first, last), "not_held")
+        if a < first - EARLY_S:
+            notes.append(f"memory begins at {clock_text(first)}: the sheet begins there, not at {clock_text(a)}")
+        a = max(a, first)
+        wanted_t = list(moments) if moments else [a + (b - a) * i / (n - 1) for i in range(n)]
+    else:
+        t = last if at is None else float(at)
+        if t < first - EARLY_S:
+            raise LookError(not_held(first, last), "not_held")
+        wanted_t = [min(max(t, first), last)]
+
+    ordered = all(a <= b for a, b in zip(times, times[1:]))
+    wanted = [_index(kept, times, keys, t, ordered) for t in wanted_t]
+    gop = gop or _key_interval(kept, keys)
+    step = (wanted_t[-1] - wanted_t[0]) / (len(wanted_t) - 1) if len(wanted_t) > 1 else 0.0
+    by_key = sheet and gop and step >= KEYS_FROM * gop
+    if not by_key and _cost(keys, wanted) > MAX_DECODED:
+        by_key = True
+        notes.append(f"a key picture comes every {gop:.0f} s: the still is the last key picture" if not sheet else
+                     "too many pictures between the stills to decode them all: each is a key picture")
+    if by_key:
+        wanted = [_nearest_key(times, keys, t) for t in wanted_t]
+    wanted = sorted(set(wanted))
+
+    tile_w = max(16, width // _columns(len(wanted))) if sheet else width
+    with (asked or contextlib.nullcontext()):
+        stills, decoded = _decode(kept, keys, wanted, zoom, tile_w)
+    if not stills:
+        raise LookError("the decoder made no picture of what is in memory")
+    shown = sorted(stills, key=lambda i: (times[i], i))    # indices of the packets whose pictures they are
+    tile = stills[shown[0]]
+    sw, sh = tile.source
+    x, y, w, h = tile.region
+    info = {"stills": [moment(kept[i].t) for i in shown], "source_width": sw, "source_height": sh,
+            "region": region_text((x / sw, y / sh, w / sw, h / sh)), "decoded": decoded,
+            "age_seconds": round(max(0.0, now - kept[shown[-1]].t), 1), "notes": notes}
+    if len(shown) == 1 and not sheet:
+        canvas, info["columns"] = tile.rgb, 1
+    else:
+        tenths = step < 2.0
+        canvas, info["columns"] = _sheet([(stills[i].rgb, clock_text(kept[i].t, tenths)) for i in shown])
+    info["height"], info["width"] = canvas.shape[:2]
+    data = jpeg(canvas)
+    del stills, tile, canvas
+    give_back()
+    info["ms"] = round((time.monotonic() - t0) * 1000)
+    return data, info
+
+
+# ---------------------------------------------------------------------- which packets
+
+def _index(kept, times, keys, t, ordered=True):
+    """The packet whose picture was the camera's at time t: the last that had come by then, and of the
+    connection of the key picture before it (what a new connection sends before its first key picture
+    cannot be decoded: the picture of that time is the last one of the connection before).  Not `ordered`:
+    the pictures are decoded in another order than they came (an encoder's B-frames, in a recording), and
+    the one of time t is the latest at or before it."""
+    if ordered:
         i = max(bisect.bisect_right(times, t) - 1, keys[0])
-        k = keys[bisect.bisect_right(keys, i) - 1]
-        while i > k and kept[i].conn is not kept[k].conn:
-            i -= 1
-        return i
+    else:
+        i = keys[0]
+        for j in range(keys[0], len(times)):
+            if times[i] <= times[j] <= t:
+                i = j
+    k = keys[bisect.bisect_right(keys, i) - 1]
+    while i > k and kept[i].conn is not kept[k].conn:
+        i -= 1
+    return i
 
-    def _decode(self, kept, keys, wanted, zoom, tile_w):
-        """{packet index: _Still} for the wanted packets (sorted), and how many packets were decoded.  A run
-        begins at the key picture before a wanted packet and goes on to the next wanted one where that one's
-        key picture is not past it."""
-        stills, decoded, i = {}, 0, 0
-        while i < len(wanted):
-            k = keys[bisect.bisect_right(keys, wanted[i]) - 1]
-            j = i
-            while j + 1 < len(wanted) and keys[bisect.bisect_right(keys, wanted[j + 1]) - 1] <= wanted[j]:
-                j += 1
-            decoded += self._run(kept, k, wanted[i:j + 1], zoom, tile_w, stills)
-            i = j + 1
-        return stills, decoded
+def _decode(kept, keys, wanted, zoom, tile_w):
+    """{packet index: _Still} for the wanted packets (sorted), and how many packets were decoded.  A run
+    begins at the key picture before a wanted packet and goes on to the next wanted one where that one's
+    key picture is not past it."""
+    stills, decoded, i = {}, 0, 0
+    while i < len(wanted):
+        k = keys[bisect.bisect_right(keys, wanted[i]) - 1]
+        j = i
+        while j + 1 < len(wanted) and keys[bisect.bisect_right(keys, wanted[j + 1]) - 1] <= wanted[j]:
+            j += 1
+        decoded += _run(kept, k, wanted[i:j + 1], zoom, tile_w, stills)
+        i = j + 1
+    return stills, decoded
 
-    @staticmethod
-    def _run(kept, k, wanted, zoom, tile_w, stills):
-        """Decode from key picture k to the last wanted packet; the pictures of the wanted ones go into
-        `stills` under the index of the packet each came out of.  A wanted packet that gave no picture of
-        its own (it carried none, or the decoder refused it) is answered with the picture before it."""
-        conn = kept[k].conn
-        ctx = decoder(conn)
-        todo, prev = list(wanted), [None]
+def _run(kept, k, wanted, zoom, tile_w, stills):
+    """Decode from key picture k to the last wanted packet; the pictures of the wanted ones go into
+    `stills` under the index of the packet each came out of.  A wanted packet that gave no picture of
+    its own (it carried none, or the decoder refused it) is answered with the picture before it."""
+    conn = kept[k].conn
+    ctx = decoder(conn)
+    todo = set(wanted)
+    before = {}                         # wanted packet -> the picture of the latest packet before it so far
 
-        def out(frames):
-            for f in frames:
-                if not f.width or not f.height:
-                    continue
-                at = f.pts if f.pts is not None else k
-                while todo and todo[0] <= at:
-                    use = f if at == todo.pop(0) or prev[0] is None else prev[0]
-                    i = use.pts if use.pts is not None else k
-                    if i not in stills:
-                        stills[i] = _Still(use, zoom, tile_w)
-                prev[0] = f
+    def out(frames):
+        # (pictures come out in the order they are shown: with B-frames not the order of their packets)
+        for f in frames:
+            if not f.width or not f.height:
+                continue
+            at = f.pts if f.pts is not None else k
+            if at in todo:
+                todo.discard(at)
+                before.pop(at, None)
+                if at not in stills:
+                    stills[at] = _Still(f, zoom, tile_w)
+            for w in todo:
+                if w > at and (w not in before or before[w].pts is None or before[w].pts < at):
+                    before[w] = f
 
-        n = 0
-        for i in range(k, wanted[-1] + 1):
-            if kept[i].conn is not conn:
-                break
-            p = av.Packet(kept[i].data)
-            p.pts = p.dts = i               # a picture comes out with the pts of its packet: here, which packet
-            n += 1
-            try:
-                out(ctx.decode(p))
-            except av.error.FFmpegError as e:
-                logging.debug(f"[Recent] a packet was refused ({short_err(e)}); on with the next")
+    n = 0
+    for i in range(k, wanted[-1] + 1):
+        if kept[i].conn is not conn:
+            break
+        p = av.Packet(kept[i].data)
+        p.pts = p.dts = i               # a picture comes out with the pts of its packet: here, which packet
+        n += 1
         try:
-            out(ctx.decode(None))
-        except av.error.FFmpegError:
-            pass
-        if todo and prev[0] is not None:
-            i = prev[0].pts if prev[0].pts is not None else k
-            stills.setdefault(i, _Still(prev[0], zoom, tile_w))
-        return n
+            out(ctx.decode(p))
+        except av.error.FFmpegError as e:
+            logging.debug(f"[Recent] a packet was refused ({short_err(e)}); on with the next")
+    try:
+        out(ctx.decode(None))
+    except av.error.FFmpegError:
+        pass
+    for w in sorted(todo):
+        f = before.get(w)
+        if f is not None:
+            stills.setdefault(f.pts if f.pts is not None else k, _Still(f, zoom, tile_w))
+    return n
 
 
 def decoder(conn, threads=THREADS, what="a still"):

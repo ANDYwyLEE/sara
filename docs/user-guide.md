@@ -11,8 +11,8 @@
 - [Audio](#audio)
 - [Snapshots](#snapshots)
 - [For programs and AI agents](#for-programs-and-ai-agents)
-- [Stills from memory: nova look](#stills-from-memory-nova-look)
-- [Clips from memory: nova clip](#clips-from-memory-nova-clip)
+- [Stills: nova look](#stills-nova-look)
+- [Clips: nova clip](#clips-nova-clip)
 - [What happened: nova events and nova samples](#what-happened-nova-events-and-nova-samples)
 - [Where settings are stored](#where-settings-are-stored)
 - [Environment variables](#environment-variables)
@@ -139,11 +139,11 @@ nova run    [ID]     [options]       one camera in this terminal: log on screen,
 nova stop   [ID ...] [--timeout S]   stop cameras started by start/record (saves state like Ctrl-C)
 nova restart [ID ...] [options]      stop, then start again as launched (record stays record, layout stays)
 nova status                          launched cameras: running or exited, uptime, and what each is doing now
-nova cameras [ID ...]                what cameras there are, whether each runs, what its memory and event files hold
+nova cameras [ID ...]                what cameras there are, whether each runs, what its memory, recordings and event files hold
 nova events [ID ...] [options]       what happened: motion, sound, a lost connection, with their times
 nova samples ID [options]            one line a second: pictures, their bytes, the sound level
-nova look   [ID ...] [options]       a still of each running camera, or of a moment its memory holds, as a JPEG
-nova clip   ID --from WHEN [options] a video file of a stretch its memory holds: as it came, or made small
+nova look   [ID ...] [options]       a still of each running camera, or of a moment its memory or recordings hold, as a JPEG
+nova clip   ID --from WHEN [options] a video file of a stretch its memory or recordings hold: as it came, or made small
 nova api [COMMAND]                   the manual of those five for programs and AI agents (docs/agents.md)
 nova serve [--bind A] [--port P]     those five over HTTP, for a program or an agent on another machine
 nova list                            cameras, enabled state and options (passwords masked)
@@ -164,7 +164,7 @@ nova -c FILE <command>               use FILE instead of cameras.ini
 - `nova status` also says when a camera does not run on what it was given: under the camera, a line that begins with `!` for an `--accel` that is not in use (`! --accel cuda is not in use (h264_cuvid: …): decoded on the CPU`) and for an encoder that is not the one named by `-e` or the one that goes with `--accel` (`! recording with libx264 on the CPU in place of -e h264_nvenc (…)`; the same for `-e copy` where the camera's stream cannot be written as it comes), each with the reason. Nova falls back where what was asked for does not open or gives no picture, so that the camera shows and records; the log's line about it is a warning, which a camera started with `-l ERROR` or `-l CRITICAL` does not write. `nova status` shows it whatever the camera's `-l` is, for as long as it is so.
 - With more than one configuration file (`-c`), `stop` and `restart` without ids are about the cameras that were launched with the file in use, and say which others they left alone; `status` lists those under the file that launched them, and an id given by name is stopped whichever file launched it. (Until November 2026 `nova -c test.ini stop` stopped every launched camera.)
 - Launcher commands that start or stop cameras take turns (a lock), and a pid entry only counts while that process is a Nova camera, so an entry left over from a reboot or crash is ignored instead of stopping whatever program got that pid.
-- A camera without a window that neither records nor streams can neither be seen nor controlled, so `start --headless` without `-r` or `-t` is refused; `record` is the shorthand for `--headless -r`. With `--recent TIME` it has something to do and is started: it keeps its last pictures for [`nova look`](#stills-from-memory-nova-look).
+- A camera without a window that neither records nor streams can neither be seen nor controlled, so `start --headless` without `-r` or `-t` is refused; `record` is the shorthand for `--headless -r`. With `--recent TIME` it has something to do and is started: it keeps its last pictures for [`nova look`](#stills-nova-look).
 - `stop` only touches processes it started and waits for them to exit cleanly (window geometry, zoom and open recordings are saved); `--timeout` defaults to 2 × `NOVA_TIMEOUT` + 5 s (25 s with the example config), the longest a camera needs while its stream is stalled, and 30 s more for cameras with a stream target (one caught in the stream's connect).
 - `restart` stops the launched cameras (or the given ids) and starts them again the way they were launched: a camera from `record` stays headless, a window keeps its layout (`--layout NAME` switches), and the options from `cameras.ini` apply as always. Options typed after `start` are not remembered, so give them again. A camera that is not running is simply started; a missing layout ends the command before anything is stopped.
 - `status` lists every camera the launcher started: pid, running or exited, uptime, mode as launched (window / headless, rec, stream), GPU and layout, and below it what the camera reports right now: video size, recording and stream `on` / `waiting` (reconnecting) / `off`, and the overlay message while it has no picture (`Unreachable: …`).
@@ -332,7 +332,7 @@ Five commands read what the running cameras hold and never change a camera: `nov
 
 ```
 $ nova cameras
-gate   running  1920x1080 h264 10 fps + pcm_mulaw  memory 02:03:20.4 to 02:13:20.4 (0:10:00, 23 MB)  events on disk since 2026-12-01 00:00
+gate   running  1920x1080 h264 10 fps + pcm_mulaw  memory 02:03:20.4 to 02:13:20.4 (0:10:00, 23 MB)  recordings 2026-11-28 00:00 to 2026-12-12 02:13 (687 files, 412.3 GB)  events on disk since 2026-12-01 00:00
 yard   running  2560x1440 hevc 15 fps  memory 02:13:18.1 to 02:13:20.3 (0:00:02, 1 MB)
 porch  not running
 ```
@@ -355,9 +355,9 @@ nova serve: http://127.0.0.1:8600/v1  (the cameras of /home/me/nova/cameras.ini)
 - **It is light and does not hold the cameras up.** It loads neither Qt nor PyAV and asks the camera processes as `nova look` does: 31 MB idle, 35 MB after 125 requests on the Linux machine. Each request has a thread of its own: a clip that takes seconds holds only itself. It answers 32 requests at a time (a held `wait` counts); one more is told `busy`.
 - `--port PORT` (8600). It reads cameras.ini at every request: cameras added or started later are there.
 
-## Stills from memory: nova look
+## Stills: nova look
 
-Every running camera keeps the video it was sent last in memory, as it came, and `nova look` makes stills of it: for a person at a terminal, a script, or an AI agent that watches the cameras with you and should not be sent video. It asks the camera's process over its control channel, so it takes no second connection to the camera, and it works for a camera in a window, one that records, and one that does neither.
+Every running camera keeps the video it was sent last in memory, as it came, and a camera that records has its files on disk; `nova look` makes stills of either: for a person at a terminal, a script, or an AI agent that watches the cameras with you and should not be sent video. A moment memory holds is asked of the camera's process over its control channel, so it takes no second connection to the camera, and it works for a camera in a window, one that records, and one that does neither. An older moment comes from the recordings (below).
 
 ```
 nova look                               a still of every running camera, as it is now
@@ -365,6 +365,8 @@ nova look gate yard                     of these cameras
 nova look gate --at -10s                as it was ten seconds ago (-2m, 14:03:20, "2026-12-12 02:13:20")
 nova look gate --from -30s --tiles 6    one JPEG with six stills from then to now, each with its time
 nova look gate --from 02:13:10 --to 02:13:40 --tiles 9
+nova look gate --at "2026-12-11 23:40"  from the recordings, where memory does not reach back that far
+nova look gate --from -8h --tiles 12    the night in twelve stills, across the recordings' files
 nova look gate --zoom 0.5,0.4,0.2,0.2   that region of the picture, in the camera's own pixels
 nova look gate --width 640              a smaller JPEG (default 1280; never larger than the camera's pixels)
 nova look gate -o gate.jpg              into this file; --dir DIR for a folder; --json for a program
@@ -377,19 +379,21 @@ yard  02:13:20.3  1280x720  61 kB  /run/user/1000/nova/look/yard-20261212-021320
 ```
 
 - **How far back it reaches**: `--recent TIME` on a camera (`opts = --recent 10m` in `cameras.ini`) keeps that much. Without it a camera keeps what it was sent since its last key picture, which is enough for the still of now and nothing before. What it costs is the size of the camera's stream and nothing else: four 1080p cameras at 10 pictures a second sent 0.10 to 0.51 Mbit/s, 4 to 19 MB for five minutes; a 2160p camera at 8 Mbit/s takes 60 MB a minute. `NOVA_RECENT_MB` (512) limits one camera, whatever time was asked for, and the log says when it does. `nova status` shows what a camera holds (`last 0:10:00 in memory (23 MB)`).
-- **A moment is the time of this computer's clock** at which the camera's packet arrived, not the camera's own clock. A moment that memory no longer holds is answered with what it holds (`nothing in memory from that time: it holds 02:03:20.1 to 02:13:20.4`); a sheet that begins before it begins where memory begins and says so.
+- **A moment is the time of this computer's clock** at which the camera's packet arrived, not the camera's own clock. A moment that neither memory nor the recordings hold is answered with what they hold (`neither memory nor the recordings hold 2026-12-12 01:00:00.0: memory holds 02:03:20.1 to 02:13:20.4; the recordings reach from ...`) and the call for the nearest moment that can be shown; a sheet that begins before them begins where they begin and says so.
+- **From the recordings**: a moment before what memory holds is read from the camera's recording files (`source: files` in `--json`), by the process that asks (the launcher, or `nova serve`), so it works while the camera does not run too, without connecting to anything. Nothing is written, moved or removed there. A sheet may cross files; its moments where nothing was recorded are left out with a note. A camera that records holds 10 s in memory at least, since the file being written can be read only up to its last fragment (up to a key picture interval of the recording behind, and an encoder's delay: 4 s for a 1080p camera with libx264): there is no moment between the two that neither holds. The recorder writes the moment the file's first picture came into the file's `date` (what players show as the recording's date; nothing else in the file changes), and a picture's moment is that plus its time in the file: to within one picture of what memory says, measured for `-e copy` and libx264 recordings with pictures that show their number. A camera whose clock runs fast or slow moves a file's later pictures by as much, since a file follows the camera's own times. A file of an older Nova has no `date`: its start is when it was last written to less its length, held inside the minute its name says, which came within 0.18 s of the exact start for 32 files of the test cameras; such a still says it is right to about a second. Only a fragmented MP4 (the recorder's own) and MPEG-TS can be read while they are written; where `--ffmpeg` chose another container or movflags, the file being written is read when it is finished, and a reply that does not find a moment says so.
+- **What it costs from the files** (on a 24-core PC with an NVMe disk): a still at a random moment of a one-hour file took 0.22 to 0.28 s from asking to the JPEG for a 1080p camera at 10 pictures a second, 0.31 to 0.80 s for a 2160p HEVC camera at 25 (the launcher loads PyAV to read a file, about 0.2 s of it); a sheet of 12 over the hour 0.47 s and 0.75 s. Finding the file among 5000 reads their names: 47 ms.
 - **Nothing is decoded until a still is asked for.** A still is made from the key picture before its moment on, by a software decoder of its own, on a thread beside the camera's: the window and the recording go on. The decoder runs on one thread: more threads made a 2160p still twice as fast and left 30 to 160 MB more with the camera's process for good. On a 24-core PC a still of now took 19 to 30 ms for a 1080p camera at 10 pictures a second, 27 to 95 ms at 25, and 130 to 590 ms for a 2160p HEVC camera at 25 (the more pictures since the last key picture, the longer; a key picture every 2 s). A sheet of nine key pictures took 50 ms (1080p) and 220 ms (2160p); a sheet over the last 10 to 30 s, whose stills are closer than two key picture intervals and so decode every picture between them, 125 ms at 10 pictures a second, 360 to 480 ms at 25 and 1.6 to 2.3 s for the 2160p camera. `nova look` for five cameras at once took 0.29 to 0.69 s.
 - **A sheet** spreads its stills evenly from `--from` to `--to` (now, when it is not given), row by row, each with the time of its picture in its lower left corner; `--tiles` is their count, 6 unless given, 36 at most. Stills that are at least two key picture intervals apart are key pictures, one decoded picture each: a sheet over ten minutes costs what one over ten seconds costs, and each still's time says which picture it is. Moments at which the camera showed the same picture make one still.
 - **`--zoom rx,ry,rw,rh`** is a region as fractions of the picture, as for a window (`0.5,0.4,0.2,0.2`: a fifth of the width and of the height, from the middle rightwards). It is cut out of the decoded picture before anything is made smaller, so a region of a 2160p camera is a still of up to its own pixels where the whole picture at that width would show a tenth of them. This is the way to read a number plate or look into a nest box: ask for the region, not for a larger picture.
 - **A camera for stills alone**: `nova start ID --headless --recent 10m` (or those options in the camera's `opts`) keeps the packets and decodes nothing: a 1080p camera at 10 pictures a second took 0.5 % of a core that way and a 2160p HEVC camera at 8 Mbit/s 2.4 %. The log says `not decoded: its packets are kept for nova look`. With `-r` or `-t` beside it the camera is decoded or copied as ever.
 - **The files** go to a folder of the session that only you can read (`$XDG_RUNTIME_DIR/nova/look` on Linux, which is memory; the temporary folder elsewhere), and stills older than an hour are removed from it at the next `nova look`. Files named with `-o` or `--dir` are yours to keep.
-- **`--json`** prints one line per camera, which says what the still shows: the moment of each picture on it, the region of the camera's picture, how old the newest picture was, what it cost; a camera that gave none says why, with what its memory holds. The fields are in [docs/agents.md](agents.md#nova-look). The exit code is 1 when a camera gave none.
+- **`--json`** prints one line per camera, which says what the still shows: the moment of each picture on it, where it came from (`source`), the region of the camera's picture, how old the newest picture was, what it cost; a camera that gave none says why, with what its memory and its recordings hold. The fields are in [docs/agents.md](agents.md#nova-look). The exit code is 1 when a camera gave none.
 - **The newest picture is old** (`! its newest picture is 41 s old: the camera is not sending`): the camera's stream has stopped or is reconnecting; the still is the last picture that came.
 - An AV1 camera on an FFmpeg build that decodes AV1 only through a GPU (the custom build's, [docs/custom-ffmpeg.md](custom-ffmpeg.md)) has no stills yet, and neither has a capture device that sends uncompressed pictures; the reply says so.
 
-## Clips from memory: nova clip
+## Clips: nova clip
 
-`nova clip` writes a stretch of what a camera holds in memory to a video file: for a person who wants the minute in which something happened, a script, or an AI agent that has found a moment with `nova events` and `nova look` and now wants to see what went on. Like `nova look` it asks the camera's process, which writes the file; nothing connects to the camera a second time. A copy of five minutes is made in a fraction of a second; whoever cannot read the camera's own video, or has no time to, asks for it made small.
+`nova clip` writes a stretch of what a camera holds in memory, or of its recordings, to a video file: for a person who wants the minute in which something happened, a script, or an AI agent that has found a moment with `nova events` and `nova look` and now wants to see what went on. Like `nova look` it asks the camera's process for what memory holds, which writes the file, and reads the recordings itself for what memory no longer holds (`source` says which); nothing connects to the camera a second time. A copy of five minutes is made in a fraction of a second; whoever cannot read the camera's own video, or has no time to, asks for it made small.
 
 ```
 nova clip gate --from -5m               the last five minutes as the camera sent them (--as copy)
@@ -404,7 +408,7 @@ nova clip gate --from -5m -o gate.mp4   into this file (.mp4, .mkv, .mov); --dir
 ```
 $ nova clip gate --from -5m --as keys
 gate  keys  02:08:20.2 to 02:13:21.2  301.1 s  152 pictures  640x360 h264  2.0 MB  0.2 s to make  /home/me/.cache/nova/clips/gate-20261212-021320-417-keys.mp4
-      ! video only: a clip has no sound yet
+      ! video only: a clip of memory has no sound
 ```
 
 - **`--as copy`** (the default): the camera's packets as they came, from the key picture before `--from` on, written the way `-e copy` records ([docs/recording.md](recording.md#recording-without-an-encoder)). Nothing is decoded or encoded: the file is as sharp as the camera, as large as its stream, and made at the speed of the disk. Every player begins it with a picture.
@@ -420,7 +424,8 @@ gate  keys  02:08:20.2 to 02:13:21.2  301.1 s  152 pictures  640x360 h264  2.0 M
 
   A copy costs the disk. A clip that is encoded is decoded on four threads (a quarter of the cores at most) and takes most of its time there: the 2160p camera's five minutes took 90 s on one. The 1080p cameras' processes held 3 and 6 MB more after three clips, the 2160p camera's 31 MB more after five; while a 2160p clip is made the process holds 130 to 280 MB more for its decoder.
 - **A clip's times** are the camera's own, as in a recording of the same packets: a camera whose clock steps makes no holes, packets that came in bursts are not bunched. Its first picture is at 0; `from` and `to` in the reply say when that picture and the last came, by this computer's clock, the moments `nova look` and `nova events` speak of.
-- **A clip is one connection**: a stretch over a reconnect ends where the connection ended, and says so (`! the camera's connection ended at 02:11:04.2: the clip ends there`); ask again from the next one. A stretch before what memory holds begins where memory begins, and says that too. A clip is 15 minutes at most. It has no sound yet.
+- **A clip is one connection, or one recording's file**: a stretch over a reconnect ends where the connection ended, and one from the recordings where the file ends (often 30 minutes, `--record-interval`), and says so (`! the recording's file ends at 02:30:00.0: the clip ends there`); `hint` in `--json` is the call that goes on with the next file or memory. A clip is 15 minutes at most.
+- **Sound**: `--as copy` of the recordings carries the recording's own sound (the reply says `with the recording's sound (aac)`); a copy of a recording made with `-e copy` is the camera's packets, one made by an encoder its pictures (`encoder` says which). Keys, video and any clip of memory are video alone. From a one-hour file, five minutes `--as keys` took 0.46 s (1080p) and 1.1 s (2160p) from asking to the file, `--as copy` 0.35 s (48 MB) and 0.49 s (301 MB).
 - **One clip at a time per camera.** A second one asked for while one is made is refused at once with what runs (`a clip of this camera is being made (--as video from 02:08:20.2, begun 12 s ago)`); stills are made beside it. The camera's window and recording go on: the clip is written on a thread of its own. The 1080p camera at 25 a second recorded with `-e copy` while each kind of clip of it was made, `--as video` with one thread and with four: its recording had every picture, one every 40 ms without a gap.
 - **The files** go to `~/.cache/nova/clips` (`$XDG_CACHE_HOME`; `~/Library/Caches/nova/clips` on a Mac, `%LOCALAPPDATA%\nova\clips` on Windows), on disk: the folder of the stills is memory on Linux, and five minutes of an 8 Mbit/s camera are 300 MB. At every `nova clip` that writes there, clips older than a day are removed, then the oldest while the others take more than 2 GB, and no clip is written there while the disk has less than 1 GB free. Files named with `-o` or `--dir` are yours to keep.
 - **`--json`** prints one line: the file, when its first and last picture came, its length, its pictures and how many were decoded, its codec and size, and why there is none where there is none; the fields are in [docs/agents.md](agents.md#nova-clip). The exit code is 1 without one. The launcher waits a minute and two seconds for every second asked for.
@@ -485,7 +490,7 @@ Everything Nova and the launcher write (recordings, snapshots, logs, layouts, th
 | `NOVA_AUDIO_DEVICE_INDEX` | force a PortAudio output device |
 | `NOVA_AUDIO_STALL` | seconds without audio, on a connection that had it and while video keeps coming, after which Nova reconnects to get the sound back (default 30; only while the sound is played, recorded or streamed; `0` never reconnects for it). Some cameras stop sending the audio of a long connection |
 | `NOVA_TIMESTAMP_STEPS` | `keep` writes every step of a camera's timestamps into recordings and streams as it comes, as Nova did until November 2026. Without it, timestamps that step back while the stream goes on are not taken for a new connection, and a camera that has done so gets a gap in the file only where the arrival of its packets shows one ([Recording](recording.md#timestamps-and-av-sync)) |
-| `NOVA_RECENT_MB` | megabytes one camera's memory of its last video may take at most (default 512), whatever `--recent` asks for ([nova look](#stills-from-memory-nova-look)) |
+| `NOVA_RECENT_MB` | megabytes one camera's memory of its last video may take at most (default 512), whatever `--recent` asks for ([nova look](#stills-nova-look)) |
 | `NOVA_WHEEL_INVERT` | `1` reverses the wheel's zoom direction (default: pushing the wheel away zooms in) |
 | `NOVA_MIN_RECORD_INTERVAL` | the shortest `--record-interval` in seconds (default 60; the test suite lowers it) |
 | `NOVA_MAC_SELF` | `0`: on macOS 15 and later `nova start` and `nova record` start the cameras as before December 2026, as processes the Terminal (or the ssh login) answers for. macOS then asks nothing about Python and the local network, and every camera loses the network for good when that Terminal quits. Without it each camera answers for itself, as a copy of Python's application signed so that macOS can match it to the user's answer: allowed once under Privacy & Security, Local Network, the wall outlives Terminal ([install guide](install.md#macos)) |

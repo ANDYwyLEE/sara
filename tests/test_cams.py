@@ -412,6 +412,8 @@ def test_look_asks_every_running_camera_or_the_ones_named(tmp_path, monkeypatch,
     asked = {}
 
     def control(address, request, timeout=3.0):
+        if request["cmd"] == "status":                      # what memory holds, whether it records: not said
+            return None if address == "sock-c" else {"ok": True}
         asked[address] = (request, timeout)
         if address == "sock-c":
             return None                                     # a camera that does not answer

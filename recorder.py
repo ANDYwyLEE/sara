@@ -7,6 +7,8 @@ from player import Player
 from recworker import AVRecWorker, ErrorLog, WorkerRefused, RETRY_DELAYS, STABLE_AFTER
 from avwriter import AVWriter, OutputOpenError, CopyRefused, timestamp_watch
 from campacket import AUDIO, PACKET, wants_copy
+from recent import RECORDING_S
+from recordings import segment_stem, recovered_stem, temp_stem
 
 try: import fcntl
 except ImportError: fcntl = None
@@ -172,6 +174,7 @@ class AVRecorder(Player):
         self._unsaved = []          # (path, start, end) of finished segments whose rename failed
         self._copy_why = None       # -e copy: why this camera's recording is encoded all the same
         self._copy_codec = None     # ... and the codec that was found for
+        self._unsettled = None      # (stamp, moment written, since): a file's start to put right (_settle)
 
         self.set_dir(self.dir)
 
@@ -241,6 +244,9 @@ class AVRecorder(Player):
             logging.warning("[AVRecorder] no video yet; cannot start recording")
             return
         self.flag = True
+        recent = getattr(self.vid_worker, "recent", None)
+        if recent is not None:              # no moment between the file being written and memory (recent.py)
+            recent.hold_at_least(RECORDING_S)
         self._retries = 0
         self._lock_reported = False
         self._copy_why = self._copy_codec = None
@@ -397,6 +403,8 @@ class AVRecorder(Player):
             # the next one, which only a video frame can open
             return
         self.last_now = now
+        if self._unsettled is not None:
+            self._settle()
 
         if typ == AUDIO:
             self.writer.write_audio(frame)
@@ -422,7 +430,7 @@ class AVRecorder(Player):
 
     def _temp_path(self, sub):
         """<name>_output.mp4, unless a finished segment whose rename failed still has that name."""
-        base = os.path.join(sub, f"{self.url_name}_output")
+        base = os.path.join(sub, temp_stem(self.url_name))
         path, n = base + self.ext, 1
         while os.path.lexists(path):
             path = f"{base}_{n}{self.ext}"; n += 1
@@ -458,6 +466,7 @@ class AVRecorder(Player):
                     live=False,
                     timestamps=timestamp_watch(vw),
                     first=frame if packet else None,
+                    stamp_start=True, first_came=self._came(frame),
                 )
         except CopyRefused as e:
             self._no_copy(frame.cam.codec, str(e))
@@ -474,6 +483,56 @@ class AVRecorder(Player):
         self.next_ts = next_boundary(now, self.interval_s)
         self.last_now = self.last_v_now = now
         return True
+
+    def _came(self, frame):
+        """When the packet of this picture came (time.time()), from the camera's memory of its packets
+        (recent.py), which holds the packets since the last key picture at least; None where it does not
+        know.  The file says it (AVWriter.stamp_start): a picture is reached by the moment it came, and the
+        recorder sees it later by the time it took to decode and to queue (a GOP of a camera's first packets
+        with -e copy).  At a connection's beginning that moment is settled only when the seconds FFmpeg read
+        while it opened the stream have all come (Recent.came): the file's tag is corrected then (_settle)."""
+        self._unsettled = None
+        recent = getattr(self.vid_worker, "recent", None)
+        pts = getattr(frame, "pts", None)
+        tb = getattr(frame, "time_base", None)
+        if recent is None or pts is None:
+            return None
+        try:
+            came, settled = recent.came(pts)
+        except Exception as e:
+            logging.debug(f"[AVRecorder] when the first picture came is not known: {e}")
+            return None
+        if came is not None and not settled and tb:
+            self._unsettled = (float(pts * tb), came, time.monotonic())
+        return came
+
+    SETTLE_S = 30.0             # a file's beginning not settled after this long stays as it was written
+
+    def _settle(self):
+        """The burst of a connection's beginning is over: the moment the file's first picture came, written
+        into it while the burst went on, is put right in its header (the same number of characters at the same
+        place: an MP4 of the recorder's has its header first and FFmpeg does not go back to it)."""
+        stamp, written, since = self._unsettled
+        w = self.writer
+        if w is None or time.monotonic() - since > self.SETTLE_S or not w.first_packet_sent:
+            if w is None or time.monotonic() - since > self.SETTLE_S:
+                self._unsettled = None
+            return
+        try:
+            came, settled = self.vid_worker.recent.came(stamp=stamp)
+        except Exception:
+            self._unsettled = None
+            return
+        if not settled:
+            return
+        self._unsettled = None
+        if came is None or abs(came - written) < 0.001 or w.start_t != written:
+            return
+        from recordings import rewrite_start
+        if rewrite_start(self.path, written, came):
+            w.start_t = came
+            logging.debug(f"[AVRecorder] the file's first picture came {written - came:.2f} s before it was taken "
+                          f"(the stream's opening): its start is put right")
 
     def _finish(self, writer, path, start, end_ts):
         try:
@@ -514,9 +573,7 @@ class AVRecorder(Player):
             self._unsaved.append((src_path, start_ts, end_ts))
 
     def _rename(self, src_path, start_ts, end_ts, frames=None):
-        s = time.strftime("%Y%m%d_%H%M", time.localtime(start_ts))
-        e = time.strftime("%H%M", time.localtime(end_ts))
-        dst = self._unique(os.path.join(os.path.dirname(src_path), f"{s}_{e}"))
+        dst = self._unique(os.path.join(os.path.dirname(src_path), segment_stem(start_ts, end_ts)))
         try:
             os.replace(src_path, dst)
         except OSError as err:
@@ -536,7 +593,7 @@ class AVRecorder(Player):
         OOM, power loss): the lock says no other process writes here. Fragmented MP4 plays up to its
         last complete fragment, so it is kept under the time it was last written to, instead of being
         truncated by the new segment."""
-        prefix = f"{self.url_name}_output"
+        prefix = temp_stem(self.url_name)
         unsaved = {u[0] for u in self._unsaved}
         for name in sorted(os.listdir(sub)):
             stem = name[:-len(self.ext)] if name.endswith(self.ext) else None
@@ -552,7 +609,7 @@ class AVRecorder(Player):
                     logging.warning(f"[AVRecorder] empty segment left by a crash removed: {path}")
                     continue
                 stamp = time.strftime("%Y%m%d_%H%M", time.localtime(st.st_mtime))
-                dst = self._unique(os.path.join(sub, f"{stamp}_recovered"))
+                dst = self._unique(os.path.join(sub, recovered_stem(st.st_mtime)))
                 os.replace(path, dst)
                 logging.warning(f"[AVRecorder] segment left by a crash kept: {dst} (last written {stamp})")
             except OSError as e:

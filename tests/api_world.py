@@ -1,9 +1,10 @@
 """Cameras made up for the API's examples and its tests (api.py, docs/gen_api.py --examples, test_api.py).
 
 Three cameras on a clock that stands at 2026-12-12 08:00:00 UTC:
-  gate   runs, keeps 2 min in memory (H.264 640x360, 10 pictures a second, a key picture every 2 s) and writes
-         its events to disk: last night something moved at 02:13:20 for 6 s, its connection went at 03:40:00 for
-         12 s, and at 07:59:10 something moved again
+  gate   runs, keeps 2 min in memory (H.264 640x360, 10 pictures a second, a key picture every 2 s), writes
+         its events to disk and records (-e copy): last night something moved at 02:13:20 for 6 s, its connection
+         went at 03:40:00 for 12 s, and at 07:59:10 something moved again; its recording of 02:12 to 02:15 was
+         made by the real recorder (recorder.AVRecorder), at the world's times
   yard   runs, keeps 2 min in memory, writes nothing to disk (its events come from its memory: a sound at 07:19:40)
   porch  is configured and does not run
 and, with `extra=True`, two more for the errors: `door` runs and has had no picture yet, `lane` runs and does not
@@ -66,6 +67,59 @@ def _memory(packets, clock):
     return r
 
 
+def _recording(folder, packets, start, seconds):
+    """The gate's recording of `seconds` from `start`: the real recorder, -e copy, fed the camera's packets at
+    the world's times (the moment its file begins comes from the camera's memory, as in a camera's process),
+    its file then dated as the recorder would have left it."""
+    import queue
+    from types import SimpleNamespace
+    import av
+    import recorder
+    from campacket import CamStream, CamPacket, PACKET
+    from recent import Recent
+    clock = SimpleNamespace(t=start)
+    with av.open(io.BytesIO(b"".join(p for p, _ in packets)), format="h264") as c:
+        cam = CamStream(c.streams.video[0])
+        memory = Recent(HELD_S, clock=lambda: clock.t)
+        memory.begin(c.streams.video[0])
+
+    class Worker:
+        recent = memory
+        def width(self): return SIZE[0]
+        def height(self): return SIZE[1]
+        def set_rec_on(self, v): pass
+        def get_fps(self): return FPS
+        def get_stream_codec(self): return "h264"
+        def get_sample_rate(self): return 0
+        def get_channels(self): return 0
+        def get_gpu_idx(self): return 0
+        def get_ffopts(self):
+            return SimpleNamespace(enc_v={}, enc_a={}, mux={}, v_encoder="copy", no_audio=True, v_tag=None,
+                                   a_encoder=None, vf=None, metadata=None)
+
+    saved = recorder.time
+    recorder.time = SimpleNamespace(time=lambda: clock.t, localtime=time.localtime, strftime=time.strftime,
+                                    monotonic=time.monotonic)
+    try:
+        r = recorder.AVRecorder("Front_gate", queue.Queue(), Worker(), None, "copy")
+        r.set_dir(folder)
+        r.flag = True
+        tb = Fraction(1, FPS)
+        for i in range(int(seconds * FPS)):
+            clock.t = start + i / FPS + 0.04
+            data, key = packets[i % GOP]
+            memory.add(data, key, t=clock.t, pts=i, dts=i, dur=1, tb=tb)
+            r.write(PACKET, CamPacket(data, i, i, tb, key, cam, 1))
+        r._close_writer()
+    finally:
+        recorder.time = saved
+    sub = os.path.join(folder, "Front_gate")
+    for name in os.listdir(sub):
+        if name.endswith(".mp4"):
+            os.utime(os.path.join(sub, name), (clock.t + 0.1, clock.t + 0.1))
+    return sub
+
+
 def at(h, m, s=0.0):
     """That time of the world's day (UTC)."""
     return NOW - 8 * 3600 + h * 3600 + m * 60 + s
@@ -114,8 +168,9 @@ class World:
         self.run_dir, self.cache = os.path.join(self.folder, "run"), os.path.join(self.folder, "cache")
         self.ini = os.path.join(self.folder, "cameras.ini")
         events = os.path.join(self.folder, "events")
+        videos = os.path.join(self.folder, "videos")
         lines = ["[gate]", f"name = Front gate", f"url = rtsp://admin:{SECRET}@192.0.2.10:554/stream1",
-                 f"opts = --recent 2m --events-dir {events}", "",
+                 f"opts = --recent 2m --events-dir {events} -r -e copy --recording-dir {videos}", "",
                  "[yard]", f"url = rtsp://admin:{SECRET}@192.0.2.11/live", "opts = --recent 2m", "",
                  "[porch]", f"url = rtsp://admin:{SECRET}@192.0.2.12/live", f"opts = -t rtmp://192.0.2.99/{SECRET}", ""]
         if extra:
@@ -125,6 +180,7 @@ class World:
         os.chmod(self.ini, 0o600)
         clock = lambda: NOW                                        # noqa: E731
         packets = _gop_packets()
+        _recording(videos, packets, at(2, 12), 180)                               # 02:12 to 02:15
 
         gate = activity.Activity(os.path.join(events, "Front_gate"), clock=clock)
         t = _still(gate, at(2, 12), 80)

@@ -207,7 +207,7 @@ def test_every_reply_and_every_error_is_what_the_table_says(world, cmd):
 
 
 def test_a_new_field_or_error_outside_the_table_is_found():
-    good = {"ok": True, "camera": "gate", "path": "/x.jpg", "bytes": 1, "width": 2, "height": 2,
+    good = {"ok": True, "camera": "gate", "path": "/x.jpg", "source": "memory", "bytes": 1, "width": 2, "height": 2,
             "stills": [{"t": 1.0, "time": "x"}], "columns": 1, "source_width": 2, "source_height": 2, "region": "0,0,1,1",
             "age_seconds": 0.0, "decoded": 1, "ms": 1, "notes": []}
     assert api.check_reply("look", good) == []

@@ -193,6 +193,9 @@ class ControlServer(QObject):
             "audio": "on" if getattr(core, "audio", None) and core.audio.is_on() else "off",
         }
         st["notes"] = self._notes()
+        rec = getattr(core, "recorder", None)
+        if rec is not None and hasattr(rec, "_folder"):
+            st["recordings"] = os.path.abspath(rec._folder())   # where its recordings are (nova look, nova clip)
         recent = _recent(core)
         if recent is not None:
             st["held"] = recent.held()                   # what `nova look` and `nova clip` can go back to

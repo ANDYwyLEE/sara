@@ -33,6 +33,7 @@ MAX_S = 900.0                   # a clip is this long at most (15 min)
 WIDTH = 640                     # of a clip that is encoded, where none is asked for
 FPS = 10.0                      # pictures a second at most in a clip --as video, where none is asked for
 MAX_SPEED = 1000.0
+CUT = ("the camera's connection ended at", "a clip is ")      # how the notes of a clip cut short begin
 FORMATS = {".mp4": "mp4", ".mov": "mov", ".mkv": "matroska"}
 ENCODERS = ("libx264",)         # tried first; then whatever H.264 encoder the build has
 ENCODER_OPTS = {"libx264": {"preset": "veryfast", "crf": "23"}}
@@ -49,12 +50,15 @@ TB = Fraction(1, 1000)          # of a clip that is encoded: milliseconds
 THREADS = max(1, min(4, (os.cpu_count() or 1) // 4))
 
 
-def make(kept, path, start, end=None, as_="copy", width=WIDTH, fps=FPS, speed=1.0, held_s=0.0, threads=None):
+def make(kept, path, start, end=None, as_="copy", width=WIDTH, fps=FPS, speed=1.0, held_s=0.0, threads=None,
+         files=None):
     """Write the clip of `kept` from `start` to `end` (None: the newest packet) to `path` (.mp4, .mov, .mkv)
     -> what it holds (api.py, `clip`): {"path", "bytes", "as", "from" and "to" (moments: when its first and
     its last picture came), "seconds" (its length), "pictures", "decoded" (pictures decoded for it), "codec",
-    "encoder", "width", "height", "source_width", "source_height", "ms", "notes"}.  LookError where there is
-    none, said in the asker's terms."""
+    "encoder", "width", "height", "source_width", "source_height", "ms", "notes"}, and "goes_on": the moment
+    a clip that ended before `end` goes on from (None when it did not).  LookError where there is none, said
+    in the asker's terms.  `files`: the packets are a recording's (recordings.Opened, the file they are of):
+    a copy is then the file's own packets and its sound (_remux)."""
     t0 = time.monotonic()
     if as_ not in KINDS:
         raise LookError(f"--as is one of {', '.join(KINDS)}, not {as_!r}", "bad_parameter")
@@ -67,8 +71,11 @@ def make(kept, path, start, end=None, as_="copy", width=WIDTH, fps=FPS, speed=1.
     run = stretch(kept, start, end, notes, held_s)
     times = timeline(run)
     part = f"{path}.part"
+    goes_on = run[-1].t if any(n.startswith(CUT) for n in notes) else None
     try:
-        if as_ == "copy":
+        if as_ == "copy" and files is not None:
+            info = _remux(run, files, part, fmt)
+        elif as_ == "copy":
             info = _copy(run, part, fmt, notes)
         else:
             info = _encoded(run, times, part, fmt, as_, width, fps, speed,
@@ -83,13 +90,20 @@ def make(kept, path, start, end=None, as_="copy", width=WIDTH, fps=FPS, speed=1.
                 os.remove(part)
             except OSError:
                 pass
-    notes.append("video only: a clip has no sound yet")
+    sound = info.pop("sound", None)
+    if sound:
+        notes.append(f"with the recording's sound ({sound})")
+    elif files is not None and files.audio and as_ != "copy":
+        notes.append(f"video only: --as copy carries the recording's sound ({files.audio})")
+    elif files is None:
+        notes.append("video only: a clip of memory has no sound")
     size, ms = os.path.getsize(path), round((time.monotonic() - t0) * 1000)
     logging.info(f"[Clip] --as {as_} {clock_text(run[0].t)} to {clock_text(run[-1].t)}: {info['pictures']} pictures, "
                  f"{size / 1048576:.1f} MB in {ms / 1000:.1f} s -> {path}")
     return {"path": path, "bytes": size, "as": as_, "from": moment(run[0].t), "to": moment(run[-1].t),
             "seconds": info.pop("seconds"), "pictures": info.pop("pictures"), "decoded": info.pop("decoded"),
-            "codec": info.pop("codec"), "encoder": info.pop("encoder", None), **info, "ms": ms, "notes": notes}
+            "codec": info.pop("codec"), "encoder": info.pop("encoder", None), **info, "ms": ms, "notes": notes,
+            "goes_on": goes_on}
 
 
 # ---------------------------------------------------------------------- which packets, at which times
@@ -126,7 +140,7 @@ def stretch(kept, start, end, notes, held_s=0.0):
         nxt = kept[i + 1]
         if nxt.conn is not conn:
             notes.append(f"the camera's connection ended at {clock_text(kept[i].t)}: the clip ends there "
-                         f"(a clip is one connection; ask again from the next one)")
+                         f"(a clip is one connection)")
             break
         if nxt.t - kept[k].t > MAX_S:
             notes.append(f"a clip is {MAX_S / 60:.0f} min at most: it ends at {clock_text(kept[i].t)}")
@@ -208,6 +222,54 @@ def _copy(run, path, fmt, notes):
     w_, h_ = cam.width or conn.width, cam.height or conn.height
     return {"codec": cam.codec, "encoder": None, "width": w_, "height": h_, "source_width": w_, "source_height": h_,
             "pictures": w.v_frames, "decoded": 0}
+
+
+def _remux(run, o, path, fmt):
+    """--as copy of a recording: the file's own packets from the run's first picture (a key picture) to its
+    last, and the file's sound of that stretch, their times less the first picture's.  Nothing is decoded or
+    encoded: the recording's pictures (the camera's where it recorded with -e copy, Nova's encoder's
+    otherwise) and its sound as they are in it."""
+    first, last = run[0], run[-1]
+    t0, t1 = float(first.pts * o.tb), float(max(k.pts for k in run) * o.tb)
+    opts = {"movflags": "+faststart"} if fmt in ("mp4", "mov") else {}
+    n, sound = 0, None
+    with av.open(o.path) as src, av.open(path, "w", format=fmt, options=opts) as out:
+        v = src.streams.video[0]
+        au = src.streams.audio[0] if src.streams.audio else None
+        ov = out.add_stream_from_template(v)
+        oa = out.add_stream_from_template(au) if au is not None else None
+        src.seek(first.pts, stream=v, backward=True, any_frame=False)
+        video_done = False
+        for p in src.demux(*([v] + ([au] if au is not None else []))):
+            if p.pts is None or p.dts is None or not p.size:
+                continue
+            at = float(p.pts * p.time_base)
+            if p.stream is v:
+                if video_done or p.dts < first.dts:
+                    continue
+                if p.dts > last.dts:
+                    video_done = True
+                    if au is None:
+                        break
+                    continue
+                shift, stream = int(round(t0 / p.time_base)), ov
+                n += 1
+            else:
+                if at < t0:
+                    continue
+                if at > t1 + float(p.duration or 0) * float(p.time_base):
+                    if video_done:
+                        break
+                    continue
+                shift, stream = int(round(t0 / p.time_base)), oa
+                sound = au.codec_context.name
+            p.pts -= shift
+            p.dts -= shift
+            p.stream = stream
+            out.mux(p)
+    conn = first.conn
+    return {"codec": conn.codec, "encoder": o.encoder, "width": conn.width, "height": conn.height,
+            "source_width": conn.width, "source_height": conn.height, "pictures": n, "decoded": 0, "sound": sound}
 
 
 # ---------------------------------------------------------------------- --as keys, --as video

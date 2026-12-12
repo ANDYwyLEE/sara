@@ -760,6 +760,7 @@ class AVWriter:
             timestamps=None,
             first=None,
             clock=None,
+            stamp_start=False, first_came=None,
         ):
         self.cam = first.cam if first is not None else None     # -e copy: the stream whose packets are written
         self.copy = self.cam is not None
@@ -798,6 +799,11 @@ class AVWriter:
         self.a_time_base = None
         self.silence = False
         self.metadata = dict(metadata or {})
+        # stamp_start (a recording): the moment the file's first picture came to this computer goes into the file
+        # (recordings.START_TAG), for `nova look` and `nova clip` to find its pictures by.  first_came: that moment
+        # where the caller knows it (the camera's memory of its packets); else when the picture reaches the writer
+        self.stamp_start, self.first_came = stamp_start, first_came
+        self.start_t = None             # that moment, once the first picture is written
         self.vf = (vf or "").strip() or None
         self.graph = None               # libavfilter graph for -vf, built on the first frame
         self._v_opts_checked = False
@@ -1021,6 +1027,8 @@ class AVWriter:
             self._need_key = True               # what follows refers to it: on with the next key picture
             return
         self._need_key = False
+        if self.start_t is None:
+            self._stamp()
         if self._held_v or self._left_out:
             logging.info(f"[AVWriter] {self._held_v + self._left_out} packet(s) of the camera's video left out "
                          f"({'the source ran ahead of real time' if self._held_v else 'some were missing'}): "
@@ -1117,6 +1125,11 @@ class AVWriter:
             except Exception as e: logging.debug(f"[AVWriter] bit_rate not settable: {e}")
         v_ctx.options.update(final_v_opts)
 
+        if self.stamp_start:
+            # (as the ffmpeg program does) which encoder made the file's pictures: `nova clip --as copy` of a
+            # recording says it; a file of the camera's own packets (-e copy) has none
+            try: self.v_stream.metadata["encoder"] = self.v_encoder
+            except Exception as e: logging.debug(f"[AVWriter] encoder tag not set: {e}")
         tag = v_tag
         if not tag and _family(c_name) == "hevc" and self.fmt in ("mp4", "mov", "hls"):
             tag = "hvc1"                                  # Apple/YouTube-compatible HEVC tag
@@ -1318,6 +1331,8 @@ class AVWriter:
         if self._held_v:
             logging.info(f"[AVWriter] source ran ahead of real time: {self._held_v} frame(s) dropped")
             self._held_v = 0
+        if self.start_t is None:
+            self._stamp()
 
         if self.out_fps:                      # -r: keep at most out_fps frames per second
             if out_t + 1e-6 < self._next_frame_t:
@@ -1328,6 +1343,21 @@ class AVWriter:
         for f in self._filter(frame):
             self._encode_video(f, out_t)
         self._after_video(out_t)
+
+    def _stamp(self):
+        """The first picture is being written: its moment goes into the file's header, which is written with
+        the first packet (an MP4's `date` tag: players show it as the recording's date, which it is).  A date
+        the user gave (-metadata date=...) is kept, and the file is read by its name then."""
+        self.start_t = self.first_came if self.first_came is not None else time.time()
+        if not self.stamp_start or self.first_packet_sent:
+            return
+        from recordings import START_TAG, start_text
+        if START_TAG not in self.metadata:
+            self.metadata[START_TAG] = start_text(self.start_t)
+            try:
+                self.container.metadata[START_TAG] = self.metadata[START_TAG]
+            except Exception as e:
+                logging.debug(f"[AVWriter] the start of the file is not written into it: {_short_err(e)}")
 
     def _after_video(self, out_t):
         """What a written picture means for the sound: the end of the wait for the camera's, more silence."""

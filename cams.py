@@ -43,6 +43,7 @@ EARLY_EXIT_GRACE = 1.5      # seconds a camera must survive before `start` repor
 START_ANSWER_S = 15.0       # ... and, where it takes longer to load, until it answers on its control channel: this at most
 CONTROL_STALE_S = 60.0      # a control socket nobody listens on is removed when it is older than this
 LOG_ROTATE = 50 * 1024 * 1024   # a log above this size moves to ID.log.1 when the camera starts
+LET_GO_S = 5.0                  # memory's oldest seconds, which it may let go of while it is asked (_covers)
 LOOK_ANSWER_S = 60.0        # a still is waited for this long (a long stretch between key pictures on a small board)
 LOOK_KEPT_S = 3600.0        # stills in the launcher's own folder are removed when they are older than this
 CLIP_ANSWER_S = 60.0        # a clip is waited for this long and CLIP_PER_S times the stretch asked for
@@ -1293,10 +1294,119 @@ def _from_camera(cmd, cid, reply, values, waited):
     return api.failure(code, message, cid, hint=_hint(cmd, cid, code, values, reply.get("held")), **facts)
 
 
-def _not_running(cmd, cid, values):
+def _not_running(cmd, cid, values, rec=None):
+    """A camera that does not run; one with recordings is told how to ask them (a still of now is memory's)."""
     import api
+    if rec:
+        import recordings
+        summary = recordings.summary(recordings.index(rec))
+        if summary:
+            last = summary["to"]["t"] - 5.0
+            return api.failure("not_running", f"{cid} is not running (its owner starts it): there is no still of now, "
+                                              f"its recordings reach to {summary['to']['time']}.", cid,
+                               hint=f"nova {cmd} {cid} {'--at' if cmd == 'look' else '--from'} {_arg(last)}",
+                               recorded=summary)
     return api.failure("not_running", f"{cid} is not running (its owner starts it).", cid,
                        hint=_hint(cmd, cid, "not_running", values))
+
+
+def recordings_folder(cam, defaults, st=None):
+    """The folder of a camera's recordings: the one the running camera says it records into, else the one its
+    options in cameras.ini name (nova.py: --recording-dir, else --output-dir, else videos/, and in it the
+    folder of its name, as NovaCore makes it); None where there is none."""
+    from activity import folder_name
+    if st and st.get("recordings"):
+        return st["recordings"] if os.path.isdir(st["recordings"]) else None
+    tokens = camera_args(cam, defaults)
+    base = option_value(tokens, "--recording-dir") or option_value(tokens, "--output-dir") or "videos"
+    folder = os.path.join(HERE, base, folder_name(cam.name))       # (HERE: where cameras run)
+    return folder if os.path.isdir(folder) else None
+
+
+def _from_files(cmd, cid, folder, values, path, st=None):
+    """A look or a clip of a camera's recordings (recordings.py), read by this process: the launcher, or nova
+    serve.  The camera need not run."""
+    import api
+    import recordings
+    from recent import LookError
+    src = recordings.Source(folder)
+    held = (st or {}).get("held")
+    try:
+        if not src:
+            raise LookError(f"{cid} has no recordings", "not_held")
+        if cmd == "look":
+            data, info = recordings.look(src, at=values.get("at"), start=values.get("from"), end=values.get("to"),
+                                         tiles=values.get("tiles"), zoom=_zoom(values.get("zoom")),
+                                         width=values.get("width"))
+            write_file(path, data)
+            info = {"path": path, "bytes": len(data), **info}
+        else:
+            info = recordings.clip(src, cid, path, values["from"], values.get("to"), as_=values["as"],
+                                   width=values["width"], fps=values["fps"], speed=values["speed"])
+    except LookError as e:
+        facts = {"held": held} if held else {}
+        if e.code == "not_held":
+            asked = values.get("at") if values.get("at") is not None else values.get("from")
+            summary = recordings.summary(src.segments)
+            near = src.nearest(asked)
+            if held and held.get("from"):
+                for m in (held["from"]["t"], held["to"]["t"]):
+                    if near is None or abs(m - asked) < abs(near - asked):
+                        near = m
+            what = f"memory holds {held['from']['time'][11:]} to {held['to']['time'][11:]}; " if held and \
+                held.get("from") else ""
+            message = (f"neither memory nor the recordings hold {api.stamp(asked)}: {what}the recordings reach from "
+                       f"{summary['from']['time']} to {summary['to']['time']} ({summary['files']} files), with gaps "
+                       f"where the camera did not record{src.why_not()}" if summary else f"{cid} has no recordings: {str(e)}")
+            hint = None
+            if near is not None:
+                hint = (f"nova look {cid} --at {_arg(near)}" if cmd == "look" and values.get("at") is not None else
+                        f"nova {cmd} {cid} --from {_arg(near)}" + (f" --as {values['as']}" if cmd == "clip" and
+                                                                    values["as"] != "copy" else ""))
+            return api.failure("not_held", message, cid, hint=hint, **facts,
+                               **({"recorded": summary} if summary else {}))
+        return api.failure(e.code, str(e), cid, hint=_hint(cmd, cid, e.code, values), **facts)
+    except OSError as e:
+        return api.failure("bad_parameter", f"cannot write {path}: {e.strerror or e}.", cid)
+    except Exception as e:
+        return api.failure("failed", f"{type(e).__name__}: {e}", cid)
+    goes_on = info.pop("goes_on", None)
+    reply = {"ok": True, "camera": cid, "source": "files", **info}
+    if cmd == "clip":
+        nxt = None
+        if goes_on is not None:     # on with what holds the time after the file: the next file, else memory
+            nxt = src.after(goes_on)
+            if held and held.get("from") and held["from"]["t"] > goes_on and (nxt is None or held["from"]["t"] < nxt):
+                nxt = max(goes_on, held["from"]["t"])
+            to = values.get("to")
+            if nxt is not None and to is not None and nxt >= to:
+                nxt = None
+        reply["hint"] = _goes_on(cid, values, nxt)
+        if goes_on is not None and nxt is None:
+            reply["notes"] = [*reply.get("notes", []), "nothing holds what comes after it up to --to: the camera did "
+                              "not record and memory does not reach back that far"]
+    return reply
+
+
+def _goes_on(cid, values, t):
+    """The hint of a clip that ended before --to: the same request from where it ended."""
+    if t is None:
+        return None
+    return (f"nova clip {cid} --from {_arg(float(t))}" + (f" --to {_arg(values['to'])}" if values.get("to") else "")
+            + (f" --as {values['as']}" if values["as"] != "copy" else ""))
+
+
+def _zoom(z):
+    from util import parse_zoom
+    return parse_zoom(z) if z else None
+
+
+def write_file(path, data):
+    """A file written whole or not at all (a reader never sees half of it)."""
+    part = f"{path}.part"
+    with open(part, "wb") as f:
+        f.write(data)
+    os.replace(part, path)
 
 
 def _statuses(entries):
@@ -1366,10 +1476,26 @@ def camera_line(r, w):
                          f"({fmt_uptime(held['seconds'])}, {size})")
         if r.get("playing") is False:
             parts.append("no picture: " + (r.get("overlay") or "?"))
+    rec = r.get("recorded")
+    if rec:
+        size = f"{rec['bytes'] / 1073741824:.1f} GB" if rec["bytes"] >= 1073741824 else \
+            f"{max(1, round(rec['bytes'] / 1048576))} MB"
+        a, b = rec["from"]["time"], rec["to"]["time"]
+        parts.append(f"recordings {a[:16]} to {b[11:16] if a[:10] == b[:10] else b[:16]} ({rec['files']} files, "
+                     f"{size})")
     if r.get("events_on_disk"):
         since = r.get("events_since")
         parts.append("events on disk" + (f" since {stamp(since['t'])[:16]}" if since else ""))
     return "  ".join(parts) + (f"  ({r['name']})" if r.get("name") and r["name"] != r["camera"] else "")
+
+
+def _recorded(cam, defaults, st):
+    """`recorded` of nova cameras: the camera's recording folder by its files' names (none is opened)."""
+    folder = recordings_folder(cam, defaults, st)
+    if not folder:
+        return None
+    import recordings
+    return recordings.summary(recordings.index(folder))
 
 
 def overlay_text(status):
@@ -1398,6 +1524,7 @@ def cmd_cameras(values, defaults, env, cams, as_json):
                  "video_codec": (st or {}).get("video_codec"),
                  "audio_codec": (str(st["audio_codec"]).split()[0] if st and st.get("audio_codec") else None),
                  "held": (st or {}).get("held"),
+                 "recorded": _recorded(cam, defaults, st),
                  "events_on_disk": bool(((st or {}).get("activity") or {}).get("dir") or
                                         (folder and activity.day_files(folder, activity.SAMPLES))
                                         or since is not None),
@@ -1449,6 +1576,18 @@ def look_request(values):
     return req
 
 
+def _covers(values, held):
+    """Does memory (`held`) hold what a look or clip asks for: the moment, or the stretch's beginning?  A still
+    of now always.  Asked of a camera that records: a moment memory may have let go of by the time the camera
+    is asked (it lets go of a key picture interval at a time) is the recordings' (memory would answer with its
+    oldest picture, a little later than the moment)."""
+    first = ((held or {}).get("from") or {}).get("t")
+    asked = values.get("from") if values.get("from") is not None else values.get("at")
+    if asked is None:
+        return True
+    return first is not None and asked >= first + LET_GO_S
+
+
 def cmd_look(values, defaults, env, cams, as_json):
     import api
     running = _running()
@@ -1457,28 +1596,38 @@ def cmd_look(values, defaults, env, cams, as_json):
         _put("look", api.failure("not_running", "no camera is running (their owner starts them).",
                                  hint="nova cameras"), as_json)
         return 1
-    replies = {cid: _not_running("look", cid, values) for cid in ids if cid not in running}
+    by_id = {c.id: c for c in cams}
     targets = {cid: running[cid] for cid in ids if cid in running}
-    folder = None
-    if targets and not values.get("o"):
+    states = _statuses(targets)
+    asked = values.get("at") is not None or values.get("from") is not None
+    replies, folder = {}, None
+    if not values.get("o"):
         folder, bad = _folder(values, lambda: (look_dir(), None))
         if bad:
             _put("look", bad, as_json)
             return 2
     req, name = look_request(values), _name_now()
 
-    def ask(cid, entry):
+    def ask(cid):
         path = os.path.abspath(values.get("o") or os.path.join(folder, f"{cid}-{name}.jpg"))
-        replies[cid] = _from_camera("look", cid, control(entry.get("control"), dict(req, path=path),
-                                                         timeout=LOOK_ANSWER_S), values, LOOK_ANSWER_S)
+        st = states.get(cid)
+        rec = recordings_folder(by_id[cid], defaults, st)
+        if cid in targets and (st is None or not rec or _covers(values, st.get("held"))):
+            r = _from_camera("look", cid, control(targets[cid].get("control"), dict(req, path=path),
+                                                  timeout=LOOK_ANSWER_S), values, LOOK_ANSWER_S)
+            if r["ok"] or r["error"] != "not_held" or not rec:
+                replies[cid] = dict(r, source="memory") if r["ok"] else r
+                return
+        replies[cid] = (_from_files("look", cid, rec, values, path, st) if rec and asked else
+                        _not_running("look", cid, values, rec))
 
-    threads = [threading.Thread(target=ask, args=item, daemon=True) for item in targets.items()]
+    threads = [threading.Thread(target=ask, args=(cid,), daemon=True) for cid in ids]
     for th in threads:
         th.start()
     for th in threads:
         th.join()
     w = max(len(k) for k in ids)
-    asked_now = values.get("at") is None and values.get("from") is None
+    asked_now = not asked
     for cid in ids:
         _put("look", replies[cid], as_json, lambda r: look_line(cid, w, r, asked_now))
     return api.exit_code(replies.values())
@@ -1567,17 +1716,27 @@ def clip_request(values):
 def cmd_clip(values, defaults, env, cams, as_json):
     import api
     cid = values["camera"][0]
+    cam = next(c for c in cams if c.id == cid)
     entry = _running().get(cid)
-    if not entry:
+    st = _statuses({cid: entry})[cid] if entry else None
+    rec = recordings_folder(cam, defaults, st)
+    folder, reply = (None, None) if values.get("o") or not (entry or rec) else _folder(values, clip_dir)
+    if reply is None and not (entry or rec):
         reply = _not_running("clip", cid, values)
-    else:
-        folder, reply = (None, None) if values.get("o") else _folder(values, clip_dir)
-        if reply is None:
-            req = clip_request(values)
-            path = os.path.abspath(values.get("o") or os.path.join(folder, f"{cid}-{_name_now()}-{req['as']}.mp4"))
+    elif reply is None:
+        req = clip_request(values)
+        path = os.path.abspath(values.get("o") or os.path.join(folder, f"{cid}-{_name_now()}-{req['as']}.mp4"))
+        if entry and (st is None or not rec or _covers(values, st.get("held"))):
             wait = clip_wait(req)
             reply = _from_camera("clip", cid, control(entry.get("control"), dict(req, path=path), timeout=wait),
                                  values, wait)
+            if reply["ok"]:
+                goes_on = reply.pop("goes_on", None)
+                reply = {**reply, "source": "memory", "hint": _goes_on(cid, values, goes_on)}
+            elif reply["error"] == "not_held" and rec:
+                reply = None
+        if reply is None:
+            reply = _from_files("clip", cid, rec, values, path, st)
     _put("clip", reply, as_json, lambda r: clip_line(cid, r))
     return api.exit_code([reply])
 
