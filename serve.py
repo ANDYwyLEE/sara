@@ -56,7 +56,7 @@ USAGE = f"""\
 nova serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE] [--notes]
 
 Answers nova cameras, events, samples, look, clip, stream, note and keep over HTTP for a program or an AI agent on another machine
-(docs/agents.md, "Over HTTP"; the same page is GET {api.HTTP_PREFIX}/manual). Runs in the foreground; Ctrl-C ends it.
+(GET {api.HTTP_PREFIX}/manual: the core of the manual; docs/agents.md is all of it). Runs in the foreground; Ctrl-C ends it.
 
   --bind ADDRESS   the address to listen on (default 127.0.0.1: this computer alone; 0.0.0.0 every network)
   --port PORT      default {api.HTTP_PORT}
@@ -255,8 +255,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 hint=f"GET {api.HTTP_PREFIX}/manual")])
         if not rest:
             return self.send_body(200, "application/json", json.dumps(api.table(), indent=1) + "\n")
-        if rest == ["manual"]:
-            return self.send_body(200, "text/markdown; charset=utf-8", api.manual())
+        if rest[0] == "manual" and len(rest) <= 2:     # the core, ?all=1 everything, /manual/CMD a page
+            if len(rest) == 2:
+                if rest[1] not in api.PAGES:
+                    reply = api.no_page(rest[1])
+                    return self.send_replies(None, [dict(reply, hint=api.http_hint(reply["hint"]))])
+                return self.send_body(200, "text/markdown; charset=utf-8", api.page(rest[1]))
+            if url.query not in ("", "all=1", "all=0"):
+                return self.send_replies(None, [api.failure(
+                    "bad_parameter", f"{api.HTTP_PREFIX}/manual takes `all=1` (everything) or nothing (its core).",
+                    hint=f"GET {api.HTTP_PREFIX}/manual?all=1")])
+            return self.send_body(200, "text/markdown; charset=utf-8",
+                                  api.manual() if url.query == "all=1" else api.core())
         if rest == ["openapi.json"]:
             return self.send_body(200, "application/json", json.dumps(api.openapi(), indent=1) + "\n")
         if len(rest) == 2 and rest[0] == "files":

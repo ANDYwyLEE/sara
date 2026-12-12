@@ -127,7 +127,9 @@ def test_the_rules_between_options_are_kept_and_said_in_the_manual_s_words():
     now = 1_797_000_000.0
     for cmd in FIVE:
         for rule in api.COMMANDS[cmd]["rules"]:
-            assert api.rule_text(cmd, rule) in api.command_text(cmd)
+            said = api.core_rules() if rule in api.CORE_RULES else api.command_text(cmd)
+            assert api.rule_text(cmd, rule).rstrip(".") in said, (cmd, rule)
+            assert cmd in said if rule in api.CORE_RULES else True
     for cmd, words, rule in (("look", ["--at", "-5s", "--from", "-9s"], ("one_of", "at", "from")),
                              ("look", ["--to", "-5s"], ("needs", "to", "from")),
                              ("look", ["--from", "-1s", "--to", "-9s"], ("order", "from", "to")),
@@ -336,16 +338,27 @@ def test_no_reply_carries_a_camera_s_address_password_or_options(world):
             clean(world.get(path)["stdout"], path)
 
 
-def test_the_help_of_a_command_is_its_part_of_the_manual(world, capsys):
+def test_the_help_of_a_command_is_its_page_of_the_manual(world, capsys):
     for cmd in FIVE:
         assert cams.main([cmd, "--help"]) == 0
-        assert capsys.readouterr().out == api.command_text(cmd)
+        assert capsys.readouterr().out == api.command_text(cmd) == api.page(cmd)
         assert cams.main(["api", cmd]) == 0
         assert capsys.readouterr().out == api.command_text(cmd)
         assert api.command_text(cmd) in api.manual()
-    assert cams.main(["api"]) == 0 and capsys.readouterr().out == api.manual()
+    assert cams.main(["api"]) == 0 and capsys.readouterr().out == api.core()
+    assert cams.main(["api", "http"]) == 0 and capsys.readouterr().out == api.page("http")
+    assert cams.main(["api", "--all"]) == 0 and capsys.readouterr().out == api.manual()
+    assert cams.main(["api", "--help"]) == 0 and capsys.readouterr().out == api.core()   # (a reader tried it)
     assert cams.main(["api", "--json"]) == 0 and json.loads(capsys.readouterr().out)["api"] == api.API
-    assert cams.main(["api", "nothing"]) == 2 and json.loads(capsys.readouterr().out)["error"] == "bad_parameter"
+    assert cams.main(["api", "look", "--json"]) == 0 and json.loads(capsys.readouterr().out)["cli"].startswith("nova look")
+    # a page the manual does not have: its pages in the message, the nearest one in the hint
+    assert cams.main(["api", "evnets"]) == 2
+    r = json.loads(capsys.readouterr().out)
+    assert r["error"] == "not_found" and r["hint"] == "nova api events" and all(p in r["message"] for p in api.PAGES)
+    assert cams.main(["api", "nothing"]) == 2 and json.loads(capsys.readouterr().out)["hint"] == "nova api"
+    for words in (["look", "--all"], ["--all", "--json"], ["look", "clip"], ["--nope"]):
+        assert cams.main(["api"] + words) == 2, words
+        assert json.loads(capsys.readouterr().out)["error"] == "bad_parameter", words
     usage = cams.USAGE
     for cmd in FIVE:
         assert f"nova {cmd}" in usage
@@ -412,13 +425,105 @@ def test_every_example_in_the_manual_is_what_nova_prints(tmp_path):
 
 # ---------------------------------------------------------------- (4) docs/agents.md is current
 
-def test_docs_agents_md_is_what_nova_api_prints():
+# Every reader pays every line it reads at every start: the core is read by all of them, a page before a command's
+# first use.  A core of 220 lines and 16,000 characters (about 4,000 tokens) lets a model write most calls from its
+# synopses; a page of 12,000 characters (about 3,000 tokens) at most.  docs/agents.md is the core and the pages.
+CORE_LINES, CORE_CHARS, PAGE_CHARS = 220, 16000, 12000
+
+
+def test_docs_agents_md_is_the_core_and_every_page():
     page = open(os.path.join(ROOT, "docs", "agents.md"), encoding="utf-8").read()
     assert page == api.manual(), "docs/agents.md is out of date: python docs/gen_api.py"
     r = subprocess.run([sys.executable, os.path.join(ROOT, "docs", "gen_api.py"), "--check"], capture_output=True,
                        text=True)
     assert r.returncode == 0, r.stderr
-    assert len(page.splitlines()) < 820                     # read whole by a model that starts from nothing
+    core = api.core()
+    assert page == core + "".join("\n" + api.page(p) for p in api.PAGES)
+    assert len(core.splitlines()) <= CORE_LINES and len(core) <= CORE_CHARS, (len(core.splitlines()), len(core))
+    for p in api.PAGES:
+        assert len(api.page(p)) <= PAGE_CHARS, (p, len(api.page(p)))
+    assert set(api.PAGES) == set(api.ORDER) | {"http"}
+
+
+def _units(text):
+    """What a manual says, in pieces: each sentence of a paragraph or list item (a command's synopsis apart from
+    what follows it), each row of a table (not its head), each line of code; headings too.  Markup (backticks, bold) and list marks taken off."""
+    out, para, code = [], [], False
+    lines = text.splitlines()
+
+    def flush():
+        out.extend(x for x in re.split(r"(?<=[.!?)`]):?\s+(?=[A-Z`*\"(])", " ".join(para)) if x.strip())
+        para.clear()
+    for i, line in enumerate(lines):
+        if line.startswith("```"):
+            flush()
+            code = not code
+        elif code:
+            out.append(line) if line.strip() else None
+        elif line.startswith("|"):
+            flush()
+            head = line.startswith("|---") or i + 1 < len(lines) and lines[i + 1].startswith("|---")
+            out.append(line) if not head else None
+        elif not line.strip() or line.startswith("#") or re.match(r"^(- |\d+\. )", line):
+            flush()
+            if line.startswith("#"):
+                out.append(line)
+            elif line.strip():
+                para.append(line)
+        else:
+            para.append(line.strip())
+    flush()
+    norm = [re.sub(r"\s+", " ", re.sub(r"^(- |\d+\. )", "", re.sub(r"[`*]", "", u).strip())).rstrip(":").strip()
+            for u in out]
+    return [u for u in norm if u]
+
+
+def test_the_manual_says_everything_once_in_the_core_or_on_one_page():
+    """`nova api --all` is the core and the pages one after the other (the test above), so nothing of it is lost
+    when a reader reads the core and the pages it needs; and none of its sentences, table rows or lines of code is
+    in two places.  The one exception is a page's frame (api.frame): its synopsis and first sentence are the core's
+    line of the command, and its heading, the lead-ins of its reply and errors and an example's exit line are the
+    page's skeleton around what the table says."""
+    parts = {"core": api.core(), **{p: api.page(p) for p in api.PAGES}}
+    every = _units(api.manual())
+    assert sorted(every) == sorted(u for t in parts.values() for u in _units(t))
+    heads, skeleton = {}, {}
+    for c in api.ORDER:
+        f = api.frame(c)
+        heads[c] = {f["synopsis"], _units(f["short"])[0]}
+        skeleton[c] = set(_units("\n\n".join([f["heading"], f["reply"], f["errors"]])))
+        assert heads[c] <= set(_units(parts["core"])) and heads[c] <= set(_units(parts[c])), c
+    where = {}
+    for name, text in parts.items():
+        for u in _units(text):
+            where.setdefault(u, []).append(name)
+    twice = {u: names for u, names in where.items() if len(names) > 1
+             and not re.fullmatch(r"\((exit|HTTP) \d+.*\)", u)
+             and not any(sorted(names) == sorted(["core", c]) and u in heads[c] for c in api.ORDER)
+             and not ("core" not in names and all(u in skeleton[n] for n in names))}
+    assert not twice, twice
+    assert len(every) > 400                                  # (the pieces are found at all)
+
+
+def test_a_wrong_option_says_the_options_there_are_and_the_page_to_read():
+    """A model that guessed an option from the core is told at once what the command takes and where its page is;
+    every other bad_parameter of the parser names the page too."""
+    now = 1_797_000_000.0
+    for cmd in FIVE:
+        spec = api.COMMANDS[cmd]
+        one = [] if not any(p.type == "camera" and p.required for p in spec["params"]) else ["gate"]
+        for wrong in (["--camera", "gate"], ["--nope", "1"]):
+            bad = api.parse_cli(cmd, one + wrong, now)[1]
+            assert bad["error"] == "bad_parameter" and bad["hint"] == f"nova api {cmd}", (cmd, bad)
+            assert all(f"`{api.flag_text(p)}`" in bad["message"] for p in spec["params"] if p.type != "camera")
+            assert "ID" in bad["message"] and "plain word" in bad["message"], bad["message"]
+            over = api.parse_query(cmd, "nope=1", "gate" if one else None, now)[1]
+            assert over["hint"] == f"nova api {cmd}" and api.http_hint(over["hint"]) == f"GET /v1/manual/{cmd}"
+            assert all(f"`{p.name}`" in over["message"] for p in spec["params"] if p.http and p.type != "camera")
+        for p in spec["params"]:
+            if p.type in ("int", "float", "when", "choice", "region", "kinds"):
+                bad = api.parse_cli(cmd, one + [p.cli, "?"], now)[1]
+                assert bad["error"] == "bad_parameter" and bad["hint"] == f"nova api {cmd}", (cmd, p.name, bad)
 
 
 def test_the_user_guide_points_to_the_contract_and_lists_no_reply_fields_of_its_own():

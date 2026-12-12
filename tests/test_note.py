@@ -164,7 +164,7 @@ def test_more_than_ten_notes_a_second_per_camera_are_busy(tmp_path, monkeypatch)
     clock[0] -= 3600                                        # a clock set back does not stop the notes
     assert activity.write_note(a, rec) is None
     assert len(activity.read_events(a)) == activity.NOTES_PER_S + 2
-    assert str(activity.NOTES_PER_S) in api.ERRORS["busy"][2] and str(activity.NOTES_PER_S) in api.command_text("note")
+    assert str(activity.NOTES_PER_S) in api.ERRORS["busy"][2] and str(activity.NOTES_PER_S) in api.core()
 
 
 # ---------------------------------------------------------------- found where an agent looks

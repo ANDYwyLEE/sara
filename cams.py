@@ -1323,6 +1323,8 @@ def _hint(cmd, cid, code, values, held=None):
         return "nova cameras"
     if code == "not_recorded":
         return f"nova {cmd} {cid} --from {'-1m' if cmd == 'samples' else '-10m'}" if cid else "nova cameras"
+    if code == "bad_parameter":                     # (one the camera's process found: the command's page helps)
+        return f"nova api {cmd}"
     return None
 
 

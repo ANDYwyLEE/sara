@@ -134,7 +134,7 @@ def test_options_of_the_command_line_alone_are_refused_over_http(world):
             got = world.get(path)
             r = lines(got)[0]
             assert got["status"] == 400 and r["error"] == "bad_parameter", path
-            assert r["hint"] == "GET /v1/manual", path
+            assert r["hint"] == "GET /v1/manual/" + path.split("?")[0].split("/")[-1], path     # the page
 
 
 # ---------------------------------------------------------------- the manual's examples are real
@@ -177,7 +177,17 @@ def test_the_manual_table_and_openapi_document_are_served(world):
     with world.serving():
         got = world.get("/v1/manual")
         assert got["status"] == 200 and got["type"].startswith("text/markdown")
-        assert got["body"].decode() == api.manual()
+        assert got["body"].decode() == api.core()
+        assert world.get("/v1/manual?all=1")["body"].decode() == api.manual()
+        for p in api.PAGES:
+            got = world.get(f"/v1/manual/{p}")
+            assert got["status"] == 200 and got["body"].decode() == api.page(p), p
+        got = world.get("/v1/manual/evnets")           # no such page: its pages listed, the nearest asked for
+        r = lines(got)[0]
+        assert got["status"] == 404 and r["error"] == "not_found" and r["hint"] == "GET /v1/manual/events"
+        assert all(p in r["message"] for p in api.PAGES)
+        got = world.get("/v1/manual?everything=1")
+        assert got["status"] == 400 and lines(got)[0]["hint"] == "GET /v1/manual?all=1"
         assert json.loads(world.get("/v1")["body"]) == json.loads(json.dumps(api.table()))
         assert json.loads(world.get("/v1/openapi.json")["body"]) == json.loads(json.dumps(api.openapi()))
         got = world.get("/v1/cameras/gate")
