@@ -1234,6 +1234,9 @@ def live_state(st):
     if act:
         counts = " ".join(f"{k} {act.get(k, 0)}" for k in ("motion", "sound", "lost"))
         parts.append(f"events of the last hour: {counts}" + (" (on disk)" if act.get("dir") else ""))
+    kp = st.get("key_pictures")
+    if kp and (kp.get("compared") or kp.get("skipped")):
+        parts.append(f"key pictures compared {kp['compared']}" + (f", skipped {kp['skipped']}" if kp.get("skipped") else ""))
     if st.get("status"):
         parts.append(" ".join(str(st["status"]).split()))
     return ", ".join(parts)
@@ -1843,8 +1846,11 @@ def event_line(cid, w, rec, today=None):
     elif state == "begin":
         what = f"{kind} begins"
     elif kind == "motion":
-        what = (f"motion {rec.get('seconds', 0):.1f} s, {rec.get('pictures')} pictures up to {rec.get('peak_ratio')} "
-                f"times the usual {rec.get('base_bytes')} bytes")
+        what = f"motion {rec.get('seconds', 0):.1f} s, found by {rec.get('found_by') or 'sizes'}"
+        if rec.get("peak_ratio") is not None:
+            what += f", sizes up to {rec['peak_ratio']} times the usual {rec.get('base_bytes')} bytes"
+        if rec.get("region"):
+            what += f", region {printable(rec['region'], 40)}"
     else:
         what = f"sound {rec.get('seconds', 0):.1f} s, up to {rec.get('peak_dbfs')} dBFS (usual {rec.get('base_dbfs')})"
     if rec.get("more"):
@@ -2035,10 +2041,12 @@ def sample_lines(r):
     if not rows:
         return f"{r['camera']}  no samples from {r['from']['time']} to {r['to']['time'][11:]}"
     out = [f"{r['camera']}  {rows[0]['time']} to {rows[-1]['time'][11:]}  {len(rows)} s",
-           f"{'time':<10}  {'pictures':>8}  {'key bytes':>9}  {'other bytes':>11}  {'dBFS':>6}"]
+           f"{'time':<10}  {'pictures':>8}  {'key bytes':>9}  {'other bytes':>11}  {'dBFS':>6}  {'cells':>5}"]
     for s in rows:
         a = "" if s.get("sound_dbfs") is None else f"{s['sound_dbfs']:.1f}"
-        out.append(f"{s['time'][11:]:<10}  {s['pictures']:>8}  {s['key_bytes']:>9}  {s['other_bytes']:>11}  {a:>6}")
+        c = "" if s.get("changed_cells") is None else str(s["changed_cells"])
+        out.append(f"{s['time'][11:]:<10}  {s['pictures']:>8}  {s['key_bytes']:>9}  {s['other_bytes']:>11}  {a:>6}"
+                   f"  {c:>5}".rstrip())
     out += [f"! {note}" for note in r["notes"]]
     return "\n".join(out)
 

@@ -206,6 +206,70 @@ JSON = P("json", "flag", "One JSON object a line, as the reply tables say; witho
 
 OK, CAMERA = ENVELOPE
 OWN_KINDS = ("motion", "sound", "lost", "back", "note")     # (activity.KINDS and the word for every note)
+
+# ---------------------------------------------------------------------- Nova's motion rule (activity.py, keypictures.py)
+# Its constants: the manual states them from here and the rule uses them from here, so the two never differ.  How
+# each was chosen is said where it is used.  (value, the environment variable that overrides it, or None)
+# By the sizes of the pictures, one signal a second:
+MOTION_RATIO = 2.0              # NOVA_MOTION_RATIO: a second is active above this many times the baseline ...
+MOTION_FLOOR = 300              # NOVA_MOTION_FLOOR: ... and this many bytes above it
+MOTION_PICTURES = 5             # a second's mean is taken over this many pictures at least (seconds back are added)
+MOTION_BASE_S = 90              # NOVA_MOTION_BASE_S: the baseline is the median of the last this many still seconds
+MOTION_LEARN_S = 30             # still seconds it needs before the first event
+MOTION_STEADY_S = 20            # this many seconds in a row, the last active, within MOTION_STEADY_BAND of each other ...
+MOTION_STEADY_BAND = 1.5        # ... (the largest at most this many times the smallest) are a new level: learned
+# By the key pictures, one signal a key picture:
+PICTURE_SIZE = (64, 36)         # a key picture made this small, grey, and compared with the key picture before it
+PICTURE_GRID = (16, 9)          # cells of 4 x 4 of those pixels; a cell changed ...
+PICTURE_CELL_LEVEL = 6.0        # NOVA_MOTION_CELL_LEVEL: ... where it differs by this much on average (of 255),
+PICTURE_NOISE = 8.0             # ... by this many times the median cell (a noisy picture) ...
+PICTURE_JUMP = 0.1              # ... and by this much of the change of the whole picture's mean level
+PICTURE_CELLS_MIN = 1           # changed cells a key picture needs to be active ...
+PICTURE_CELLS_WHOLE = 72        # ... and at most this many (half the picture): more is the light, not motion
+PICTURES_ENV = "NOVA_MOTION_PICTURES"   # =0: no key picture is decoded for motion
+# Both:
+MOTION_QUIET_S = 5.0            # NOVA_QUIET_S: an event ends this long after its last active second or key picture
+MOTION_MAX_S = 300.0            # NOVA_EVENT_MAX_S: an event this long is cut ("more": true), the baseline learned anew
+
+
+def _g(v):
+    return f"{v:g}"
+
+
+def motion_rule_text():
+    """The rule as the manual states it, from the constants above."""
+    cells = PICTURE_GRID[0] * PICTURE_GRID[1]
+    return [
+        f"**Motion** is found two ways, and one thing that moved is one event. **By sizes** (no picture is "
+        f"decoded): each second's mean size of the pictures that are not key pictures, from `samples`: "
+        f"`other_bytes` / (`pictures`, less one where `key_bytes` is not 0), over {MOTION_PICTURES} pictures at "
+        f"least (a slower camera adds the seconds before), is active above {_g(MOTION_RATIO)} times the baseline (`base_bytes`: "
+        f"the median of the last {MOTION_BASE_S} s that were not active) and {MOTION_FLOOR} bytes above it. "
+        f"{MOTION_STEADY_S} seconds in a row, the last of them active, whose means stay within "
+        f"{_g(MOTION_STEADY_BAND)} times of each other are a new level (the light went on), not motion: an event "
+        f"ends where they began, and they become the baseline. **By pictures**: every key picture is made {PICTURE_SIZE[0]}x{PICTURE_SIZE[1]} grey and "
+        f"compared with the one before, after a change of the whole picture's brightness is taken out; of its "
+        f"{PICTURE_GRID[0]}x{PICTURE_GRID[1]} = {cells} cells, those that differ by {_g(PICTURE_CELL_LEVEL)} "
+        f"levels of 255 on average changed (more in a noisy picture: {_g(PICTURE_NOISE)} times the median cell; "
+        f"and {_g(PICTURE_JUMP)} times the change of the whole picture's mean level) (`changed_cells` of "
+        f"`samples`). {PICTURE_CELLS_MIN} to "
+        f"{PICTURE_CELLS_WHOLE} changed cells are active; more than {PICTURE_CELLS_WHOLE} (half the picture) are "
+        f"the light or the camera's switch to night, not motion. An event begins at the first active second or "
+        f"key picture and ends {_g(MOTION_QUIET_S)} s after the last (by pictures: 1.5 key picture intervals "
+        f"when that is longer); `found_by` says which signal found it, `region` where it was (around the changed "
+        f"cells, at the key picture of `region_at`). A cell "
+        f"that changes at most key pictures (a clock written into the picture, a screen, leaves in the wind) is "
+        f"left out until it is still again.",
+        "What each can see: **sizes** see anything that changes many pictures in a row, also something that passes "
+        "between two key pictures, but nothing at a camera that sends a constant bit rate (a flat `other_bytes`), "
+        "and they say not where. **Pictures** see where (`region`, for `look --zoom`) also at a constant bit rate, "
+        "but only what differs from one key picture to the next (one every 1 to 4 s: something that comes and goes "
+        "between two is missed, and something that stops moving is no longer seen), not a thing smaller than about "
+        "a cell, and not what moves over more than half the picture. An event with `found_by` `sizes` and no "
+        "`region`: look at the whole picture. Where `changed_cells` is null in every second, key pictures are "
+        f"not compared (the owner set {PICTURES_ENV}=0, or no decoder on the CPU takes the camera's codec): motion "
+        "is then found by sizes alone.",
+    ]
 NOTES = F("notes", "list of string", "What was done in place of what was asked for, and why; usually empty.")
 HELD = F("held", "held", "What the camera's memory holds now.", null=True)
 PATH = F("path", "string", "The file written, an absolute path on this computer (not over HTTP: `url` there).",
@@ -239,18 +303,35 @@ EVENT = [
     F("more", "boolean", "true: cut at its longest (5 min) while it went on; a new event follows.",
       kinds="end records"),
     F("notes", "list of string", "Why it ended otherwise (\"Nova stopped\"); usually empty.", kinds="end records"),
-    F("base_bytes", "integer", "The baseline: the median size of a picture that is not a key picture, over the "
-                               "last 5 min of still pictures.", kinds="motion"),
-    F("peak_ratio", "number", "The largest picture as a multiple of the baseline.", kinds="motion end"),
-    F("pictures", "integer", "Active pictures in the event.", kinds="motion end"),
+    F("found_by", "string", "What found the motion: `sizes` (the pictures' sizes), `pictures` (the key pictures "
+                            "compared) or `both` (the two at the same time). In a begin record: what began it.",
+      kinds="motion"),
+    F("base_bytes", "integer", "The baseline of the sizes: the median of each second's mean size of a picture that "
+                               f"is not a key picture, over the last {MOTION_BASE_S} s that were not active; null while it is "
+                               "learned.", kinds="motion", null=True),
+    F("peak_ratio", "number", "The largest second's mean size as a multiple of the baseline; null where the sizes "
+                              "found nothing.", kinds="motion end", null=True),
+    F("pictures", "integer", "Pictures in the seconds the sizes found active (0 where the sizes found none: "
+                             "what the key pictures found is in `key_pictures`).",
+      kinds="motion end"),
     F("bytes", "integer", "Their bytes.", kinds="motion end"),
+    F("key_pictures", "integer", "Key pictures the comparison found active (0 where it found none).",
+      kinds="motion end"),
     F("base_dbfs", "number", "The room's own level: the median of each second's loudest sound frame over the "
                              "last 5 min.", kinds="sound"),
     F("peak_dbfs", "number", "The loudest sound frame.", kinds="sound end"),
     F("sound_frames", "integer", "Active sound frames in the event.", kinds="sound end"),
     F("reason", "string", "Why the connection went, as the camera's log says it.", kinds="lost"),
-    F("region", "string", "Where in the picture, rx,ry,rw,rh, as its writer said; null where it said none.",
-      kinds="notes", null=True),
+    F("region", "string", "Where in the picture, rx,ry,rw,rh, as `look --zoom` takes it. Of motion: the rectangle "
+                          "around the cells that changed from the key picture before to the key picture of "
+                          "`region_at`: it holds the thing as that key picture shows it, and where it was 1 to 4 s "
+                          "before, in cells of a sixteenth of the picture's width and a ninth of its height, so the "
+                          "thing fills only part of it. In an end record the smallest of the event's: `look --at` "
+                          "its `region_at` `--zoom` it, then zoom into the part of that still where the thing is "
+                          "for less around it. null where the sizes alone found it. Of a "
+                          "note: as its writer said; null where it said none.", kinds="motion, notes", null=True),
+    F("region_at", "moment", "The moment of the key picture `region` was found in; null with no region.",
+      kinds="motion", null=True),
     F("text", "string", "Its writer's text (a plate, a label), as written; null without.", kinds="notes",
       null=True),
     F("data", "object", "Its writer's JSON object, as written; null without.", kinds="notes", null=True),
@@ -264,6 +345,10 @@ SAMPLE = [
     F("key_bytes", "integer", "Bytes of the key pictures among them."),
     F("other_bytes", "integer", "Bytes of the others: what changed, the number motion is found in."),
     F("sound_dbfs", "number", "The loudest sound frame of that second; null without sound.", null=True),
+    F("changed_cells", "integer", f"Of the {PICTURE_GRID[0] * PICTURE_GRID[1]} cells ({PICTURE_GRID[0]}x{PICTURE_GRID[1]}) of the key picture of that second, how many changed "
+                                  "against the key picture before: the number motion by pictures is found in. "
+                                  "null where no key picture was compared (most seconds; and where key pictures "
+                                  "are not decoded).", null=True),
 ]
 RECORDED_FIELDS = [F("from", "moment", "When the oldest recording's first picture came (to about a second for a "
                                      "file of a Nova before 2026-12)."),
@@ -355,10 +440,7 @@ COMMANDS = {
         ],
         "errors": ["unknown_camera", "bad_parameter", "not_recorded", "timeout"],
         "notes": [
-            "**Motion** is found in the size of the pictures, no picture is decoded: a picture that is not a key "
-            "picture is active above 3 times the baseline (`base_bytes`) and 400 bytes above it; two active "
-            "pictures within a second begin an event, 5 s without one end it. A camera that sends a constant bit "
-            "rate shows little this way: its `samples` have a flat `other_bytes`.",
+            *motion_rule_text(),
             "**Sound** is active 12 dB above the room's own level (`base_dbfs`) and above -50 dBFS.",
             "**lost** says why the connection went, once however many attempts fail; **back** how long it was gone.",
             "Nova's rule does not judge what moved (a person, a cat, the light): `look` shows it. The rule can be "
@@ -407,7 +489,9 @@ COMMANDS = {
             P("tiles", "int", "Stills on a sheet.", default=6, low=2, high=36),
             P("zoom", "region", "Only this region of the picture, cut out of the camera's pixels before anything is "
                               "made smaller: the way to read a number plate."),
-            P("width", "int", "Of the JPEG; never wider than the camera's pixels.", default=1280, low=16, high=8192),
+            P("width", "int", "Of the JPEG (of a sheet: the whole sheet); never wider than the camera's pixels it "
+                              "shows: a zoomed region 134 pixels wide gives a still 134 wide, the largest there is, "
+                              "whatever is asked.", default=1280, low=16, high=8192),
             P("o", "path", "Write the JPEG to this file (one camera).", cli="-o", http=False, suffixes=[".jpg", ".jpeg"]),
             P("dir", "path", "Write the JPEGs into this folder.", http=False),
             JSON,
@@ -1173,7 +1257,7 @@ WAY = """\
 4. `nova look ID --from WHEN --to WHEN --tiles N --width W --json`: a sheet of stills over an event's stretch,
    one JPEG. 50 ms to 2 s.
 5. `nova look ID --at WHEN --zoom rx,ry,rw,rh --json`: one still, a region in the camera's own pixels. 20 to
-   600 ms.
+   600 ms. For a motion event with a `region`: `--at` its `region_at` and `--zoom` its `region` show what moved.
 6. `nova clip ID --from WHEN --to WHEN --as keys --json`: video, made small. 0.2 to 1 s for five minutes;
    `--as copy` is exact and large, `--as video` full motion and slower.
 
@@ -1510,7 +1594,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                      '"2026-12-12 07:59:58.0"}], "columns": 2, '
                                                                      '"source_width": 640, "source_height": 360, '
                                                                      '"region": "0,0,1,1", "age_seconds": 2.0, '
-                                                                     '"decoded": 4, "ms": 11, "notes": []}\n',
+                                                                     '"decoded": 4, "ms": 12, "notes": []}\n',
                                                            'type': 'application/x-ndjson'},
  'GET /v1/cameras/gate/stream?from=-10s': {'status': 200, 'stdout': '', 'type': 'video/x-matroska'},
  'GET /v1/cameras/yard/clip?from=02:13:20&to=02:13:26': {'status': 404,
@@ -1531,22 +1615,26 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                               '1797040800.0, "time": "2026-12-12 02:00:00.0"}, '
                                                               '"to": {"t": 1797044400.0, "time": "2026-12-12 '
                                                               '03:00:00.0"}, "source": "files", "events": '
-                                                              '[{"kind": "motion", "state": "end", "t": '
-                                                              '1797041605.94, "time": "2026-12-12 02:13:25.9", '
-                                                              '"from": {"t": 1797041600.04, "time": "2026-12-12 '
-                                                              '02:13:20.0"}, "to": {"t": 1797041605.94, "time": '
-                                                              '"2026-12-12 02:13:25.9"}, "seconds": 5.9, "more": '
-                                                              'false, "notes": [], "base_bytes": 220, '
-                                                              '"peak_ratio": 12.3, "pictures": 60, "bytes": '
-                                                              '152790}, {"kind": "animal", "t": 1797041605.94, '
-                                                              '"time": "2026-12-12 02:13:25.9", "from": {"t": '
+                                                              '[{"kind": "animal", "t": 1797041605.94, "time": '
+                                                              '"2026-12-12 02:13:25.9", "from": {"t": '
                                                               '1797041600.04, "time": "2026-12-12 02:13:20.0"}, '
                                                               '"to": {"t": 1797041605.94, "time": "2026-12-12 '
                                                               '02:13:25.9"}, "region": "0.06,0.64,0.8,0.17", '
                                                               '"text": "fox, going to the back yard", "data": '
                                                               'null, "by": "assistant", "written": {"t": '
-                                                              '1797060600.0, "time": "2026-12-12 07:30:00.0"}}], '
-                                                              '"found": 2, "notes": [], "hint": null}\n',
+                                                              '1797060600.0, "time": "2026-12-12 07:30:00.0"}}, '
+                                                              '{"kind": "motion", "state": "end", "t": '
+                                                              '1797041606.0, "time": "2026-12-12 02:13:26.0", '
+                                                              '"from": {"t": 1797041600.044, "time": "2026-12-12 '
+                                                              '02:13:20.0"}, "to": {"t": 1797041606.0, "time": '
+                                                              '"2026-12-12 02:13:26.0"}, "seconds": 6.0, "more": '
+                                                              'false, "notes": [], "found_by": "both", '
+                                                              '"base_bytes": 222, "region": '
+                                                              '"0.0625,0.6667,0.25,0.1111", "region_at": {"t": '
+                                                              '1797041600.044, "time": "2026-12-12 02:13:20.0"}, '
+                                                              '"peak_ratio": 11.6, "pictures": 60, "bytes": '
+                                                              '145170, "key_pictures": 3}], "found": 2, "notes": '
+                                                              '[], "hint": null}\n',
                                                     'type': 'application/x-ndjson'},
  'GET /v1/events?camera=gate&wait=1': {'status': 504,
                                        'stdout': '{"ok": false, "camera": "gate", "error": "timeout", "message": '
@@ -1612,27 +1700,30 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                         '60, "decoded": 0, "codec": "h264", '
                                                                         '"encoder": null, "width": 640, "height": '
                                                                         '360, "source_width": 640, '
-                                                                        '"source_height": 360, "ms": 4, "notes": '
+                                                                        '"source_height": 360, "ms": 2, "notes": '
                                                                         '[], "hint": null}\n'},
  'events gate --from 02:00 --to 03:00 --json': {'exit': 0,
                                                 'stdout': '{"ok": true, "camera": "gate", "from": {"t": '
                                                           '1797040800.0, "time": "2026-12-12 02:00:00.0"}, "to": '
                                                           '{"t": 1797044400.0, "time": "2026-12-12 03:00:00.0"}, '
-                                                          '"source": "files", "events": [{"kind": "motion", '
-                                                          '"state": "end", "t": 1797041605.94, "time": "2026-12-12 '
-                                                          '02:13:25.9", "from": {"t": 1797041600.04, "time": '
-                                                          '"2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, '
-                                                          '"time": "2026-12-12 02:13:25.9"}, "seconds": 5.9, '
-                                                          '"more": false, "notes": [], "base_bytes": 220, '
-                                                          '"peak_ratio": 12.3, "pictures": 60, "bytes": 152790}, '
-                                                          '{"kind": "animal", "t": 1797041605.94, "time": '
-                                                          '"2026-12-12 02:13:25.9", "from": {"t": 1797041600.04, '
-                                                          '"time": "2026-12-12 02:13:20.0"}, "to": {"t": '
-                                                          '1797041605.94, "time": "2026-12-12 02:13:25.9"}, '
-                                                          '"region": "0.06,0.64,0.8,0.17", "text": "fox, going to '
-                                                          'the back yard", "data": null, "by": "assistant", '
-                                                          '"written": {"t": 1797060600.0, "time": "2026-12-12 '
-                                                          '07:30:00.0"}}], "found": 2, "notes": [], "hint": '
+                                                          '"source": "files", "events": [{"kind": "animal", "t": '
+                                                          '1797041605.94, "time": "2026-12-12 02:13:25.9", "from": '
+                                                          '{"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, '
+                                                          '"to": {"t": 1797041605.94, "time": "2026-12-12 '
+                                                          '02:13:25.9"}, "region": "0.06,0.64,0.8,0.17", "text": '
+                                                          '"fox, going to the back yard", "data": null, "by": '
+                                                          '"assistant", "written": {"t": 1797060600.0, "time": '
+                                                          '"2026-12-12 07:30:00.0"}}, {"kind": "motion", "state": '
+                                                          '"end", "t": 1797041606.0, "time": "2026-12-12 '
+                                                          '02:13:26.0", "from": {"t": 1797041600.044, "time": '
+                                                          '"2026-12-12 02:13:20.0"}, "to": {"t": 1797041606.0, '
+                                                          '"time": "2026-12-12 02:13:26.0"}, "seconds": 6.0, '
+                                                          '"more": false, "notes": [], "found_by": "both", '
+                                                          '"base_bytes": 222, "region": '
+                                                          '"0.0625,0.6667,0.25,0.1111", "region_at": {"t": '
+                                                          '1797041600.044, "time": "2026-12-12 02:13:20.0"}, '
+                                                          '"peak_ratio": 11.6, "pictures": 60, "bytes": 145170, '
+                                                          '"key_pictures": 3}], "found": 2, "notes": [], "hint": '
                                                           'null}\n'},
  'events yard --json': {'exit': 0,
                         'stdout': '{"ok": true, "camera": "yard", "from": {"t": 1797058800.0, "time": "2026-12-12 '
@@ -1655,7 +1746,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                   '1797062398.04, "time": "2026-12-12 '
                                                                   '07:59:58.0"}], "columns": 2, "source_width": '
                                                                   '640, "source_height": 360, "region": "0,0,1,1", '
-                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 8, '
+                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 9, '
                                                                   '"notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -1663,7 +1754,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                 '"bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, '
                                 '"time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, '
                                 '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, '
-                                '"ms": 8, "notes": []}\n'},
+                                '"ms": 7, "notes": []}\n'},
  'look porch --json': {'exit': 1,
                        'stdout': '{"ok": false, "camera": "porch", "error": "not_running", "message": "porch is '
                                  'not running (its owner starts it).", "hint": "nova cameras"}\n'},
@@ -1739,28 +1830,33 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                  '02:13:24.0"}, "source": "files", "samples": '
                                                                  '[{"t": 1797041598, "time": "2026-12-12 '
                                                                  '02:13:18.0", "pictures": 10, "key_bytes": 9000, '
-                                                                 '"other_bytes": 2046, "sound_dbfs": null}, {"t": '
-                                                                 '1797041599, "time": "2026-12-12 02:13:19.0", '
-                                                                 '"pictures": 10, "key_bytes": 0, "other_bytes": '
-                                                                 '2157, "sound_dbfs": null}, {"t": 1797041600, '
-                                                                 '"time": "2026-12-12 02:13:20.0", "pictures": 10, '
-                                                                 '"key_bytes": 0, "other_bytes": 25365, '
-                                                                 '"sound_dbfs": null}, {"t": 1797041601, "time": '
+                                                                 '"other_bytes": 2046, "sound_dbfs": null, '
+                                                                 '"changed_cells": 0}, {"t": 1797041599, "time": '
+                                                                 '"2026-12-12 02:13:19.0", "pictures": 10, '
+                                                                 '"key_bytes": 0, "other_bytes": 2157, '
+                                                                 '"sound_dbfs": null, "changed_cells": null}, '
+                                                                 '{"t": 1797041600, "time": "2026-12-12 '
+                                                                 '02:13:20.0", "pictures": 10, "key_bytes": 9000, '
+                                                                 '"other_bytes": 22965, "sound_dbfs": null, '
+                                                                 '"changed_cells": 3}, {"t": 1797041601, "time": '
                                                                  '"2026-12-12 02:13:21.0", "pictures": 10, '
                                                                  '"key_bytes": 0, "other_bytes": 25465, '
-                                                                 '"sound_dbfs": null}, {"t": 1797041602, "time": '
-                                                                 '"2026-12-12 02:13:22.0", "pictures": 10, '
-                                                                 '"key_bytes": 0, "other_bytes": 25565, '
-                                                                 '"sound_dbfs": null}, {"t": 1797041603, "time": '
+                                                                 '"sound_dbfs": null, "changed_cells": null}, '
+                                                                 '{"t": 1797041602, "time": "2026-12-12 '
+                                                                 '02:13:22.0", "pictures": 10, "key_bytes": 9000, '
+                                                                 '"other_bytes": 23025, "sound_dbfs": null, '
+                                                                 '"changed_cells": 3}, {"t": 1797041603, "time": '
                                                                  '"2026-12-12 02:13:23.0", "pictures": 10, '
                                                                  '"key_bytes": 0, "other_bytes": 25665, '
-                                                                 '"sound_dbfs": null}, {"t": 1797041604, "time": '
-                                                                 '"2026-12-12 02:13:24.0", "pictures": 10, '
-                                                                 '"key_bytes": 0, "other_bytes": 25465, '
-                                                                 '"sound_dbfs": null}], "notes": []}\n'},
+                                                                 '"sound_dbfs": null, "changed_cells": null}, '
+                                                                 '{"t": 1797041604, "time": "2026-12-12 '
+                                                                 '02:13:24.0", "pictures": 10, "key_bytes": 9000, '
+                                                                 '"other_bytes": 22785, "sound_dbfs": null, '
+                                                                 '"changed_cells": 3}], "notes": []}\n'},
  'samples yard --from 07:19:39 --to 07:19:42': {'exit': 0,
                                                 'stdout': 'yard  2026-12-12 07:19:39.0 to 07:19:42.0  4 s\n'
-                                                          'time        pictures  key bytes  other bytes    dBFS\n'
+                                                          'time        pictures  key bytes  other bytes    dBFS  '
+                                                          'cells\n'
                                                           '07:19:39.0        10          0         2078   -50.1\n'
                                                           '07:19:40.0        10       9000         2006   -20.3\n'
                                                           '07:19:41.0        10          0         2194   -20.3\n'

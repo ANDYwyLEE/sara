@@ -91,15 +91,18 @@ Objects inside replies:
 | `seconds` | number | end records, back | How long the event lasted; of `back`: how long the connection was gone. |
 | `more` | boolean | end records | true: cut at its longest (5 min) while it went on; a new event follows. |
 | `notes` | list of string | end records | Why it ended otherwise ("Nova stopped"); usually empty. |
-| `base_bytes` | integer | motion | The baseline: the median size of a picture that is not a key picture, over the last 5 min of still pictures. |
-| `peak_ratio` | number | motion end | The largest picture as a multiple of the baseline. |
-| `pictures` | integer | motion end | Active pictures in the event. |
+| `found_by` | string | motion | What found the motion: `sizes` (the pictures' sizes), `pictures` (the key pictures compared) or `both` (the two at the same time). In a begin record: what began it. |
+| `base_bytes` | integer or null | motion | The baseline of the sizes: the median of each second's mean size of a picture that is not a key picture, over the last 90 s that were not active; null while it is learned. |
+| `peak_ratio` | number or null | motion end | The largest second's mean size as a multiple of the baseline; null where the sizes found nothing. |
+| `pictures` | integer | motion end | Pictures in the seconds the sizes found active (0 where the sizes found none: what the key pictures found is in `key_pictures`). |
 | `bytes` | integer | motion end | Their bytes. |
+| `key_pictures` | integer | motion end | Key pictures the comparison found active (0 where it found none). |
 | `base_dbfs` | number | sound | The room's own level: the median of each second's loudest sound frame over the last 5 min. |
 | `peak_dbfs` | number | sound end | The loudest sound frame. |
 | `sound_frames` | integer | sound end | Active sound frames in the event. |
 | `reason` | string | lost | Why the connection went, as the camera's log says it. |
-| `region` | string or null | notes | Where in the picture, rx,ry,rw,rh, as its writer said; null where it said none. |
+| `region` | string or null | motion, notes | Where in the picture, rx,ry,rw,rh, as `look --zoom` takes it. Of motion: the rectangle around the cells that changed from the key picture before to the key picture of `region_at`: it holds the thing as that key picture shows it, and where it was 1 to 4 s before, in cells of a sixteenth of the picture's width and a ninth of its height, so the thing fills only part of it. In an end record the smallest of the event's: `look --at` its `region_at` `--zoom` it, then zoom into the part of that still where the thing is for less around it. null where the sizes alone found it. Of a note: as its writer said; null where it said none. |
+| `region_at` | moment or null | motion | The moment of the key picture `region` was found in; null with no region. |
 | `text` | string or null | notes | Its writer's text (a plate, a label), as written; null without. |
 | `data` | object or null | notes | Its writer's JSON object, as written; null without. |
 | `by` | string | notes | Who wrote it, in its writer's word. |
@@ -115,6 +118,7 @@ Objects inside replies:
 | `key_bytes` | integer | Bytes of the key pictures among them. |
 | `other_bytes` | integer | Bytes of the others: what changed, the number motion is found in. |
 | `sound_dbfs` | number or null | The loudest sound frame of that second; null without sound. |
+| `changed_cells` | integer or null | Of the 144 cells (16x9) of the key picture of that second, how many changed against the key picture before: the number motion by pictures is found in. null where no key picture was compared (most seconds; and where key pictures are not decoded). |
 
 ## A way of working, cheapest first
 
@@ -127,7 +131,7 @@ Objects inside replies:
 4. `nova look ID --from WHEN --to WHEN --tiles N --width W --json`: a sheet of stills over an event's stretch,
    one JPEG. 50 ms to 2 s.
 5. `nova look ID --at WHEN --zoom rx,ry,rw,rh --json`: one still, a region in the camera's own pixels. 20 to
-   600 ms.
+   600 ms. For a motion event with a `region`: `--at` its `region_at` and `--zoom` its `region` show what moved.
 6. `nova clip ID --from WHEN --to WHEN --as keys --json`: video, made small. 0.2 to 1 s for five minutes;
    `--as copy` is exact and large, `--as video` full motion and slower.
 
@@ -234,7 +238,8 @@ Give `--wait` or `--follow`, not both. `--from` comes before `--to`.
 
 **Errors:** `unknown_camera`, `bad_parameter`, `not_recorded`, `timeout`.
 
-- **Motion** is found in the size of the pictures, no picture is decoded: a picture that is not a key picture is active above 3 times the baseline (`base_bytes`) and 400 bytes above it; two active pictures within a second begin an event, 5 s without one end it. A camera that sends a constant bit rate shows little this way: its `samples` have a flat `other_bytes`.
+- **Motion** is found two ways, and one thing that moved is one event. **By sizes** (no picture is decoded): each second's mean size of the pictures that are not key pictures, from `samples`: `other_bytes` / (`pictures`, less one where `key_bytes` is not 0), over 5 pictures at least (a slower camera adds the seconds before), is active above 2 times the baseline (`base_bytes`: the median of the last 90 s that were not active) and 300 bytes above it. 20 seconds in a row, the last of them active, whose means stay within 1.5 times of each other are a new level (the light went on), not motion: an event ends where they began, and they become the baseline. **By pictures**: every key picture is made 64x36 grey and compared with the one before, after a change of the whole picture's brightness is taken out; of its 16x9 = 144 cells, those that differ by 6 levels of 255 on average changed (more in a noisy picture: 8 times the median cell; and 0.1 times the change of the whole picture's mean level) (`changed_cells` of `samples`). 1 to 72 changed cells are active; more than 72 (half the picture) are the light or the camera's switch to night, not motion. An event begins at the first active second or key picture and ends 5 s after the last (by pictures: 1.5 key picture intervals when that is longer); `found_by` says which signal found it, `region` where it was (around the changed cells, at the key picture of `region_at`). A cell that changes at most key pictures (a clock written into the picture, a screen, leaves in the wind) is left out until it is still again.
+- What each can see: **sizes** see anything that changes many pictures in a row, also something that passes between two key pictures, but nothing at a camera that sends a constant bit rate (a flat `other_bytes`), and they say not where. **Pictures** see where (`region`, for `look --zoom`) also at a constant bit rate, but only what differs from one key picture to the next (one every 1 to 4 s: something that comes and goes between two is missed, and something that stops moving is no longer seen), not a thing smaller than about a cell, and not what moves over more than half the picture. An event with `found_by` `sizes` and no `region`: look at the whole picture. Where `changed_cells` is null in every second, key pictures are not compared (the owner set NOVA_MOTION_PICTURES=0, or no decoder on the CPU takes the camera's codec): motion is then found by sizes alone.
 - **Sound** is active 12 dB above the room's own level (`base_dbfs`) and above -50 dBFS.
 - **lost** says why the connection went, once however many attempts fail; **back** how long it was gone.
 - Nova's rule does not judge what moved (a person, a cat, the light): `look` shows it. The rule can be redone from `samples`.
@@ -245,7 +250,7 @@ What happened at the gate between 2 and 3 at night.
 
 ```
 $ nova events gate --from 02:00 --to 03:00 --json
-{"ok": true, "camera": "gate", "from": {"t": 1797040800.0, "time": "2026-12-12 02:00:00.0"}, "to": {"t": 1797044400.0, "time": "2026-12-12 03:00:00.0"}, "source": "files", "events": [{"kind": "motion", "state": "end", "t": 1797041605.94, "time": "2026-12-12 02:13:25.9", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "seconds": 5.9, "more": false, "notes": [], "base_bytes": 220, "peak_ratio": 12.3, "pictures": 60, "bytes": 152790}, {"kind": "animal", "t": 1797041605.94, "time": "2026-12-12 02:13:25.9", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "region": "0.06,0.64,0.8,0.17", "text": "fox, going to the back yard", "data": null, "by": "assistant", "written": {"t": 1797060600.0, "time": "2026-12-12 07:30:00.0"}}], "found": 2, "notes": [], "hint": null}
+{"ok": true, "camera": "gate", "from": {"t": 1797040800.0, "time": "2026-12-12 02:00:00.0"}, "to": {"t": 1797044400.0, "time": "2026-12-12 03:00:00.0"}, "source": "files", "events": [{"kind": "animal", "t": 1797041605.94, "time": "2026-12-12 02:13:25.9", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "region": "0.06,0.64,0.8,0.17", "text": "fox, going to the back yard", "data": null, "by": "assistant", "written": {"t": 1797060600.0, "time": "2026-12-12 07:30:00.0"}}, {"kind": "motion", "state": "end", "t": 1797041606.0, "time": "2026-12-12 02:13:26.0", "from": {"t": 1797041600.044, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041606.0, "time": "2026-12-12 02:13:26.0"}, "seconds": 6.0, "more": false, "notes": [], "found_by": "both", "base_bytes": 222, "region": "0.0625,0.6667,0.25,0.1111", "region_at": {"t": 1797041600.044, "time": "2026-12-12 02:13:20.0"}, "peak_ratio": 11.6, "pictures": 60, "bytes": 145170, "key_pictures": 3}], "found": 2, "notes": [], "hint": null}
 ```
 
 The last hour of a camera that writes no files: from its memory.
@@ -292,7 +297,7 @@ The seconds around the gate's motion event.
 
 ```
 $ nova samples gate --from 02:13:18 --to 02:13:24 --json
-{"ok": true, "camera": "gate", "from": {"t": 1797041598.0, "time": "2026-12-12 02:13:18.0"}, "to": {"t": 1797041604.0, "time": "2026-12-12 02:13:24.0"}, "source": "files", "samples": [{"t": 1797041598, "time": "2026-12-12 02:13:18.0", "pictures": 10, "key_bytes": 9000, "other_bytes": 2046, "sound_dbfs": null}, {"t": 1797041599, "time": "2026-12-12 02:13:19.0", "pictures": 10, "key_bytes": 0, "other_bytes": 2157, "sound_dbfs": null}, {"t": 1797041600, "time": "2026-12-12 02:13:20.0", "pictures": 10, "key_bytes": 0, "other_bytes": 25365, "sound_dbfs": null}, {"t": 1797041601, "time": "2026-12-12 02:13:21.0", "pictures": 10, "key_bytes": 0, "other_bytes": 25465, "sound_dbfs": null}, {"t": 1797041602, "time": "2026-12-12 02:13:22.0", "pictures": 10, "key_bytes": 0, "other_bytes": 25565, "sound_dbfs": null}, {"t": 1797041603, "time": "2026-12-12 02:13:23.0", "pictures": 10, "key_bytes": 0, "other_bytes": 25665, "sound_dbfs": null}, {"t": 1797041604, "time": "2026-12-12 02:13:24.0", "pictures": 10, "key_bytes": 0, "other_bytes": 25465, "sound_dbfs": null}], "notes": []}
+{"ok": true, "camera": "gate", "from": {"t": 1797041598.0, "time": "2026-12-12 02:13:18.0"}, "to": {"t": 1797041604.0, "time": "2026-12-12 02:13:24.0"}, "source": "files", "samples": [{"t": 1797041598, "time": "2026-12-12 02:13:18.0", "pictures": 10, "key_bytes": 9000, "other_bytes": 2046, "sound_dbfs": null, "changed_cells": 0}, {"t": 1797041599, "time": "2026-12-12 02:13:19.0", "pictures": 10, "key_bytes": 0, "other_bytes": 2157, "sound_dbfs": null, "changed_cells": null}, {"t": 1797041600, "time": "2026-12-12 02:13:20.0", "pictures": 10, "key_bytes": 9000, "other_bytes": 22965, "sound_dbfs": null, "changed_cells": 3}, {"t": 1797041601, "time": "2026-12-12 02:13:21.0", "pictures": 10, "key_bytes": 0, "other_bytes": 25465, "sound_dbfs": null, "changed_cells": null}, {"t": 1797041602, "time": "2026-12-12 02:13:22.0", "pictures": 10, "key_bytes": 9000, "other_bytes": 23025, "sound_dbfs": null, "changed_cells": 3}, {"t": 1797041603, "time": "2026-12-12 02:13:23.0", "pictures": 10, "key_bytes": 0, "other_bytes": 25665, "sound_dbfs": null, "changed_cells": null}, {"t": 1797041604, "time": "2026-12-12 02:13:24.0", "pictures": 10, "key_bytes": 9000, "other_bytes": 22785, "sound_dbfs": null, "changed_cells": 3}], "notes": []}
 ```
 
 For a person: the yard's sound event, from memory.
@@ -300,7 +305,7 @@ For a person: the yard's sound event, from memory.
 ```
 $ nova samples yard --from 07:19:39 --to 07:19:42
 yard  2026-12-12 07:19:39.0 to 07:19:42.0  4 s
-time        pictures  key bytes  other bytes    dBFS
+time        pictures  key bytes  other bytes    dBFS  cells
 07:19:39.0        10          0         2078   -50.1
 07:19:40.0        10       9000         2006   -20.3
 07:19:41.0        10          0         2194   -20.3
@@ -325,7 +330,7 @@ Over HTTP: `GET /v1/cameras/{camera}/look`, the options as query parameters.
 | `--to` | WHEN | `now` | Where the sheet ends. |
 | `--tiles` | 2 to 36 | `6` | Stills on a sheet. |
 | `--zoom` | rx,ry,rw,rh |  | Only this region of the picture, cut out of the camera's pixels before anything is made smaller: the way to read a number plate. |
-| `--width` | 16 to 8192 | `1280` | Of the JPEG; never wider than the camera's pixels. |
+| `--width` | 16 to 8192 | `1280` | Of the JPEG (of a sheet: the whole sheet); never wider than the camera's pixels it shows: a zoomed region 134 pixels wide gives a still 134 wide, the largest there is, whatever is asked. |
 | `-o` | file |  | Write the JPEG to this file (one camera). (command line alone) |
 | `--dir` | folder |  | Write the JPEGs into this folder. (command line alone) |
 | `--json` |  |  | One JSON object a line, as the reply tables say; without it short lines for a person. (command line alone) |
@@ -364,14 +369,14 @@ A still of now.
 
 ```
 $ nova look gate --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 8, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 7, "notes": []}
 ```
 
 A sheet of the last minute.
 
 ```
 $ nova look gate --from -60s --tiles 4 --width 640 --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 8, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 9, "notes": []}
 ```
 
 A camera that does not run.
@@ -449,7 +454,7 @@ The gate's event of the night (its `from` and `to`): memory no longer holds it, 
 
 ```
 $ nova clip gate --from 1797041600.04 --to 1797041605.94 --json
-{"ok": true, "camera": "gate", "path": "/home/me/.cache/nova/clips/gate-20261212-080000-000-copy.mp4", "source": "files", "bytes": 13356, "as": "copy", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "seconds": 6.0, "pictures": 60, "decoded": 0, "codec": "h264", "encoder": null, "width": 640, "height": 360, "source_width": 640, "source_height": 360, "ms": 4, "notes": [], "hint": null}
+{"ok": true, "camera": "gate", "path": "/home/me/.cache/nova/clips/gate-20261212-080000-000-copy.mp4", "source": "files", "bytes": 13356, "as": "copy", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "seconds": 6.0, "pictures": 60, "decoded": 0, "codec": "h264", "encoder": null, "width": 640, "height": 360, "source_width": 640, "source_height": 360, "ms": 2, "notes": [], "hint": null}
 ```
 
 ## nova stream
@@ -632,14 +637,14 @@ owner gave (`http://127.0.0.1:8600` on the computer itself) and `$TOKEN` the tok
 
 ```
 $ curl -s -H "Authorization: Bearer $TOKEN" "$NOVA/v1/events?camera=gate&from=02:00&to=03:00"
-{"ok": true, "camera": "gate", "from": {"t": 1797040800.0, "time": "2026-12-12 02:00:00.0"}, "to": {"t": 1797044400.0, "time": "2026-12-12 03:00:00.0"}, "source": "files", "events": [{"kind": "motion", "state": "end", "t": 1797041605.94, "time": "2026-12-12 02:13:25.9", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "seconds": 5.9, "more": false, "notes": [], "base_bytes": 220, "peak_ratio": 12.3, "pictures": 60, "bytes": 152790}, {"kind": "animal", "t": 1797041605.94, "time": "2026-12-12 02:13:25.9", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "region": "0.06,0.64,0.8,0.17", "text": "fox, going to the back yard", "data": null, "by": "assistant", "written": {"t": 1797060600.0, "time": "2026-12-12 07:30:00.0"}}], "found": 2, "notes": [], "hint": null}
+{"ok": true, "camera": "gate", "from": {"t": 1797040800.0, "time": "2026-12-12 02:00:00.0"}, "to": {"t": 1797044400.0, "time": "2026-12-12 03:00:00.0"}, "source": "files", "events": [{"kind": "animal", "t": 1797041605.94, "time": "2026-12-12 02:13:25.9", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "region": "0.06,0.64,0.8,0.17", "text": "fox, going to the back yard", "data": null, "by": "assistant", "written": {"t": 1797060600.0, "time": "2026-12-12 07:30:00.0"}}, {"kind": "motion", "state": "end", "t": 1797041606.0, "time": "2026-12-12 02:13:26.0", "from": {"t": 1797041600.044, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041606.0, "time": "2026-12-12 02:13:26.0"}, "seconds": 6.0, "more": false, "notes": [], "found_by": "both", "base_bytes": 222, "region": "0.0625,0.6667,0.25,0.1111", "region_at": {"t": 1797041600.044, "time": "2026-12-12 02:13:20.0"}, "peak_ratio": 11.6, "pictures": 60, "bytes": 145170, "key_pictures": 3}], "found": 2, "notes": [], "hint": null}
 ```
 
 A sheet of the last minute: its `url` is the JPEG.
 
 ```
 $ curl -s -H "Authorization: Bearer $TOKEN" "$NOVA/v1/cameras/gate/look?from=-60s&tiles=4&width=640"
-{"ok": true, "camera": "gate", "url": "/v1/files/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 11, "notes": []}
+{"ok": true, "camera": "gate", "url": "/v1/files/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 12, "notes": []}
 ```
 
 The JPEG itself, with the same token.

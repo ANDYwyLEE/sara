@@ -1,0 +1,340 @@
+"""keypictures.py: motion by pictures, each key picture made small and compared with the one before.  Pictures made
+up here (a still scene, a block that moves, the light, a sensor's noise); no camera."""
+import io
+import threading
+import time
+from fractions import Fraction
+
+import av
+import numpy as np
+import pytest
+
+import activity
+import api
+import keypictures as kp
+
+H, W = 360, 640
+_yy, _xx = np.mgrid[0:H, 0:W]
+SCENE = (100 + 60 * np.sin(_xx / 30.0) * np.cos(_yy / 23.0) + 40 * ((_xx // 80 + _yy // 60) % 2)).clip(0, 255)
+BLOCK = 34                                      # pixels: smaller than a cell (40 x 40 of this picture)
+
+
+def picture(grey):
+    rgb = np.repeat(np.clip(grey, 0, 255).astype(np.uint8)[:, :, None], 3, axis=2)
+    return av.VideoFrame.from_ndarray(rgb, format="rgb24").reformat(format="yuv420p")
+
+
+def with_block(scene, x, y=180, v=235.0):
+    s = scene.copy()
+    s[y:y + BLOCK, x:x + BLOCK] = v
+    return s
+
+
+def grain(scene, sd, seed):
+    return scene + np.random.default_rng(seed).normal(0, sd, scene.shape)
+
+
+def small(grey):
+    return kp.small(picture(grey))
+
+
+def inside(region, x, y, w=BLOCK, h=BLOCK):
+    rx, ry, rw, rh = region
+    return rx * W <= x and x + w <= (rx + rw) * W and ry * H <= y and y + h <= (ry + rh) * H
+
+
+# ---------------------------------------------------------------- the comparison
+
+def test_a_block_that_moved_is_found_where_it_was_and_where_it_is():
+    before = small(grain(with_block(SCENE, 100), 3, 1))
+    cells, region = kp.compare(before, small(grain(with_block(SCENE, 400), 3, 2)))
+    assert kp.active(cells) and inside(region, 100, 180) and inside(region, 400, 180)
+    assert region[2] * W < 420 and region[3] < 0.3              # and not much more than that
+
+
+def test_the_same_scene_with_a_sensor_s_grain_is_no_change():
+    for sd in (3, 12, 25):
+        assert kp.compare(small(grain(SCENE, sd, 1)), small(grain(SCENE, sd, 2))) == (0, None)
+
+
+@pytest.mark.parametrize("light", [
+    lambda s: s + 30,                                   # brighter
+    lambda s: s * 1.3,                                  # more exposure (and clipped where it is bright)
+    lambda s: 255 * (s / 255) ** 0.6,                   # another curve
+    lambda s: s + 120,                                  # much brighter: half the picture clipped
+    lambda s: 255 * (s / 255) ** 1.5 * 0.5 + 20,        # night: dark, flat
+    lambda s: (s - 40) * 0.6,                           # dusk
+], ids=["brighter", "exposure", "curve", "clipped", "night", "dusk"])
+def test_a_change_of_the_whole_picture_s_light_is_no_motion(light):
+    cells, _ = kp.compare(small(grain(SCENE, 3, 1)), small(grain(light(SCENE), 3, 2)))
+    assert not kp.active(cells) or cells == 0
+
+
+def test_a_block_is_found_while_the_light_changes_slowly():
+    """Dawn: every key picture a little brighter than the one before, and something moves."""
+    before = small(grain(with_block(SCENE, 100) * 0.8, 3, 1))
+    cells, region = kp.compare(before, small(grain(with_block(SCENE, 400) * 0.83, 3, 2)))
+    assert kp.active(cells) and inside(region, 400, 180)
+
+
+def test_more_than_half_the_cells_changed_is_not_active():
+    other = 255 - SCENE[::-1, ::-1] * 0.7 + 60 * np.sin(_yy / 7.0)      # the camera turned to something else
+    cells, _ = kp.compare(small(SCENE), small(other))
+    assert not kp.active(cells)     # (more than half, or none: every cell changed so much that none stands out)
+
+
+def test_a_lamp_that_lights_a_corner_is_said_as_motion_there():
+    """What the rule cannot tell: the light of one lamp is a local change (the manual says so)."""
+    lit = SCENE + np.where((_xx < 160) & (_yy < 120), 70, 0)
+    cells, region = kp.compare(small(SCENE), small(lit))
+    assert kp.active(cells) and region[0] == 0 and region[1] == 0
+
+
+def test_the_cell_level_comes_from_the_environment(monkeypatch):
+    monkeypatch.setenv("NOVA_MOTION_CELL_LEVEL", "200")
+    assert kp.compare(small(with_block(SCENE, 100)), small(with_block(SCENE, 400))) == (0, None)
+    monkeypatch.setenv("NOVA_MOTION_CELL_LEVEL", "much")
+    assert kp.cell_level() == api.PICTURE_CELL_LEVEL
+
+
+def test_off_with_the_environment(monkeypatch):
+    monkeypatch.setenv(api.PICTURES_ENV, "0")
+    assert not kp.enabled()
+    monkeypatch.setenv(api.PICTURES_ENV, "1")
+    assert kp.enabled()
+
+
+# ---------------------------------------------------------------- a camera's stream
+
+FPS, GOP = 10, 20
+
+
+def stream(seconds, block_at):
+    """H.264 of the scene at 10 a second, a key picture every 2 s: [(bytes, key)]; block_at(i) -> x of the block."""
+    out = []
+    with av.open(io.BytesIO(), "w", format="h264") as c:
+        s = c.add_stream("libx264", rate=FPS)
+        s.width, s.height, s.pix_fmt = W, H, "yuv420p"
+        s.codec_context.gop_size = GOP
+        s.codec_context.options = {"bf": "0", "preset": "ultrafast", "threads": "1", "sc_threshold": "0",
+                                   "keyint_min": str(GOP)}
+        for i in range(seconds * FPS):
+            f = picture(grain(with_block(SCENE, block_at(i)), 2, i))
+            f.pts = i
+            out += [(bytes(p), p.is_keyframe) for p in s.encode(f)]
+        out += [(bytes(p), p.is_keyframe) for p in s.encode()]
+    return out, b"".join(p for p, _ in out)
+
+
+def conn_of(data):
+    from recent import _Conn
+    with av.open(io.BytesIO(data), format="h264") as c:
+        return _Conn(c.streams.video[0])
+
+
+def wait_idle(k, timeout=10.0):
+    end = time.monotonic() + timeout
+    while (k._busy or k._item is not None) and time.monotonic() < end:
+        time.sleep(0.002)
+
+
+def test_a_moving_block_at_its_camera_is_an_event_whose_region_shows_it_in_a_still():
+    """The whole way an agent goes: `events` gives a motion event found by pictures with a region, and `look --zoom
+    REGION --at FROM` shows the block (the still is decoded here and the block's bright pixels counted)."""
+    from recent import Recent
+    t0 = 1_797_000_000.0
+
+    def block_at(i):                                    # still at x=60, moves 30-34 s to x=480, stays
+        s = i / FPS
+        return 60 if s < 30 else 480 if s >= 34 else int(60 + (s - 30) * 105)
+    packets, data = stream(60, block_at)
+    conn = conn_of(data)
+    clock = [t0]
+    act = activity.Activity(None, clock=lambda: clock[0])
+    rec = Recent(120.0, clock=lambda: clock[0])
+    with av.open(io.BytesIO(data), format="h264") as c:
+        rec.begin(c.streams.video[0])
+    k = kp.KeyPictures(act.pictures)
+    try:
+        for i, (pkt, key) in enumerate(packets):
+            t = clock[0] = t0 + i / FPS + 0.01
+            rec.add(pkt, key, t=t, pts=i, dts=i, dur=1, tb=Fraction(1, FPS))
+            act.video(len(pkt), key, t)
+            if key:
+                k.packet(pkt, conn, t)
+                wait_idle(k)
+        assert k.counts()["compared"] == 29 and k.skipped == 0
+    finally:
+        k.close()
+    motion = act.events(kinds=["motion"], ends=True)
+    assert len(motion) == 1 and motion[0]["state"] == "end"
+    ev = motion[0]
+    assert ev["found_by"] in ("pictures", "both") and ev["key_pictures"] >= 1
+    assert 30 <= ev["from"]["t"] - t0 <= 34.1
+    region = tuple(float(v) for v in ev["region"].split(","))
+    assert ev["region_at"]["t"] >= ev["from"]["t"]
+    x_then = block_at(round((ev["region_at"]["t"] - t0 - 0.01) * FPS))
+    assert inside(region, x_then, 180)                  # where it was at that moment
+    assert region[2] <= 0.6                             # not the whole way it went
+    jpeg, shown = rec.look(at=ev["region_at"]["t"], zoom=region)
+    with av.open(io.BytesIO(jpeg)) as c:
+        still = next(c.decode(video=0)).to_ndarray(format="rgb24")
+    # the block's pixels in the camera's picture, as many as the zoom keeps of them
+    sx, sy = still.shape[1] / (region[2] * W), still.shape[0] / (region[3] * H)
+    bright = (still.mean(axis=2) > 220).sum() / (sx * sy)
+    assert bright >= 0.8 * BLOCK * BLOCK
+    assert shown["region"] == ev["region"] or shown["region"] == api.region_text(region)
+
+
+def test_a_key_picture_that_comes_while_the_last_is_made_is_skipped_and_counted():
+    """The camera's thread never waits: one key picture at a time, the others skipped."""
+    packets, data = stream(6, lambda i: 60)
+    keys = [p for p, key in packets if key]
+    conn = conn_of(data)
+    gate = threading.Event()
+    seen = []
+    k = kp.KeyPictures(lambda t, cells, region: (seen.append(t), gate.wait(5)))
+    try:
+        k.packet(keys[0], conn, 1.0)                    # the first of the connection: nothing to compare with
+        wait_idle(k)
+        k.packet(keys[1], conn, 2.0)                    # compared: its verdict waits at the gate
+        time.sleep(0.2)
+        t0 = time.perf_counter()
+        k.packet(keys[2], conn, 3.0)                    # comes while the last is still busy
+        assert time.perf_counter() - t0 < 0.05 and k.skipped == 1
+        gate.set()
+        wait_idle(k)
+        assert seen == [2.0] and k.compared == 1
+    finally:
+        gate.set()
+        k.close()
+
+
+def test_a_new_connection_compares_from_its_second_key_picture_on():
+    packets, data = stream(6, lambda i: 60)
+    keys = [p for p, key in packets if key]
+    seen = []
+    a, b = conn_of(data), conn_of(data)
+    k = kp.KeyPictures(lambda t, cells, region: seen.append((t, cells)))
+    try:
+        for t, p, conn in [(1.0, keys[0], a), (2.0, keys[1], a), (3.0, keys[2], b), (4.0, keys[1], b)]:
+            k.packet(p, conn, t)
+            wait_idle(k)
+    finally:
+        k.close()
+    assert seen == [(2.0, 0), (4.0, 0)]
+
+
+def test_a_decoded_picture_is_used_and_one_that_cannot_be_read_falls_back_to_its_packet():
+    packets, data = stream(6, lambda i: 60 if i < 15 else 400)
+    keys = [p for p, key in packets if key]
+    conn = conn_of(data)
+    pictures = []
+    with av.open(io.BytesIO(data), format="h264") as c:
+        pictures = list(c.decode(video=0))[::GOP]      # (the key pictures)
+    seen = []
+    k = kp.KeyPictures(lambda t, cells, region: seen.append((t, cells)))
+
+    class Unreadable:                                   # a picture in a device's memory
+        def reformat(self, **kw):
+            raise ValueError("not in memory")
+    try:
+        k.frame(pictures[0], keys[0], conn, 1.0)
+        wait_idle(k)
+        k.frame(pictures[1], keys[1], conn, 2.0)
+        wait_idle(k)
+        assert k.decoders == 0 and k.frames_ok          # no decoder of its own was needed
+        k.frame(Unreadable(), keys[2], conn, 3.0)
+        wait_idle(k)
+        assert not k.frames_ok and k.decoders == 1
+    finally:
+        k.close()
+    assert [t for t, _ in seen] == [2.0, 3.0]
+
+
+def test_a_codec_without_a_decoder_on_the_cpu_is_not_compared(caplog):
+    class Conn:
+        codec, width, height, extradata, cam = "av1", 640, 360, b"", None
+    import logging
+    caplog.set_level(logging.INFO)
+    k = kp.KeyPictures(lambda *a: None)
+    try:
+        k.packet(b"\x00" * 100, Conn, 1.0)
+        wait_idle(k)
+        k.packet(b"\x00" * 100, Conn, 3.0)
+        wait_idle(k)
+    finally:
+        k.close()
+    assert k.compared == 0 and k.failed == 0 and caplog.text.count("not compared on this connection") == 1
+
+
+# ---------------------------------------------------------------- the camera's worker
+
+@pytest.fixture
+def app():
+    from PySide6.QtGui import QGuiApplication
+    return QGuiApplication.instance() or QGuiApplication([])
+
+
+def camera_file(folder, seconds=20):
+    """A camera as a file: the scene at 10 a second, a key picture every 2 s, the block moving at 12-16 s (the
+    first comparisons of a camera count no cell: OFTEN_START)."""
+    path = str(folder / "cam.ts")
+    with av.open(path, "w", format="mpegts") as c:
+        v = c.add_stream("libx264", rate=FPS)
+        v.width, v.height, v.pix_fmt = W, H, "yuv420p"
+        v.codec_context.gop_size = GOP
+        v.codec_context.options = {"bf": "0", "preset": "ultrafast", "sc_threshold": "0", "keyint_min": str(GOP)}
+        for i in range(seconds * FPS):
+            s = i / FPS
+            f = picture(with_block(SCENE, 60 if s < 12 else 480 if s >= 16 else int(60 + (s - 12) * 105)))
+            f.pts = i
+            c.mux(v.encode(f))
+        c.mux(v.encode())
+    return path
+
+
+@pytest.mark.parametrize("decoding", [False, True], ids=["packets kept only", "decoded anyway"])
+def test_the_worker_hands_its_key_pictures_over_whether_it_decodes_or_not(app, tmp_path, decoding):
+    from videoworker import VideoWorker
+    w = VideoWorker(str(tmp_path / "none.ts"), 30, False, None, True, None, recent=60)
+    w.kept_only = not decoding
+    got = []
+    w.activity = type("A", (), {"take": lambda self, p: None, "lost": lambda self, r: None,
+                                "pictures": lambda self, t, c, r: got.append(c)})()
+    k = w.key_pictures
+    offer = k._offer
+
+    def paced(item):                                    # a file comes faster than a camera: as a camera's would
+        wait_idle(k)
+        offer(item)
+    k._offer = paced
+    with av.open(camera_file(tmp_path)) as c:
+        w._stream_loop(c, "file")
+    wait_idle(k)
+    assert k.compared == 9 and k.skipped == 0 and any(got)
+    assert (k.decoders == 0) == decoding                 # decoded anyway: the camera's own pictures, no second decoder
+
+
+def test_off_the_worker_compares_nothing(app, tmp_path, monkeypatch):
+    from videoworker import VideoWorker
+    monkeypatch.setenv(api.PICTURES_ENV, "0")
+    w = VideoWorker(str(tmp_path / "none.ts"), 30, False, None, True, None, recent=60)
+    assert w.key_pictures is None
+    w.kept_only = True
+    w.activity = activity.Activity(None, clock=lambda: 0.0)
+    with av.open(camera_file(tmp_path)) as c:
+        w._stream_loop(c, "file")
+    assert all(s["changed_cells"] is None for s in w.activity.samples())
+
+
+def test_a_cell_that_changes_at_every_key_picture_is_left_out_until_it_is_still():
+    """A camera's clock written into the picture changes a cell at every key picture: it must not be one motion
+    event without end; something that moves elsewhere is found all the same."""
+    k = kp.KeyPictures(lambda *a: None)
+    k._often = np.full((kp.GY, kp.GX), kp.OFTEN_START)
+    clock = lambda n: SCENE + np.where((_xx > 560) & (_yy < 30), 120 * (n % 2), 0)     # noqa: E731
+    found = [k.judge(small(clock(n - 1)), small(clock(n)))[0] for n in range(1, 30)]
+    assert found == [0] * 29
+    cells, region = k.judge(small(with_block(clock(29), 100)), small(with_block(clock(30), 400)))
+    assert kp.active(cells) and inside(region, 400, 180) and region[0] + region[2] < 0.9

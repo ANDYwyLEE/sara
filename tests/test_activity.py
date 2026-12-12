@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 import activity
+import api
 from activity import Activity, Rule
 
 T0 = 1_797_000_000.0        # a moment of December 2026 (a whole minute), as time.time() counts
@@ -45,8 +46,8 @@ def clock():
 
 
 def fresh(folder=None, clock=None, **rule):
-    return Activity(folder, rule=Rule(**{"ratio": 3.0, "floor": 400, "quiet": 5.0, "max_s": 300.0, "margin": 12.0,
-                                         **rule}),
+    return Activity(folder, rule=Rule(**{"ratio": api.MOTION_RATIO, "floor": api.MOTION_FLOOR, "quiet": 5.0,
+                                         "max_s": 300.0, "margin": 12.0, "base_s": api.MOTION_BASE_S, **rule}),
                     clock=(lambda: clock[0]) if clock else (lambda: 0.0))     # (0: now is the last packet's time)
 
 
@@ -62,7 +63,7 @@ def test_a_second_counts_its_pictures_their_bytes_and_the_loudest_sound():
     a.video(140, False, T0 + 2.5)          # a second without anything between them
     s = {x["t"]: x for x in a.samples(T0, T0 + 2)}
     assert s[int(T0)] == {"t": int(T0), "time": activity.stamp(T0), "pictures": 3, "other_bytes": 280,
-                          "key_bytes": 20000, "sound_dbfs": -31.5}
+                          "key_bytes": 20000, "sound_dbfs": -31.5, "changed_cells": None}
     assert (s[int(T0) + 1]["pictures"], s[int(T0) + 1]["sound_dbfs"]) == (0, None)        # no sound: None, not a level
     assert s[int(T0) + 2]["other_bytes"] == 140 and len(s) == 3
 
@@ -79,7 +80,7 @@ def test_samples_are_written_one_line_a_minute_and_read_back_as_memory_has_them(
     assert files == [f"{day}.samples.jsonl"]               # no events
     lines = [json.loads(x) for x in open(folder / files[0])]
     assert [x["t"] for x in lines] == [T0, T0 + 60, T0 + 120]
-    assert all(len(x[k]) == 60 for x in lines for k in ("n", "b", "k", "a"))
+    assert all(len(x[k]) == 60 for x in lines for k in ("n", "b", "k", "a", "c"))
     assert lines[1]["a"][1] == -45.0 and lines[0]["a"][0] is None and sum(lines[0]["n"]) == 600
     assert activity.read_samples(str(folder), T0, T0 + 179) == a.samples(T0, T0 + 179)
     if os.name != "nt":
@@ -119,7 +120,7 @@ def test_memory_holds_the_last_hour():
     assert held[0]["t"] >= T0 + 69 * 60 - activity.HOUR_S - 60 and held[-1]["t"] == T0 + 69 * 60
 
 
-# ---------------------------------------------------------------- motion
+# ---------------------------------------------------------------- motion by sizes
 
 def test_a_still_scene_makes_no_event_and_a_moving_one_makes_one_with_its_begin_and_end():
     a = fresh()
@@ -130,41 +131,65 @@ def test_a_still_scene_makes_no_event_and_a_moving_one_makes_one_with_its_begin_
     recs = a.events()
     assert kinds(recs) == [("motion", "begin"), ("motion", "end")]
     begin, done = recs
-    assert begin["t"] == pytest.approx(t, abs=1e-3) and 100 <= begin["base_bytes"] <= 160 and begin["from"]["t"] == begin["t"]
-    assert done["from"]["t"] == begin["t"] and done["to"]["t"] == done["t"] and done["t"] == pytest.approx(end - 0.1, abs=1e-3)
-    assert done["pictures"] == 40 and done["bytes"] == 40 * 3000
+    assert begin["t"] == t and 100 <= begin["base_bytes"] <= 160 and begin["from"]["t"] == begin["t"]
+    assert begin["found_by"] == "sizes" and begin["region"] is None
+    assert done["from"]["t"] == begin["t"] and done["to"]["t"] == done["t"] == end   # the end of its last second
+    assert done["pictures"] == 40 and done["bytes"] == 40 * 3000 and done["key_pictures"] == 0
     assert done["peak_ratio"] == pytest.approx(3000 / done["base_bytes"], abs=0.1)
-    assert done["seconds"] == pytest.approx(3.9, abs=0.05) and done["more"] is False
+    assert done["seconds"] == 4.0 and done["more"] is False and done["found_by"] == "sizes" and done["region"] is None
 
 
 def test_an_event_ends_after_the_quiet_time_and_not_before():
     a = fresh()
     t = still_scene(a, 60)
     t = moving(a, t, 1.0)
-    t = still_scene(a, 4.5, start=t, seed=2)                # quieter than QUIET_S: the same event
+    t = still_scene(a, 4.0, start=t, seed=2)                # quieter than QUIET_S: the same event
     t = moving(a, t, 1.0)
-    still_scene(a, 6, start=t, seed=3)
+    still_scene(a, 7, start=t, seed=3)
     assert kinds(a.events()) == [("motion", "begin"), ("motion", "end")]
     assert a.events()[-1]["pictures"] == 20
 
 
-def test_one_large_picture_is_no_event_two_within_a_second_are():
+def test_the_rule_reads_a_second_s_mean_so_a_camera_s_rhythm_of_sizes_is_no_motion():
+    """A camera of the user's at 20 a second sends 1.6 kB, 4.9 kB, ... and every 20th picture 7 to 24 kB (not a key
+    picture): WP1's rule, which read single pictures, called 2100 s of 2400 motion.  Each second's mean is flat."""
     a = fresh()
-    t = still_scene(a, 60)
-    a.video(5000, False, t)                                # a hiccup of the encoder
-    t = still_scene(a, 3, start=t + 0.1, seed=2)
+    r = random.Random(3)
+    for i in range(20 * 600):                               # ten minutes
+        big = i % 20 == 19
+        size = r.randint(7000, 24000) if big else (1600 if i % 2 else 4900) + r.randint(-200, 200)
+        a.video(30000 if i % 40 == 0 else size, i % 40 == 0, T0 + i / 20)
     assert a.events() == []
-    a.video(5000, False, t)
-    a.video(5000, False, t + 0.9)
-    assert kinds(a.events()) == [("motion", "begin")]
 
 
-def test_no_event_before_the_baseline_has_its_pictures():
+def test_one_large_picture_in_a_quiet_room_is_an_event_of_its_second():
+    """A quiet room's events of the user's were one or two large pictures (a restaurant at 135 B a picture: the mean
+    of that second 465 B); FLOOR is low enough for them, a hiccup of a few hundred bytes is not."""
+    a = fresh()
+    t = still_scene(a, 60, small=(120, 150))
+    a.video(600, False, t + 0.05)                          # a few hundred bytes more: the mean +45 B
+    t = still_scene(a, 10, start=t + 0.1, small=(120, 150), seed=2)
+    assert a.events() == []
+    a.video(3500, False, t + 0.05)                         # 3.5 kB: that second's mean 460 B
+    still_scene(a, 10, start=t + 0.1, small=(120, 150), seed=3)
+    recs = a.events()
+    assert kinds(recs) == [("motion", "begin"), ("motion", "end")] and recs[1]["seconds"] == 1.0
+
+
+def test_no_event_before_the_baseline_has_its_seconds():
     """A camera that starts with motion has no baseline yet: what moves then is learned as the picture."""
     a = fresh()
-    moving(a, T0, (activity.LEARN_N - 1) / FPS, size=4000)
-    a.video(100, False, T0 + 5)
+    moving(a, T0, api.MOTION_LEARN_S - 4, size=4000)
+    moving(a, T0 + api.MOTION_LEARN_S - 4, 3, size=9000)   # the 27th to 29th second: still learning
+    a.video(4000, False, T0 + api.MOTION_LEARN_S)
     assert a.events() == []
+
+
+def test_a_slow_camera_s_mean_reaches_back_for_its_pictures():
+    """At 2 pictures a second one second is too few for a mean: seconds before are added up to MOTION_PICTURES."""
+    assert activity.second_mean([(2, 0, 200)]) is None
+    assert activity.second_mean([(2, 0, 200), (2, 0, 200), (2, 5000, 100)]) == 100.0     # 5 pictures, 500 B
+    assert activity.second_mean([(10, 9000, 900)]) == 100.0                             # the key picture is not one
 
 
 def test_key_pictures_are_never_active():
@@ -174,7 +199,7 @@ def test_key_pictures_are_never_active():
 
 
 def test_a_camera_whose_packets_come_in_bursts_does_not_look_active():
-    """frontdesk sends its pictures in bursts: sizes are per picture, so a burst is not a large picture."""
+    """frontdesk sends its pictures in bursts: the mean is per picture, so a burst is not a large picture."""
     a = fresh()
     r = random.Random(4)
     for s in range(120):
@@ -187,35 +212,134 @@ def test_a_few_hundred_bytes_more_on_a_tiny_baseline_is_no_event():
     """Three times 130 bytes is no movement: an event needs FLOOR bytes above the baseline too."""
     a = fresh()
     t = still_scene(a, 60)
-    moving(a, t, 3.0, size=480)                            # 3.7 times the baseline, 350 bytes above it
+    moving(a, t, 3.0, size=400)                            # 3 times the baseline, 270 bytes above it
     assert a.events() == []
     b = fresh(floor=0)
     t = still_scene(b, 60)
-    moving(b, t, 3.0, size=480)
+    moving(b, t, 3.0, size=400)
     assert kinds(b.events()) == [("motion", "begin")]
 
 
-def test_a_change_that_stays_is_cut_at_the_longest_and_then_learned():
-    """The light goes on and stays: the event is cut at max_s with "more", the baseline is learned anew
-    from the last minute, and the picture as it is now makes no event."""
-    a = fresh(max_s=60.0)
-    t = still_scene(a, 60)
-    t = still_scene(a, 200, start=t, small=(2500, 3500), seed=5)    # every picture now 3 kB
+def test_a_dawn_that_raises_the_sizes_a_hundredfold_in_twenty_minutes_is_no_motion():
+    """A gate camera of the user's sent 120 B a picture in the dark and 37 kB once it was light, rising over some
+    twenty minutes: a median of 5 min followed too slowly (20 events in 40 min); one of 90 s follows."""
+    a = fresh()
+    r = random.Random(5)
+    fps, minutes = 25, 30
+    for i in range(fps * 60 * minutes):
+        t = T0 + i / fps
+        level = 120 * 300 ** min(1.0, max(0.0, (i / fps - 300) / 1200))        # 120 B to 36 kB from minute 5 to 25
+        a.video(int(level * 4) if i % 50 == 0 else int(level * r.uniform(0.85, 1.15)), i % 50 == 0, t)
+    assert a.events() == []
+
+
+def test_a_level_that_stays_ends_the_event_where_it_began_and_becomes_the_baseline():
+    """The light goes on and stays (an empty front desk of the user's went from 220 to 580 B a picture): the event
+    ends where the level began, not at the longest, and the new level makes no event."""
+    a = fresh()
+    t = still_scene(a, 60, small=(200, 240))
+    t = moving(a, t, 10.0, size=5000)                       # someone switches the light on and goes
+    t2 = still_scene(a, 120, start=t, small=(560, 600), seed=5)
     recs = a.events()
     assert kinds(recs) == [("motion", "begin"), ("motion", "end")]
-    assert recs[1]["more"] is True and recs[1]["seconds"] == pytest.approx(60, abs=0.2)
-    assert a._base > 2000                                  # the picture as it is now
+    assert recs[1]["more"] is False and recs[1]["t"] == pytest.approx(t + 1, abs=1.01)
+    assert a._sizes.base > 500                              # the picture as it is now
+    moving(a, t2, 2.0, size=5000)
+    assert kinds(a.events())[-1] == ("motion", "begin")     # and motion on it is found again
+
+
+def test_a_change_that_stays_and_moves_is_cut_at_the_longest_and_then_learned():
+    """The picture changes for good and goes on changing (a camera turned to the street): the event is cut at
+    max_s with "more", the baseline is learned anew from the last minute."""
+    a = fresh(max_s=60.0)
+    t = still_scene(a, 60)
+    for i in range(200 * FPS):                              # 1.5 to 6 kB a picture, never level for long
+        a.video(1500 * (1 + (i // FPS) % 4), False, t + i / FPS)
+    recs = a.events()
+    assert kinds(recs)[:2] == [("motion", "begin"), ("motion", "end")]
+    assert recs[1]["more"] is True and recs[1]["seconds"] == pytest.approx(60, abs=1.01)
+    assert a._sizes.base > 2000
 
 
 def test_the_rule_s_constants_come_from_the_environment(monkeypatch):
     for k, v in {"NOVA_MOTION_RATIO": "4", "NOVA_MOTION_FLOOR": "900", "NOVA_QUIET_S": "8", "NOVA_EVENT_MAX_S": "120",
-                 "NOVA_SOUND_DB": "20"}.items():
+                 "NOVA_SOUND_DB": "20", "NOVA_MOTION_BASE_S": "60"}.items():
         monkeypatch.setenv(k, v)
     r = Rule()
-    assert (r.ratio, r.floor, r.quiet, r.max_s, r.margin) == (4.0, 900.0, 8.0, 120.0, 20.0)
+    assert (r.ratio, r.floor, r.quiet, r.max_s, r.margin, r.base_s) == (4.0, 900.0, 8.0, 120.0, 20.0, 60.0)
     monkeypatch.setenv("NOVA_MOTION_RATIO", "lots")
     monkeypatch.setenv("NOVA_QUIET_S", "0")                # below what makes sense: the default
-    assert Rule().ratio == activity.RATIO and Rule().quiet == activity.QUIET_S
+    assert Rule().ratio == api.MOTION_RATIO and Rule().quiet == api.MOTION_QUIET_S
+
+
+# ---------------------------------------------------------------- motion by pictures (keypictures.py hands them in)
+
+def with_key_pictures(a, start, seconds, verdicts=None, seed=1):
+    """A still scene whose key pictures (one every 2 s) keypictures.py compared: `verdicts` {seconds after start:
+    (cells, region)}, every other key picture unchanged.  Its verdict comes 10 ms after the key picture."""
+    verdicts = verdicts or {}
+    for k in range(int(seconds // 2)):
+        t = start + 2 * k
+        still_scene(a, 0.05, start=t, seed=seed + k)
+        cells, region = verdicts.get(2 * k, (0, None))
+        a.pictures(t + 0.01, cells, region)
+        still_scene(a, 1.95, start=t + 0.05, seed=seed + k + 100)
+    return start + 2 * (seconds // 2)
+
+
+def test_a_change_in_the_key_pictures_alone_is_motion_with_its_region():
+    """A camera at its bit rate's ceiling: sizes flat, the key pictures show something move."""
+    a = fresh()
+    t = with_key_pictures(a, T0, 60)
+    with_key_pictures(a, t, 30, {10: (3, (0.25, 0.5, 0.125, 0.111)), 12: (2, (0.5, 0.5, 0.0625, 0.111))})
+    recs = a.events()
+    assert kinds(recs) == [("motion", "begin"), ("motion", "end")]
+    begin, done = recs
+    assert begin["found_by"] == "pictures" and begin["region"] == "0.25,0.5,0.125,0.111"
+    assert begin["t"] == pytest.approx(t + 10.01)
+    assert done["found_by"] == "pictures" and done["key_pictures"] == 2 and done["pictures"] == 0
+    assert done["region"] == "0.5,0.5,0.0625,0.111" and done["peak_ratio"] is None     # the tightest view
+    assert done["region_at"]["t"] == pytest.approx(t + 12.01, abs=1e-3) and begin["region_at"] == begin["from"]
+    assert done["to"]["t"] == pytest.approx(t + 12.01, abs=1e-3)
+    secs = {s["t"]: s["changed_cells"] for s in a.samples(t + 9, t + 13)}
+    assert secs[int(t + 10)] == 3 and secs[int(t + 11)] is None and secs[int(t + 12)] == 2 and secs[int(t + 9)] is None
+    assert secs[int(t + 8)] == 0 if int(t + 8) in secs else True
+
+
+def test_more_than_half_the_cells_is_the_light_and_no_motion():
+    a = fresh()
+    t = still_scene(a, 60)
+    with_key_pictures(a, t, 20, {4: (api.PICTURE_CELLS_WHOLE + 1, (0.0, 0.0, 1.0, 1.0))})
+    assert a.events() == [] and a.samples(t + 4, t + 4)[0]["changed_cells"] == api.PICTURE_CELLS_WHOLE + 1
+
+
+def test_sizes_and_pictures_at_the_same_time_are_one_event_found_by_both():
+    """An agent reads one event for one thing that moved, not two."""
+    a = fresh()
+    t = still_scene(a, 60)
+    end = moving(a, t, 4.0)
+    a.pictures(t + 1.01, 4, (0.5, 0.25, 0.25, 0.222))      # (its verdict comes a little after the key picture)
+    still_scene(a, 20, start=end)
+    recs = a.events()
+    assert kinds(recs) == [("motion", "begin"), ("motion", "end")]
+    assert recs[0]["found_by"] == "sizes" and recs[1]["found_by"] == "both"
+    assert recs[1]["region"] == "0.5,0.25,0.25,0.222" and recs[1]["seconds"] == 4.0
+
+
+def test_a_long_key_picture_interval_keeps_a_pictures_event_open_between_them():
+    """A camera with a key picture every 8 s ("smart codec"): the event ends 1.5 intervals after the last."""
+    a = fresh()
+    r = random.Random(1)
+    for i in range(10 * 100):                               # 100 s at 10 a second, a key picture every 8 s
+        t = T0 + i / 10
+        key = i % 80 == 0
+        a.video(20000 if key else r.randint(100, 160), key, t)
+        if key and t >= T0 + 40:
+            changed = T0 + 48 <= t <= T0 + 64
+            a.pictures(t, 3 if changed else 0, (0.1, 0.1, 0.1, 0.1) if changed else None)
+    recs = a.events()
+    assert kinds(recs) == [("motion", "begin"), ("motion", "end")]
+    assert recs[1]["key_pictures"] == 3 and recs[1]["seconds"] == pytest.approx(16.0, abs=0.01)
 
 
 # ---------------------------------------------------------------- sound
@@ -307,7 +431,7 @@ def test_a_lost_connection_ends_the_motion_it_was_in_and_a_stop_ends_what_is_ope
     t = moving(a, t, 2.0)
     a.lost("the stream ended", t + 1)
     assert kinds(a.events()) == [("motion", "begin"), ("motion", "end"), ("lost", None)]
-    assert a.events()[1]["t"] == pytest.approx(t - 0.1, abs=1e-3)
+    assert a.events()[1]["t"] == t
     b = fresh()
     t = still_scene(b, 60)
     moving(b, t, 2.0)

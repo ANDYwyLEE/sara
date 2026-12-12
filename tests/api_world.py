@@ -130,13 +130,23 @@ def _still(a, start, seconds, seed=1):
     rnd = random.Random(seed)
     for i in range(int(seconds * FPS)):
         key = i % GOP == 0
-        a.video(9000 if key else rnd.randint(180, 260), key, start + i / FPS + 0.04)
+        t = start + i / FPS + 0.04
+        a.video(9000 if key else rnd.randint(180, 260), key, t)
+        if key:
+            a.pictures(t + 0.004, 0, None)                    # its key picture compared: nothing changed
     return start + seconds
 
 
 def _moving(a, start, seconds):
+    """Something crosses the lower part of the picture from left to right: large pictures, and the key pictures
+    find the cells it passed (keypictures.py's verdict, 4 ms after each)."""
     for i in range(int(seconds * FPS)):
-        a.video(2400 + (i * 37) % 300, False, start + i / FPS + 0.04)
+        key = i % GOP == 0
+        t = start + i / FPS + 0.04
+        a.video(9000 if key else 2400 + (i * 37) % 300, key, t)
+        if key:
+            x = 1 + 4 * (i // GOP)
+            a.pictures(t + 0.004, 3, (x / 16, 6 / 9, 4 / 16, 1 / 9))
     return start + seconds
 
 

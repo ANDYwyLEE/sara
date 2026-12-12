@@ -31,6 +31,7 @@ from dispframe import DisplayFrame, GL_DIRECT_FORMATS, rgba_lines
 from campacket import CamStream, CamPacket, FRAME, PACKET
 from recent import Recent
 from activity import Activity
+from keypictures import KeyPictures, enabled as key_pictures_enabled
 
 import av
 from av.codec.hwaccel import HWAccel, hwdevices_available
@@ -971,6 +972,10 @@ class VideoWorker(QThread):
         # what happened, written down as it happens: sizes of the packets, sound levels, the connection
         # (activity.py); on disk where NovaCore gives it a folder (--events).  None once it failed
         self.activity = Activity()
+        # motion by pictures: each key picture made small and compared with the one before, on a thread of its
+        # own (keypictures.py); None where NOVA_MOTION_PICTURES=0
+        self.key_pictures = KeyPictures(lambda t, cells, region: self._note("pictures", t, cells, region)) \
+            if key_pictures_enabled() else None
 
     def width(self): return self._size[0]
     def height(self): return self._size[1]
@@ -1067,6 +1072,8 @@ class VideoWorker(QThread):
                 self.clock.sleep(1000)
 
         self._note("close")
+        if self.key_pictures is not None:
+            self.key_pictures.close()
         logging.debug("[VideoWorker] loop finished")
 
     def stop(self) -> bool:
@@ -1658,6 +1665,14 @@ class VideoWorker(QThread):
         dec = _VideoDecode(self, video_stream)
         if self.recent is not None:
             self.recent.begin(video_stream)
+        kp, kp_conn, kp_wait = self.key_pictures, None, None   # kp_wait: (packet, time) of a key picture being decoded
+        if kp is not None:
+            try:
+                from recent import _Conn
+                kp_conn = _Conn(video_stream)
+            except Exception as e:      # a stream without a codec the build knows
+                logging.debug(f"[VideoWorker] key pictures are not compared on this connection: {_short_err(e)}")
+                kp = None
         # what the camera sends ("av1"), which is the decoder's name except where a library decodes it (libdav1d):
         # the name the writers choose an encoder by and a refused copy is remembered under (CamStream.codec)
         self.codec_name = codec_family(dec.base.codec)
@@ -1729,6 +1744,15 @@ class VideoWorker(QThread):
                         if t_key is not None:
                             self._gops.append(now - t_key)
                         t_key = now
+                        if kp is not None:
+                            # motion by pictures: the picture this camera decodes anyway where it does, else the
+                            # packet, to a thread of its own; neither waits (keypictures.py)
+                            if kp_wait is not None:         # the last never came out of the decoder
+                                kp.packet(kp_wait[0], kp_conn, kp_wait[1])
+                            kp_wait = (bytes(packet), time.time())
+                            if not (self._pictures_wanted(cam) and kp.frames_ok):
+                                kp.packet(kp_wait[0], kp_conn, kp_wait[1])
+                                kp_wait = None
                     early.take(packet, now)
                     self._keep(packet)
                     self._note("take", packet)
@@ -1802,6 +1826,9 @@ class VideoWorker(QThread):
                         direct = self.opengl and pix_fmt in GL_DIRECT_FORMATS
                         if dec.copies:
                             frame = self._read_once(frame, direct)
+                        if kp_wait is not None and frame.key_frame:
+                            kp.frame(frame, kp_wait[0], kp_conn, kp_wait[1])
+                            kp_wait = None
                         self._dispatch_av(FRAME, frame)
 
                         if self.headless: continue

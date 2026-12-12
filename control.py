@@ -261,6 +261,9 @@ class ControlServer(QObject):
         if act is not None:
             st["activity"] = act.summary()               # the last hour's events, and where they are written
             st["fps"] = act.fps()
+        kp = getattr(getattr(core, "vid_worker", None), "key_pictures", None)
+        if kp is not None:
+            st["key_pictures"] = kp.counts()             # motion by pictures: compared, skipped, its thread's time
         if self.view is not None:
             g = self.view.geometry()
             st["geometry"] = f"{g.x()},{g.y()},{g.width()},{g.height()}"

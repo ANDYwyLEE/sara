@@ -514,7 +514,10 @@ def test_events_s_line_for_each_kind_of_record():
               "to": moment(t + 9.4), "seconds": 9.4, "more": False, "notes": [], "peak_ratio": 8.2, "pictures": 61,
               "bytes": 140000, "base_bytes": 131}
     line = cams.event_line("gate", 5, motion, today)
-    assert line == f"gate   {stamp(t)[11:]}  motion 9.4 s, 61 pictures up to 8.2 times the usual 131 bytes"
+    assert line == f"gate   {stamp(t)[11:]}  motion 9.4 s, found by sizes, sizes up to 8.2 times the usual 131 bytes"
+    pictures = dict(motion, found_by="pictures", peak_ratio=None, pictures=0, region="0.25,0.4444,0.375,0.2222")
+    assert cams.event_line("gate", 4, pictures, today).endswith("motion 9.4 s, found by pictures, region "
+                                                                "0.25,0.4444,0.375,0.2222")
     assert cams.event_line("gate", 4, dict(motion, more=True), today).endswith(", goes on (cut at its longest)")
     assert cams.event_line("gate", 4, dict(motion, notes=["Nova stopped"]), today).endswith(" (Nova stopped)")
     assert stamp(t)[:10] in cams.event_line("gate", 4, motion, "2027-01-01")          # another day: with its date

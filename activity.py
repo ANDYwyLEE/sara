@@ -2,13 +2,14 @@
 begin and end of what Nova's simple rule calls an event (`nova events`, `nova samples`).
 
 The decoder's thread hands every video packet here as it comes (its size, whether it begins a key picture,
-the time), the level of every sound frame it decodes, and every change of the connection.  No picture is
-decoded for it: the size of a picture the camera compressed says how much changed since the picture before,
-and that is what the motion rule reads.
+the time), the level of every sound frame it decodes, and every change of the connection; keypictures.py's
+thread hands in what each key picture showed against the one before (changed cells and where).  The size of a
+picture the camera compressed says how much changed since the picture before; the key pictures say it where the
+sizes cannot (a camera at its bit rate's ceiling) and where in the picture.
 
-Samples, one a second: `t`, `pictures`, `key_bytes` of the key pictures, `other_bytes` of the others, and
-`sound_dbfs` the loudest sound frame (None without sound); a file keeps them as a line a minute of arrays (`n`,
-`k`, `b`, `a`).  Events: `motion` and `sound` with a begin and an end record, `lost` and `back` for the
+Samples, one a second: `t`, `pictures`, `key_bytes` of the key pictures, `other_bytes` of the others,
+`sound_dbfs` the loudest sound frame (None without sound) and `changed_cells` of that second's key picture (None
+without one compared); a file keeps them as a line a minute of arrays (`n`, `k`, `b`, `a`, `c`).  Events: `motion` and `sound` with a begin and an end record, `lost` and `back` for the
 connection.  A record's fields are api.py's (EVENT, SAMPLE): what a reply carries is written as it is.  The rule is simple on purpose, and a caller
 can redo it from the samples: nothing is judged here that the numbers do not show.
 
@@ -27,30 +28,44 @@ import threading
 import time
 from collections import deque
 
+import api
 from api import stamp, moment       # a moment in a record: api.py's words (stamp: also the launcher's)
 
 # ---------------------------------------------------------------------- the motion rule
-# A picture that is not a key picture is as large as what changed since the one before.  Its baseline is the
-# median size of such pictures over BASE_S, learned from the pictures that were not active; a picture is
-# active above max(RATIO x baseline, baseline + FLOOR bytes), and a motion event begins with two active
-# pictures within PAIR_S.  The test camera of December 2026 (1080p at 10 a second, x264, a still scene with
-# the noise of a sensor, a moving picture of 320x320 for six seconds each minute): the still scene sent 230
-# to 340 bytes a picture, the moving one 2.2 kB, 9.6 to 10.7 times its baseline; the user's empty rooms at
-# night send ~130 bytes.  FLOOR keeps a camera whose still pictures are a hundred bytes from calling a few
-# hundred more an event.  Each packet costs about 5 µs here (a 24-core PC).
-RATIO = 3.0                 # NOVA_MOTION_RATIO
-FLOOR = 400                 # NOVA_MOTION_FLOOR, bytes
-PAIR_S = 1.0                # two active pictures within this begin an event (one is a camera's hiccup)
-BASE_S = 300.0              # the baseline is the median of this many seconds of pictures that were not active
-LEARN_N = 50                # pictures it needs before the first event
-QUIET_S = 5.0               # NOVA_QUIET_S: an event ends after this long without an active picture / sound frame
-MAX_S = 300.0               # NOVA_EVENT_MAX_S: an event this long is cut ("more": true) and the baseline learned anew
-RELEARN_S = 60.0            # ... from this last stretch, active pictures and all: a change that stays ends by itself
+# Two signals, one kind of event (the constants are api.py's, which the manual states).
+#
+# By sizes.  A picture that is not a key picture is as large as what changed since the one before; the signal is
+# the mean of such pictures over each second (api.MOTION_PICTURES at least: a slower camera adds seconds before),
+# computed from the second's own sample, so that a caller redoes it from `samples` exactly.  WP1's rule looked at
+# single pictures (3 times a 5 min median, two active pictures within a second) and six cameras of a user showed in
+# 40 min of dawn (December 2026) what that misses: a camera at 20 a second sends its pictures in a rhythm (1.6 kB,
+# 4.9 kB, ..., a larger one every 20th) and was called active 2100 s of 2400, while its mean per second is flat
+# (p99 4836 B, median 3925); a gate camera's sizes rose a hundredfold in twenty minutes as it got light, which a
+# 5 min median follows too slowly (20 events).  The replay of their samples (tools/motion_replay.py) chose the
+# rest: RATIO 2 is silent on the rhythm (its seconds' means were within 1.53 times their 90 s median in 99 % of
+# 5900 seconds, 1.65 in 99.9 %) and a 90 s median follows the dawn; FLOOR 300 B, not 400, still finds a quiet room's one-picture events (a still restaurant's 1-second
+# events: the mean of that second 465 and 545 B on a baseline of 135); and a level that stays (lights on: an
+# empty front desk went from 220 to 580 B a picture and stayed) ends the event after STEADY_S instead of at the
+# longest, 5 min.
+#
+# By pictures (keypictures.py).  Each key picture compared with the one before gives a number of changed cells;
+# 1 to half of them are active, at the key picture's moment.  Its region is the rectangle around the changed
+# cells, over the event.
+#
+# An event is open while either signal is active and ends QUIET_S after the last active second or key picture
+# (pictures: 1.5 key picture intervals where that is longer, else one key picture interval that shows nothing
+# more would end it); `found_by` says which of the two found it.
+QUIET_S = api.MOTION_QUIET_S        # NOVA_QUIET_S: an event ends after this long without an active second / sound frame
+MAX_S = api.MOTION_MAX_S            # NOVA_EVENT_MAX_S: an event this long is cut ("more": true) and the baseline learned anew
+RELEARN_S = 60.0            # ... from this last stretch, active seconds and all: a change that stays ends by itself
+BACK_S = 5                  # seconds a slow camera's mean reaches back for its api.MOTION_PICTURES
+PAIR_S = 1.0                # (sound) two active frames within this begin an event (one is a hiccup)
 # ---------------------------------------------------------------------- the sound rule
 # A sound frame's level is the RMS of its samples in dBFS.  Its baseline is the median of the loudest frame of
 # each second over BASE_S (the seconds without an active frame); a frame is active MARGIN dB above it and
 # above SOUND_MIN_DB, two active frames within PAIR_S begin a `sound` event.  The test camera's G.711 sound:
 # a room's noise at -52 dBFS, a tone for two seconds at -27.
+BASE_S = 300.0              # the sound's baseline is the median of the loudest frame of each second this far back
 MARGIN_DB = 12.0            # NOVA_SOUND_DB
 SOUND_MIN_DB = -50.0        # quieter than this is no event whatever the baseline (digital silence is -100 here)
 LEARN_SOUND_S = 30          # seconds of sound it needs before the first event
@@ -61,6 +76,7 @@ MAX_EVENTS = 5000           # records in memory at most (an hour of a camera tha
 DAYS = 30                   # NOVA_EVENTS_DAYS: files of days older than this are removed by the camera's process
 KINDS = ("motion", "sound", "lost", "back")
 SAMPLES = "samples.jsonl"
+LINE_KEYS = ("t", "n", "b", "k", "a", "c")     # a minute's line: its start, then arrays of 60 (seconds_of)
 EVENTS = "events.jsonl"
 _DAY_FILE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.(samples|events)\.jsonl$")
 # ---------------------------------------------------------------------- notes (`nova note`)
@@ -94,15 +110,74 @@ def _env_float(name, default, low=None):
 
 
 class Rule:
-    """The constants of both rules, with the environment's overrides."""
-    def __init__(self, ratio=None, floor=None, quiet=None, max_s=None, margin=None):
-        self.ratio = _env_float("NOVA_MOTION_RATIO", RATIO, 1.0) if ratio is None else ratio
-        self.floor = _env_float("NOVA_MOTION_FLOOR", FLOOR, 0.0) if floor is None else floor
+    """The constants of the rules, with the environment's overrides (api.py has the defaults)."""
+    def __init__(self, ratio=None, floor=None, quiet=None, max_s=None, margin=None, base_s=None, steady_s=None):
+        self.ratio = _env_float("NOVA_MOTION_RATIO", api.MOTION_RATIO, 1.0) if ratio is None else ratio
+        self.floor = _env_float("NOVA_MOTION_FLOOR", api.MOTION_FLOOR, 0.0) if floor is None else floor
+        self.base_s = _env_float("NOVA_MOTION_BASE_S", api.MOTION_BASE_S, 10.0) if base_s is None else base_s
+        self.steady_s = api.MOTION_STEADY_S if steady_s is None else steady_s
         self.quiet = _env_float("NOVA_QUIET_S", QUIET_S, 0.5) if quiet is None else quiet
         self.max_s = _env_float("NOVA_EVENT_MAX_S", MAX_S, 10.0) if max_s is None else max_s
         self.margin = _env_float("NOVA_SOUND_DB", MARGIN_DB, 1.0) if margin is None else margin
 
 
+def second_mean(seconds):
+    """The size signal of the last second of `seconds` [(pictures, key_bytes, other_bytes)], oldest first: the
+    mean size of a picture that is not a key picture (a second with key bytes has one key picture), over that
+    second and as many before it as make api.MOTION_PICTURES pictures; None where they do not."""
+    n = b = 0
+    for pictures, key_bytes, other_bytes in reversed(seconds):
+        n += max(0, pictures - (1 if key_bytes else 0))
+        b += other_bytes
+        if n >= api.MOTION_PICTURES:
+            return b / n
+    return None
+
+
+class SizeSignal:
+    """Motion by sizes, one second at a time: second() -> (mean, baseline, active, steady).  `steady`: this second
+    is active and it and the steady_s - 1 before it are level with each other: a new level (the light went on), now
+    the baseline; an event ends where they began, and none begins."""
+
+    def __init__(self, rule):
+        self.rule = rule
+        self._back = deque(maxlen=BACK_S)   # (pictures, key_bytes, other_bytes) of the last seconds
+        self._learned = deque()             # (second, mean) of the seconds that were not active, base_s back
+        self._last = deque()                # (second, mean, active) of every second with a mean, RELEARN_S back
+        self._need = api.MOTION_LEARN_S     # seconds the baseline needs (after a relearning: what it was given)
+        self.base = None
+
+    def second(self, t, pictures, key_bytes, other_bytes):
+        rule = self.rule
+        self._back.append((pictures, key_bytes, other_bytes))
+        mean = second_mean(self._back) if pictures else None
+        if mean is None:
+            return None, self.base, False, False
+        q = self._learned
+        while q and q[0][0] <= t - rule.base_s:
+            q.popleft()
+        base = self.base = _median(v for _, v in q) if q and len(q) >= self._need else None
+        on = base is not None and mean > rule.ratio * base and mean > base + rule.floor
+        last = self._last
+        last.append((t, mean, on))
+        while last[0][0] <= t - RELEARN_S:
+            last.popleft()
+        if not on:
+            q.append((t, mean))
+            return mean, base, False, False
+        n = int(rule.steady_s)
+        tail = list(last)[-n:]
+        if len(tail) == n and tail[0][0] > t - n - 1 \
+                and max(v for _, v, _ in tail) <= api.MOTION_STEADY_BAND * min(v for _, v, _ in tail):
+            self.relearn(tail)
+            return mean, base, True, True
+        return mean, base, True, False
+
+    def relearn(self, stretch=None):
+        """The baseline from these seconds (or the last RELEARN_S), active ones and all."""
+        self._learned = deque((t, v) for t, v, *_ in (stretch if stretch is not None else self._last))
+        self._need = max(1, min(api.MOTION_LEARN_S, len(self._learned)))
+        self.base = _median(v for _, v in self._learned) if self._learned else None
 
 
 def day_of(t):
@@ -136,6 +211,13 @@ def level_db(frame):
     return SILENCE_DB if ms <= 1e-10 else max(SILENCE_DB, round(10.0 * math.log10(ms), 1))
 
 
+def _union(a, b):
+    """The rectangle around two regions (rx, ry, rw, rh)."""
+    x0, y0 = min(a[0], b[0]), min(a[1], b[1])
+    x1, y1 = max(a[0] + a[2], b[0] + b[2]), max(a[1] + a[3], b[1] + b[3])
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
 def _median(values):
     s = sorted(values)
     n = len(s)
@@ -143,11 +225,21 @@ def _median(values):
 
 
 class _Open:
-    """An event that has begun and not ended."""
-    __slots__ = ("kind", "begin", "last", "peak", "n", "bytes", "base")
+    """An event that has begun and not ended.  Motion: `last` of the sizes (the end of their last active second),
+    `last_pic` of the pictures (their last active key picture), each None until that signal found it."""
+    __slots__ = ("kind", "begin", "last", "peak", "n", "bytes", "base", "last_pic", "keys", "region", "region_at")
 
     def __init__(self, kind, begin, base):
         self.kind, self.begin, self.last, self.peak, self.n, self.bytes, self.base = kind, begin, begin, 0.0, 0, 0, base
+        self.last_pic = self.region = self.region_at = None
+        self.keys = 0
+
+    def found_by(self):
+        sizes, pictures = self.n > 0 or self.peak > 0, self.keys > 0
+        return "both" if sizes and pictures else "pictures" if pictures else "sizes"
+
+    def end_at(self):
+        return max(t for t in (self.last if self.n or self.peak else None, self.last_pic) if t is not None)
 
 
 class Activity:
@@ -160,12 +252,10 @@ class Activity:
         self._minute = None             # {"t": minute start, "n": [60], "b", "k", "a"}
         self._minutes = deque()         # finished minutes of the last hour
         # motion
-        self._learned = deque()         # (t, size) of non-key pictures that were not active, BASE_S back
-        self._last_min = deque()        # (t, size) of every non-key picture, RELEARN_S back
-        self._base = None               # the baseline in bytes; None until LEARN_N pictures are learned
-        self._base_at = -1              # the second it was computed in
-        self._pending = None            # the time of an active picture that may begin an event
+        self._sizes = SizeSignal(self.rule)
         self._motion = None             # the open motion event
+        self._key_t = None              # the last key picture's moment, and the interval before it
+        self._key_gap = None
         # sound
         self._sound_learned = deque()   # (second, loudest level) of seconds without an active frame
         self._sound_base = None
@@ -203,8 +293,10 @@ class Activity:
             m = self._minute
             m["n"][slot] += 1
             m["k" if key else "b"][slot] += int(size)
-            if not key:
-                self._picture(t, int(size))
+            if key:
+                if self._key_t is not None:
+                    self._key_gap = t - self._key_t
+                self._key_t = t
             self._ends(t)
 
     def take(self, packet):
@@ -269,15 +361,17 @@ class Activity:
                 self._close_seconds(m, 60)
                 self._finish_minute()
             self._minute = m = {"t": start, "n": [0] * 60, "b": [0] * 60, "k": [0] * 60, "a": [None] * 60,
-                                "_done": 0}
+                                "c": [None] * 60, "_done": 0}
         slot = sec - start
         self._close_seconds(m, slot)
         return slot
 
     def _close_seconds(self, m, upto):
-        """The seconds of minute m before `upto` are over: the sound rule learns from them."""
+        """The seconds of minute m before `upto` are over: the motion rule reads their sizes, the sound rule
+        learns from them."""
         while m["_done"] < upto:
             i = m["_done"]
+            self._second_sizes(m["t"] + i, m["n"][i], m["k"][i], m["b"][i])
             a = m["a"][i]
             if a is not None and not self._sec_active:
                 q = self._sound_learned
@@ -291,7 +385,7 @@ class Activity:
 
     def _finish_minute(self):
         m = self._minute
-        line = {k: m[k] for k in ("t", "n", "b", "k", "a")}
+        line = {k: m[k] for k in LINE_KEYS}
         if any(line["n"]) or any(a is not None for a in line["a"]):
             self._minutes.append(line)
             self._write(SAMPLES, line, m["t"])
@@ -305,42 +399,56 @@ class Activity:
         m = self._minute
         if m is None:
             return
-        line = {k: list(m[k]) if k != "t" else m[k] for k in ("t", "n", "b", "k", "a")}
+        line = {k: list(m[k]) if k != "t" else m[k] for k in LINE_KEYS}
         if any(line["n"]) or any(a is not None for a in line["a"]):
             self._write(SAMPLES, line, m["t"])
 
     # ------------------------------------------------------------------ the motion rule
-    def _picture(self, t, size):
-        rule = self.rule
-        sec = int(t)
-        if sec != self._base_at:            # the median once a second: 25 pictures a second need no more
-            self._base_at = sec
-            self._base = _median(s for _, s in self._learned) if len(self._learned) >= LEARN_N else None
-        base = self._base
-        last = self._last_min
-        last.append((t, size))
-        while last[0][0] < t - RELEARN_S:
-            last.popleft()
-        active = base is not None and size > max(rule.ratio * base, base + rule.floor)
-        if not active:
-            q = self._learned
-            q.append((t, size))
-            while q[0][0] < t - BASE_S:
-                q.popleft()
-            return
-        ratio = size / base if base > 0 else float(size)
+    def _second_sizes(self, sec, pictures, key_bytes, other_bytes):
+        mean, base, on, steady = self._sizes.second(sec, pictures, key_bytes, other_bytes)
         ev = self._motion
+        if steady:
+            if ev is not None:
+                # a level that stays (the light went on): the event ended where it began, the rest is the picture
+                ev.last = max(ev.begin, sec - self.rule.steady_s + 1)
+                self._ends(sec + 1, force=True)
+            return
+        if not on:
+            return
+        ratio = mean / base if base > 0 else float(mean)
         if ev is None:
-            p = self._pending
-            if p is None or t - p[0] > PAIR_S:
-                self._pending = (t, size, ratio)
+            ev = self._begin(sec, base, "sizes", None)
+        ev.last, ev.n, ev.bytes, ev.peak = sec + 1.0, ev.n + pictures, ev.bytes + other_bytes, max(ev.peak, ratio)
+
+    def _begin(self, t, base, by, region):
+        ev = self._motion = _Open("motion", t, base)
+        self._record({"kind": "motion", "state": "begin", "t": round(t, 3), "time": stamp(t), "from": moment(t),
+                      "found_by": by, "base_bytes": None if base is None else round(base),
+                      "region": None if region is None else api.region_text(region),
+                      "region_at": None if region is None else moment(t)})
+        return ev
+
+    def pictures(self, t, cells, region):
+        """keypictures.py: the key picture of moment t compared with the one before: `cells` changed, `region`
+        (rx, ry, rw, rh) around them or None.  The region holds the thing as this key picture shows it (and where
+        it was in the one before); of an event's key pictures the smallest region shows it largest."""
+        with self._lock:
+            m = self._minute
+            if m is not None and m["t"] <= t < m["t"] + 60:
+                slot = int(t) - m["t"]
+            else:                           # (the minute it came in is written): the second it was compared in
+                slot = self._slot(self._now(None))
+                m = self._minute
+            m["c"][slot] = int(cells)
+            if self._conn != "up" or not (api.PICTURE_CELLS_MIN <= cells <= api.PICTURE_CELLS_WHOLE) or region is None:
                 return
-            ev = self._motion = _Open("motion", p[0], base)
-            ev.n, ev.bytes, ev.peak = 1, p[1], p[2]
-            self._pending = None
-            self._record({"kind": "motion", "state": "begin", "t": round(ev.begin, 3), "time": stamp(ev.begin),
-                          "from": moment(ev.begin), "base_bytes": round(base)})
-        ev.last, ev.n, ev.bytes, ev.peak = t, ev.n + 1, ev.bytes + size, max(ev.peak, ratio)
+            ev = self._motion
+            if ev is None:
+                ev = self._begin(t, self._sizes.base, "pictures", region)
+            ev.last_pic = t if ev.last_pic is None else max(ev.last_pic, t)
+            ev.keys += 1
+            if ev.region is None or region[2] * region[3] < ev.region[2] * ev.region[3]:
+                ev.region, ev.region_at = region, t     # the tightest view of the thing, and its moment
 
     # ------------------------------------------------------------------ the sound rule
     def _sound_frame(self, t, level):
@@ -362,12 +470,22 @@ class Activity:
         ev.last, ev.n, ev.peak = t, ev.n + 1, max(ev.peak, level)
 
     # ------------------------------------------------------------------ ends
-    def _ends(self, t):
-        """End what has been quiet for QUIET_S; cut what has gone on for MAX_S."""
+    def _ends(self, t, force=False):
+        """End what has been quiet for QUIET_S; cut what has gone on for MAX_S.  Motion: quiet in both signals
+        (the pictures' quiet is at least 1.5 key picture intervals); `force`: the sizes' stretch ended now."""
         for ev in (self._motion, self._sound):
             if ev is None:
                 continue
-            if t - ev.last > self.rule.quiet:
+            if ev.kind == "motion":
+                quiet = self.rule.quiet
+                pic_quiet = max(quiet, 1.5 * (self._key_gap or 0.0))
+                sizes_on = (ev.n or ev.peak) and t - ev.last <= quiet and not force
+                pics_on = ev.last_pic is not None and t - ev.last_pic <= pic_quiet
+                if not sizes_on and not pics_on:
+                    self._end(ev, ev.end_at(), False)
+                elif t - ev.begin >= self.rule.max_s:
+                    self._end(ev, t, True)
+            elif t - ev.last > self.rule.quiet:
                 self._end(ev, ev.last, False)
             elif t - ev.begin >= self.rule.max_s:
                 self._end(ev, t, True)
@@ -375,20 +493,23 @@ class Activity:
     def _end_all(self, t, note):
         for ev in (self._motion, self._sound):
             if ev is not None:
-                self._end(ev, ev.last, False, note)
-        self._pending = self._sound_pending = None
+                self._end(ev, ev.end_at() if ev.kind == "motion" else ev.last, False, note)
+        self._sound_pending = None
 
     def _end(self, ev, end, more, note=None):
         rec = {"kind": ev.kind, "state": "end", "t": round(end, 3), "time": stamp(end), "from": moment(ev.begin),
                "to": moment(end), "seconds": round(end - ev.begin, 1), "more": bool(more),
                "notes": [note] if note else []}
         if ev.kind == "motion":
-            rec.update(base_bytes=round(ev.base), peak_ratio=round(ev.peak, 1), pictures=ev.n, bytes=ev.bytes)
+            rec.update(found_by=ev.found_by(), base_bytes=None if ev.base is None else round(ev.base),
+                       region=None if ev.region is None else api.region_text(ev.region),
+                       region_at=None if ev.region is None else moment(ev.region_at),
+                       peak_ratio=round(ev.peak, 1) if ev.peak else None, pictures=ev.n, bytes=ev.bytes,
+                       key_pictures=ev.keys)
             self._motion = None
             if more:
                 # a change that stays (the light, the camera turned, day to night) is the picture now
-                self._learned = deque(self._last_min)
-                self._base_at = -1
+                self._sizes.relearn()
         else:
             rec.update(base_dbfs=ev.base, peak_dbfs=ev.peak, sound_frames=ev.n)
             self._sound = None
@@ -430,7 +551,7 @@ class Activity:
             lines = list(self._minutes)
             m = self._minute
             if m is not None:
-                lines.append({k: list(m[k]) if k != "t" else m[k] for k in ("t", "n", "b", "k", "a")})
+                lines.append({k: list(m[k]) if k != "t" else m[k] for k in LINE_KEYS})
                 upto = m["_done"] + 1
             else:
                 upto = 60
@@ -484,8 +605,10 @@ def seconds_of(lines, start=None, end=None):
             if (start is not None and t < math.floor(start)) or (end is not None and t > end):
                 continue
             try:
+                cells = line.get("c")       # (a file of before WP5 has none)
                 out.append({"t": t, "time": stamp(t), "pictures": line["n"][i], "key_bytes": line["k"][i],
-                            "other_bytes": line["b"][i], "sound_dbfs": line["a"][i]})
+                            "other_bytes": line["b"][i], "sound_dbfs": line["a"][i],
+                            "changed_cells": cells[i] if isinstance(cells, list) and len(cells) == 60 else None})
             except (KeyError, IndexError, TypeError):
                 break
     out.sort(key=lambda s: s["t"])
