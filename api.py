@@ -1498,7 +1498,7 @@ LIMITS = """\
 ## Limits
 
 - Nova does not know what a picture shows; its events measure sizes, changed cells and levels. Wind in a tree,
-  rain, headlights and a lamp that goes on are motion to it; the hour of dusk or dawn can add short events.
+  rain, headlights and a lamp that goes on are motion to it.
 - A clip is one connection or one recording's file, 15 min at most."""
 
 WOKEN = """\
