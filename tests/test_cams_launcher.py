@@ -440,3 +440,14 @@ def test_sockets_nobody_listens_on_are_swept_and_the_others_are_left(home):
             elif os.path.exists(path):
                 os.remove(path)
 
+
+def test_a_headless_camera_that_keeps_its_last_pictures_is_started(home, capsys):
+    """--headless without -r or -t shows and saves nothing and is refused; with --recent it has something to
+    do: `nova look` asks it for stills."""
+    assert run(home, "start", "b", "--headless") == 1
+    out = capsys.readouterr().out
+    assert "b: refused - headless without -r or -t" in out and "--recent TIME keeps its last pictures" in out
+    assert not cams.read_pids()
+    assert run(home, "start", "b", "--headless", "--recent", "5m") == 0
+    entry = cams.read_pids()["b"]
+    assert entry["mode"] == "headless" and "--recent 5m" in (home / "logs" / "b.log").read_text()

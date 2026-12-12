@@ -29,6 +29,7 @@ from codec_names import get_friendly_codec_name
 from ffparser import FFmpegParser, for_codec
 from dispframe import DisplayFrame, GL_DIRECT_FORMATS, rgba_lines
 from campacket import CamStream, CamPacket, FRAME, PACKET
+from recent import Recent
 
 import av
 from av.codec.hwaccel import HWAccel, hwdevices_available
@@ -888,7 +889,7 @@ class VideoWorker(QThread):
     sz_sig = Signal(int, int) # (w, h)
     exit_sig = Signal()
 
-    def __init__(self, url, fps_disp, opengl, accel, headless, ffmpeg, gpu=None):
+    def __init__(self, url, fps_disp, opengl, accel, headless, ffmpeg, gpu=None, recent=0.0):
         super().__init__()
         self.url = url                  # as typed by the user (may be onvif://, xmeye://, '0', ...)
         self.fps_disp = fps_disp
@@ -961,6 +962,11 @@ class VideoWorker(QThread):
         self._fail_streak = 0           # connection attempts in a row that gave no picture
         self.codec_name = "h264"
         self._clone_warned = False
+        # the last video packets as they came, for the stills of `nova look` (recent.py); None once it failed
+        self.recent = Recent(recent)
+        # --headless --recent with neither a recording nor a stream: nothing takes this camera's pictures until
+        # a still is asked for, which is made of the packets kept; they are not decoded as they come (NovaCore)
+        self.kept_only = False
 
     def width(self): return self._size[0]
     def height(self): return self._size[1]
@@ -1640,13 +1646,17 @@ class VideoWorker(QThread):
             return
 
         dec = _VideoDecode(self, video_stream)
+        if self.recent is not None:
+            self.recent.begin(video_stream)
         # what the camera sends ("av1"), which is the decoder's name except where a library decodes it (libdav1d):
         # the name the writers choose an encoder by and a refused copy is remembered under (CamStream.codec)
         self.codec_name = codec_family(dec.base.codec)
         logging.debug(f"[VideoWorker] Stream codec: {dec.codec_name} ({get_friendly_codec_name(dec.codec_name)}) "
                       f"{dec.base.width}x{dec.base.height}")
         # -e copy: the stream as its packets are handed on; made here when one asks already, else when one does
-        cam = CamStream(video_stream) if self.copy_asked["recorder"] or self.copy_asked["streamer"] else None
+        # (and where the packets are only kept: the size of the picture is known from it without decoding one)
+        asked = self.copy_asked["recorder"] or self.copy_asked["streamer"] or self.kept_only
+        cam = CamStream(video_stream) if asked else None
         decoding = self._pictures_wanted(cam)       # the decoder is open and fed
         passed = False              # video packets of this connection went by undecoded
         undecoded_said = False
@@ -1710,6 +1720,7 @@ class VideoWorker(QThread):
                             self._gops.append(now - t_key)
                         t_key = now
                     early.take(packet, now)
+                    self._keep(packet)
 
                     if self.copy_asked["recorder"] or self.copy_asked["streamer"]:
                         # before it is decoded: what the decoder makes of a packet is not the file's business
@@ -1737,9 +1748,11 @@ class VideoWorker(QThread):
                         if not undecoded_said:
                             undecoded_said = True
                             self._fail_streak, self._last_fail = 0, None
+                            why = ("its packets are kept for `nova look`, and nothing shows or encodes its pictures"
+                                   if self.kept_only else
+                                   "-e copy writes the camera's packets, and no window shows its pictures")
                             logging.info(f"[VideoWorker] {'From here on' if passed or first_frame_logged else 'First packet'} "
-                                         f"({cam.codec} {cam.width}x{cam.height}) not decoded: -e copy writes the "
-                                         f"camera's packets, and no window shows its pictures")
+                                         f"({cam.codec} {cam.width}x{cam.height}) not decoded: {why}")
                         passed, frames = True, ()
                         v_pkts, v_wait = 0, 0.0
                         t_vframe = self.last_frame_time = now
@@ -1930,6 +1943,18 @@ class VideoWorker(QThread):
             if item is None:
                 item = item_of(len(early) - 1) if early else CamPacket.of(packet, cam)
             self._put(q, (PACKET, item), who)
+
+    def _keep(self, packet):
+        """This video packet into the memory of the last ones (recent.py).  Whatever goes wrong there is
+        not the camera's trouble: its window and its recording go on without that memory."""
+        if self.recent is None:
+            return
+        try:
+            self.recent.take(packet)
+        except Exception as e:
+            self.recent = None
+            logging.warning(f"[VideoWorker] the last pictures are no longer kept in memory (nova look): "
+                            f"{type(e).__name__}: {_short_err(e)}")
 
     def _put(self, q, item, name):
         """Queue a frame for the recorder/streamer. Frames dropped because it cannot keep up (slow disk,

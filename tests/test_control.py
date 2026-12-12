@@ -169,3 +169,62 @@ def test_a_runtime_directory_of_another_user_does_not_end_the_camera(app, tmp_pa
     with caplog.at_level(logging.WARNING):
         assert s.listen() is False
     assert "no control channel" in caplog.text
+
+
+# ---------------------------------------------------------------- nova look
+
+def kept(tmp_path, seconds=60.0):
+    """A camera's memory with a second of pictures in it (recent.py)."""
+    import av
+    from recent import Recent
+    from test_recent import camera
+    r = Recent(seconds)
+    with av.open(camera(tmp_path, n=25)) as c:
+        vs = c.streams.video[0]
+        r.begin(vs)
+        for p in c.demux(vs):
+            if p.dts is not None:
+                r.take(p)
+    return r
+
+
+def test_a_still_is_made_while_the_camera_goes_on(app, address, tmp_path):
+    """`look` is answered from a thread of its own (decoding takes a while, and the window must not stand
+    still for it), and the reply is written on the thread the connection lives on."""
+    class Core2(Core):
+        vid_worker = type("W", (), {"last_frame_time": 0.0, "recent": kept(tmp_path)})()
+
+    srv = ControlServer(address, "cam1", Core2(), None, lambda: None)
+    assert srv.listen()
+    path = str(tmp_path / "still.jpg")
+    threads = []
+    work = srv._work
+    srv._work = lambda s, req: (threads.append(threading.current_thread().name), work(s, req))
+    try:
+        look, status, zoomed, bad = ask_all(app, srv, [
+            {"cmd": "look", "path": path}, {"cmd": "status"},
+            {"cmd": "look", "path": path, "zoom": "0.5,0.5,0.5,0.5"}, {"cmd": "look", "path": path, "at": 1.0}])
+    finally:
+        srv.close()
+    assert look["ok"] and look["path"] == path and (look["width"], look["height"]) == (320, 180)
+    assert len(look["pictures"]) == 1 and open(path, "rb").read()[:3] == b"\xff\xd8\xff"
+    assert threads == ["look"] * 3                          # not the thread of the event loop
+    assert status["recent"]["packets"] == 25 and status["recent"]["seconds"] == 60.0
+    assert zoomed["ok"] and zoomed["region"] == [160, 90, 160, 90]
+    assert not bad["ok"] and "nothing in memory from that time" in bad["error"] and bad["held"]["packets"] == 25
+    assert "last 0:00:0" in cams.live_state(dict(status, ok=True)) and "in memory (0 MB)" in cams.live_state(dict(status, ok=True))
+
+
+def test_a_camera_without_that_memory_says_so(app, address, tmp_path):
+    srv = ControlServer(address, "cam1", Core(), None, lambda: None)       # (an older worker, or one whose memory failed)
+    reply = srv.handle({"cmd": "look", "path": str(tmp_path / "still.jpg")})
+    assert not reply["ok"] and "keeps no pictures in memory" in reply["error"]
+    assert "recent" not in srv.status()
+    class Core2(Core):
+        vid_worker = type("W", (), {"last_frame_time": 0.0, "recent": kept(tmp_path, seconds=0.0)})()
+    assert "recent" not in ControlServer(address, "cam1", Core2(), None, lambda: None).status()   # no --recent: not in `nova status`
+
+
+def test_whoever_asked_and_left_gets_no_reply(app, address):
+    srv = ControlServer(address, "cam1", Core(), None, lambda: None)
+    srv._reply(object(), {"ok": True})                      # a connection that is no longer on record: nothing is written

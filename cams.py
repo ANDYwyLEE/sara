@@ -37,10 +37,13 @@ HEADLESS_FLAGS = ("--headless", "--no-gui")
 RECORD_FLAGS = ("-r", "--record", "--auto-record")
 STREAM_FLAGS = ("-t", "--target")
 GPU_FLAGS = ("--gpu",)
+RECENT_FLAGS = ("--recent",)
 EARLY_EXIT_GRACE = 1.5      # seconds a camera must survive before `start` reports it as running ...
 START_ANSWER_S = 15.0       # ... and, where it takes longer to load, until it answers on its control channel: this at most
 CONTROL_STALE_S = 60.0      # a control socket nobody listens on is removed when it is older than this
 LOG_ROTATE = 50 * 1024 * 1024   # a log above this size moves to ID.log.1 when the camera starts
+LOOK_ANSWER_S = 60.0        # a still is waited for this long (a long stretch between key pictures on a small board)
+LOOK_KEPT_S = 3600.0        # stills in the launcher's own folder are removed when they are older than this
 CAMERA_KEYS = ("name", "url", "opts", "enabled")
 DEFAULT_KEYS = ("opts", "python", "stagger", "camera")
 
@@ -53,6 +56,11 @@ nova - start and stop the Nova cameras listed in cameras.ini (template: cameras.
   nova stop   [ID ...] [--timeout S]       stop cameras started by start/record (saves state like Ctrl-C)
   nova restart [ID ...] [nova.py options]  stop, then start again as launched (record stays record, layout stays)
   nova status                              launched cameras: running or exited, uptime, recording/stream state
+  nova look   [ID ...] [--at WHEN]         a still of each running camera (or of the given ids) as a JPEG, made of
+              [--from WHEN [--to WHEN] [--tiles N]]   what the camera holds in memory; with --from a sheet of N
+              [--zoom rx,ry,rw,rh] [--width W]        stills, each with its time.  WHEN: -10s, -2m, 14:03:20,
+              [-o FILE | --dir DIR] [--json]          "2026-12-12 02:13:20".  --zoom cuts a region out of the
+                                           camera's own pixels.  The past needs --recent TIME on the camera
   nova list                                cameras, enabled state and options (passwords masked)
   nova find [NETWORK | ADDRESS ...]        look for cameras on the network (ONVIF, RTSP), ask for the user name and
                                            password of the ones you pick, and add them to cameras.ini
@@ -81,7 +89,7 @@ restart remembers each camera's mode and layout, not options typed after start: 
 
 sys.path.insert(0, HERE)
 try:
-    from util import mask_url, window_title, printable, parse_geom, parse_zoom, no_display, NO_DISPLAY
+    from util import mask_url, window_title, printable, parse_geom, parse_zoom, no_display, NO_DISPLAY, parse_when
 except Exception:  # pragma: no cover - util.py missing only in a broken checkout
     def mask_url(u): return u
     def window_title(n): return f"Nova - {n}" if n else "Nova"
@@ -89,6 +97,7 @@ except Exception:  # pragma: no cover - util.py missing only in a broken checkou
     def parse_geom(t): return t
     def parse_zoom(t): return t
     def no_display(env): return False
+    def parse_when(t, now=None): raise ValueError("util.py is missing")
     NO_DISPLAY = ""
 
 MAX_ID_LEN = 64        # a camera id names a log file and a socket; longer ids are refused
@@ -1000,9 +1009,9 @@ def cmd_start(defaults, env, cams, args, record=False):
         extra = list(args.extra) + tiles.get(cam.id, [])
         argv = command(cam, defaults, extra, record, layout)
         mode = mode_of(argv)
-        if mode == "headless":
+        if mode == "headless" and not has_flag(argv, RECENT_FLAGS):
             print(f"{cam.id}: refused - headless without -r or -t would neither show nor save anything "
-                  f"(use `nova record`, or add -t URL)")
+                  f"(use `nova record`, or add -t URL; --recent TIME keeps its last pictures for `nova look`)")
             failed += 1
             continue
         why = refusal(cam, defaults)
@@ -1172,9 +1181,131 @@ def live_state(st):
     for k in ("record", "stream"):
         if st.get(k) not in (None, "off", "n/a"):
             parts.append(f"{k} {st[k]}")
+    held = st.get("recent") or {}
+    if held.get("from") and held.get("to"):
+        parts.append(f"last {fmt_uptime(held['to'] - held['from'])} in memory ({held.get('bytes', 0) / 1048576:.0f} MB)")
     if st.get("status"):
         parts.append(" ".join(str(st["status"]).split()))
     return ", ".join(parts)
+
+
+def runtime_dir():
+    """This user's private folder for what lives as long as the session: control sockets, stills."""
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if WINDOWS or not base or not os.access(base, os.W_OK | os.X_OK):
+        # unset (ssh without a session), or another user's, kept by `su`, `sudo -u` and `runuser`
+        user = re.sub(r"\W", "_", os.environ.get("USERNAME", "user")) if WINDOWS else os.getuid()
+        return os.path.join(tempfile.gettempdir(), f"nova-{user}")
+    return os.path.join(base, "nova")
+
+
+def look_dir():
+    """Where `nova look` writes when no place is named: memory on Linux, and gone with the session.  What is
+    older than LOOK_KEPT_S there is removed, so a program that asks every minute does not fill it."""
+    d = os.path.join(runtime_dir(), "look")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    now = time.time()
+    with contextlib.suppress(OSError):
+        for name in os.listdir(d):
+            p = os.path.join(d, name)
+            if name.endswith((".jpg", ".part")) and now - os.path.getmtime(p) > LOOK_KEPT_S:
+                with contextlib.suppress(OSError):
+                    os.remove(p)
+    return d
+
+
+def look_options(extra, now=None):
+    """`nova look`'s options -> (the request for the cameras, the file, the folder, JSON output)."""
+    extra = list(extra)
+    req = {"cmd": "look"}
+    for name, key in (("--at", "at"), ("--from", "from"), ("--to", "to")):
+        v, _ = take_option(extra, name)
+        if v is not None:
+            try:
+                req[key] = parse_when(v, now)
+            except ValueError as e:
+                sys.exit(f"{name}: {e}")
+    if "at" in req and "from" in req:
+        sys.exit("--at is one moment, --from [--to] a stretch: give one of them")
+    if "to" in req and "from" not in req:
+        sys.exit("--to ends a stretch that --from begins")
+    for name, key, low, high in (("--tiles", "tiles", 2, 36), ("--width", "width", 16, 8192)):
+        v, _ = take_option(extra, name)
+        if v is not None:
+            if not v.isdigit() or not low <= int(v) <= high:
+                sys.exit(f"{name} needs a number from {low} to {high}, not {v!r}")
+            req[key] = int(v)
+    if "tiles" in req and "from" not in req:
+        sys.exit("--tiles is the count of stills on a sheet: it needs --from")
+    v, _ = take_option(extra, "--zoom")
+    if v is not None:
+        if parse_zoom(v) is None:
+            sys.exit(f"--zoom needs rx,ry,rw,rh as ratios of the picture (0.5,0.5,0.25,0.25), not {v!r}")
+        req["zoom"] = v
+    out, _ = take_option(extra, "-o")
+    folder, _ = take_option(extra, "--dir")
+    as_json = "--json" in extra
+    extra = [t for t in extra if t != "--json"]
+    if extra:
+        sys.exit(f"nova look does not know {extra[0]!r} (nova -h lists its options)")
+    return {k: v for k, v in req.items() if v is not None}, out, folder, as_json
+
+
+def look_line(cid, w, reply, asked_now):
+    """What `nova look` prints for one camera."""
+    if not reply:
+        return f"{cid:<{w}}  no still: the camera does not answer (was it started before `nova look` existed?)"
+    if not reply.get("ok"):
+        return f"{cid:<{w}}  no still: {reply.get('error')}"
+    pics = reply.get("pictures") or []
+    when = (pics[0]["time"][11:] if len(pics) == 1 else
+            f"{len(pics)} stills {pics[0]['time'][11:]} to {pics[-1]['time'][11:]}") if pics else "?"
+    lines = [f"{cid:<{w}}  {when}  {reply.get('width')}x{reply.get('height')}  "
+             f"{max(1, round(reply.get('bytes', 0) / 1024))} kB  {reply.get('path')}"]
+    if asked_now and (reply.get("age") or 0) >= 5:
+        lines.append(f"{'':<{w}}  ! its newest picture is {reply['age']:.0f} s old: the camera is not sending")
+    lines += [f"{'':<{w}}  ! {note}" for note in reply.get("notes") or []]
+    return "\n".join(lines)
+
+
+def cmd_look(defaults, env, cams, args):
+    req, out, folder, as_json = look_options(args.extra)
+    pids = read_pids()
+    running = {k: v for k, v in pids.items() if alive(v["pid"])}
+    for cid in args.ids:
+        if cid not in running:
+            sys.exit(f"{cid}: not running" if cid in pids or any(c.id == cid for c in cams)
+                     else f"unknown camera id '{cid}' (have: {', '.join(c.id for c in cams) or 'none'})")
+    targets = {cid: running[cid] for cid in (args.ids or running)}
+    if not targets:
+        sys.exit("no camera is running (nova start, nova record)")
+    if out and len(targets) != 1:
+        sys.exit("-o names one file: give one camera id, or --dir for a folder")
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    else:
+        folder = look_dir()
+    t = time.time()
+    name = time.strftime("%Y%m%d-%H%M%S", time.localtime(t)) + f"-{int(t * 1000) % 1000:03d}"
+    replies = {}
+
+    def ask(cid, entry):
+        path = os.path.abspath(out or os.path.join(folder, f"{cid}-{name}.jpg"))
+        replies[cid] = control(entry.get("control"), dict(req, path=path), timeout=LOOK_ANSWER_S)
+
+    threads = [threading.Thread(target=ask, args=item, daemon=True) for item in targets.items()]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    w = max(len(k) for k in targets)
+    for cid in targets:
+        reply = replies.get(cid)
+        if as_json:
+            print(json.dumps({"camera": cid, **(reply or {"ok": False, "error": "the camera does not answer"})}))
+        else:
+            print(look_line(cid, w, reply, "at" not in req and "from" not in req))
+    return 0 if all(r and r.get("ok") for r in replies.values()) else 1
 
 
 def cmd_run(defaults, env, cams, args):
@@ -1375,7 +1506,7 @@ def layout_apply(layout, name):
 
 
 COMMANDS = {"list": cmd_list, "start": cmd_start, "record": cmd_record, "stop": cmd_stop, "restart": cmd_restart,
-            "status": cmd_status, "run": cmd_run, "layout": cmd_layout}
+            "status": cmd_status, "look": cmd_look, "run": cmd_run, "layout": cmd_layout}
 
 
 def take_option(extra, name):

@@ -47,6 +47,7 @@ cp cameras.example.ini cameras.ini && chmod 600 cameras.ini   # or by hand: one 
 ./nova run frontdoor -r                 # one camera in this terminal; extra args go to nova.py
 ./nova layout save work                 # remember the whole wall; ./nova start --layout work brings it back
 ./nova status                           # what every camera is doing now (recording, stream, picture)
+./nova look gate --from -30s            # a JPEG of the last 30 s in six stills, from the camera's memory (for you, a script, an AI agent)
 ./nova restart                          # stop and start again, each camera the way it was launched
 ./nova stop
 ./nova doctor                           # versions, drivers, FFmpeg build, masked config: what a bug report needs

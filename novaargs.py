@@ -138,6 +138,14 @@ def build_parser():
         help="Directory for recorded videos (overrides --output-dir for recordings)."
     )
     parser.add_argument(
+        "--recent",
+        type=str,
+        metavar="TIME",
+        help="Keep the camera's last TIME of video in memory (e.g. 90s, 5m, 1h), as it came: `nova look` makes "
+             "stills of any moment in it. Without it the pictures since the last key picture are kept, enough for "
+             "the still of now. NOVA_RECENT_MB (512) limits the memory of one camera."
+    )
+    parser.add_argument(
         '--ffmpeg',
         type=str,
         default='',

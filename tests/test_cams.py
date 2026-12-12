@@ -3,6 +3,9 @@ import hashlib
 import os
 import json
 import sys
+import tempfile
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -367,3 +370,104 @@ def test_a_mac_python_app_that_fits_is_used_as_it_is_and_one_that_cannot_be_made
     mac = _Mac(tmp_path / "wrapper", exe="/opt/local/bin/python3.12")   # [defaults] python = a script that starts Python
     binary, why = cams.mac_python_app(mac.python, str(tmp_path / "cache5"), mac.run)
     assert binary is None and "not the interpreter itself" in why
+
+
+# ---------------------------------------------------------------- nova look
+
+def test_look_s_options_become_a_request():
+    now = 1_797_000_000.0
+    assert cams.look_options([], now) == ({"cmd": "look"}, None, None, False)
+    req, out, folder, as_json = cams.look_options(["--at", "-10s", "--zoom", "0.5,0.5,0.25,0.25", "--width=640",
+                                                   "-o", "x.jpg", "--json"], now)
+    assert req == {"cmd": "look", "at": now - 10, "zoom": "0.5,0.5,0.25,0.25", "width": 640}
+    assert (out, folder, as_json) == ("x.jpg", None, True)
+    req, out, folder, as_json = cams.look_options(["--from", "-2m", "--to", "-1m", "--tiles", "9", "--dir", "d"], now)
+    assert req == {"cmd": "look", "from": now - 120, "to": now - 60, "tiles": 9} and folder == "d" and not as_json
+    assert cams.look_options(["--at", "now"], now)[0] == {"cmd": "look"}        # the newest picture: nothing to say
+    for bad, word in ((["--at", "noon"], "--at: not a moment"), (["--at", "-5", "--from", "-9"], "one of them"),
+                      (["--to", "-5"], "--from begins"), (["--tiles", "4"], "needs --from"),
+                      (["--from", "-9", "--tiles", "1"], "from 2 to 36"), (["--width", "wide"], "from 16 to 8192"),
+                      (["--zoom", "2,2,1,1"], "ratios of the picture"), (["--fast"], "does not know '--fast'"),
+                      (["--at"], "--at needs a value")):
+        with pytest.raises(SystemExit) as e:
+            cams.look_options(bad, now)
+        assert word in str(e.value), bad
+
+
+def test_look_s_line_for_a_camera():
+    still = {"ok": True, "path": "/run/x/gate.jpg", "bytes": 53648, "width": 1280, "height": 720, "age": 0.1,
+             "pictures": [{"t": 1.0, "time": "2026-12-12 02:13:20.4"}], "notes": []}
+    assert cams.look_line("gate", 6, still, True) == "gate    02:13:20.4  1280x720  52 kB  /run/x/gate.jpg"
+    old = cams.look_line("gate", 4, dict(still, age=41.3), True)
+    assert old.splitlines()[1] == "      ! its newest picture is 41 s old: the camera is not sending"
+    assert "\n" not in cams.look_line("gate", 4, dict(still, age=41.3), False)   # a moment that was asked for is as old as it is
+    sheet = dict(still, pictures=[{"time": "2026-12-12 02:13:15.0"}, {"time": "2026-12-12 02:13:30.1"}],
+                 notes=["memory begins at 02:13:15.0: the sheet begins there, not at 02:13:00.0"])
+    lines = cams.look_line("gate", 4, sheet, False).splitlines()
+    assert lines[0].startswith("gate  2 stills 02:13:15.0 to 02:13:30.1  1280x720") and lines[1].startswith("      ! memory begins")
+    assert cams.look_line("gate", 4, {"ok": False, "error": "no picture yet"}, True) == "gate  no still: no picture yet"
+    assert "does not answer" in cams.look_line("gate", 4, None, True)
+
+
+def test_look_asks_every_running_camera_or_the_ones_named(tmp_path, monkeypatch, capsys):
+    asked = {}
+
+    def control(address, request, timeout=3.0):
+        asked[address] = (request, timeout)
+        if address == "sock-c":
+            return None                                     # a camera that does not answer
+        open(request["path"], "wb").write(b"jpeg")
+        return {"ok": True, "path": request["path"], "bytes": 4, "width": 640, "height": 360, "age": 0.0, "notes": [],
+                "pictures": [{"t": 1.0, "time": "2026-12-12 02:13:20.4"}]}
+
+    pids = {"a": {"pid": 11, "control": "sock-a"}, "b": {"pid": 12, "control": "sock-b"},
+            "c": {"pid": 13, "control": "sock-c"}, "gone": {"pid": 14, "control": "sock-d"}}
+    monkeypatch.setattr(cams, "read_pids", lambda: pids)
+    monkeypatch.setattr(cams, "alive", lambda pid: pid != 14)
+    monkeypatch.setattr(cams, "control", control)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    listed = [SimpleNamespace(id=i) for i in ("a", "b", "c", "gone", "never")]
+    look = lambda *tokens: cams.cmd_look({}, {}, listed, cams.Args(*cams.split_ids(list(tokens))))      # noqa: E731
+
+    assert look("a", "b", "--width", "640") == 0
+    out = capsys.readouterr().out.splitlines()
+    assert [line.split()[0] for line in out] == ["a", "b"] and set(asked) == {"sock-a", "sock-b"}
+    req, timeout = asked["sock-a"]
+    folder = tmp_path / "nova" / "look"
+    assert req["cmd"] == "look" and req["width"] == 640 and timeout == cams.LOOK_ANSWER_S
+    assert os.path.dirname(req["path"]) == str(folder) and os.path.basename(req["path"]).startswith("a-")
+    assert sorted(os.listdir(folder)) == sorted(os.path.basename(asked[s][0]["path"]) for s in ("sock-a", "sock-b"))
+    if os.name != "nt":
+        assert os.stat(folder).st_mode & 0o777 == 0o700     # stills are this user's own
+
+    asked.clear()
+    assert look() == 1                                      # every running camera; one does not answer
+    out = capsys.readouterr().out
+    assert set(asked) == {"sock-a", "sock-b", "sock-c"} and "c  no still: the camera does not answer" in out
+
+    assert look("a", "-o", str(tmp_path / "one.jpg"), "--json") == 0
+    reply = json.loads(capsys.readouterr().out)
+    assert reply["camera"] == "a" and reply["ok"] and reply["path"] == str(tmp_path / "one.jpg")
+    assert look("a", "--dir", str(tmp_path / "there")) == 0 and len(os.listdir(tmp_path / "there")) == 1
+
+    for tokens, word in ((("gone",), "gone: not running"), (("never",), "never: not running"),
+                         (("nobody",), "unknown camera id 'nobody'"), (("a", "b", "-o", "x.jpg"), "-o names one file")):
+        with pytest.raises(SystemExit) as e:
+            look(*tokens)
+        assert word in str(e.value)
+    monkeypatch.setattr(cams, "alive", lambda pid: False)
+    with pytest.raises(SystemExit, match="no camera is running"):
+        look()
+
+
+def test_old_stills_leave_the_launcher_s_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    folder = cams.look_dir()
+    old, new, other = (os.path.join(folder, n) for n in ("a-1.jpg", "a-2.jpg", "notes.txt"))
+    for p in (old, new, other):
+        open(p, "w").close()
+    for p in (old, other):
+        os.utime(p, (time.time() - cams.LOOK_KEPT_S - 60,) * 2)
+    assert cams.look_dir() == folder and sorted(os.listdir(folder)) == ["a-2.jpg", "notes.txt"]
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "not" / "there"))     # another user's, kept by su: not used
+    assert cams.look_dir().startswith(tempfile.gettempdir())

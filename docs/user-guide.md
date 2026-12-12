@@ -135,6 +135,7 @@ nova run    [ID]     [options]       one camera in this terminal: log on screen,
 nova stop   [ID ...] [--timeout S]   stop cameras started by start/record (saves state like Ctrl-C)
 nova restart [ID ...] [options]      stop, then start again as launched (record stays record, layout stays)
 nova status                          launched cameras: running or exited, uptime, and what each is doing now
+nova look   [ID ...] [options]       a still of each running camera, or of a moment its memory holds, as a JPEG
 nova list                            cameras, enabled state and options (passwords masked)
 nova find [NETWORK | ADDRESS ...]    look for cameras on the network and add the ones you pick to cameras.ini
 nova doctor                          versions, drivers, the FFmpeg build, cameras.ini summary: paste it into a bug report
@@ -153,7 +154,7 @@ nova -c FILE <command>               use FILE instead of cameras.ini
 - `nova status` also says when a camera does not run on what it was given: under the camera, a line that begins with `!` for an `--accel` that is not in use (`! --accel cuda is not in use (h264_cuvid: …): decoded on the CPU`) and for an encoder that is not the one named by `-e` or the one that goes with `--accel` (`! recording with libx264 on the CPU in place of -e h264_nvenc (…)`; the same for `-e copy` where the camera's stream cannot be written as it comes), each with the reason. Nova falls back where what was asked for does not open or gives no picture, so that the camera shows and records; the log's line about it is a warning, which a camera started with `-l ERROR` or `-l CRITICAL` does not write. `nova status` shows it whatever the camera's `-l` is, for as long as it is so.
 - With more than one configuration file (`-c`), `stop` and `restart` without ids are about the cameras that were launched with the file in use, and say which others they left alone; `status` lists those under the file that launched them, and an id given by name is stopped whichever file launched it. (Until November 2026 `nova -c test.ini stop` stopped every launched camera.)
 - Launcher commands that start or stop cameras take turns (a lock), and a pid entry only counts while that process is a Nova camera, so an entry left over from a reboot or crash is ignored instead of stopping whatever program got that pid.
-- A camera without a window that neither records nor streams can neither be seen nor controlled, so `start --headless` without `-r` or `-t` is refused; `record` is the shorthand for `--headless -r`.
+- A camera without a window that neither records nor streams can neither be seen nor controlled, so `start --headless` without `-r` or `-t` is refused; `record` is the shorthand for `--headless -r`. With `--recent TIME` it has something to do and is started: it keeps its last pictures for [`nova look`](#stills-from-memory-nova-look).
 - `stop` only touches processes it started and waits for them to exit cleanly (window geometry, zoom and open recordings are saved); `--timeout` defaults to 2 × `NOVA_TIMEOUT` + 5 s (25 s with the example config), the longest a camera needs while its stream is stalled, and 30 s more for cameras with a stream target (one caught in the stream's connect).
 - `restart` stops the launched cameras (or the given ids) and starts them again the way they were launched: a camera from `record` stays headless, a window keeps its layout (`--layout NAME` switches), and the options from `cameras.ini` apply as always. Options typed after `start` are not remembered, so give them again. A camera that is not running is simply started; a missing layout ends the command before anything is stopped.
 - `status` lists every camera the launcher started: pid, running or exited, uptime, mode as launched (window / headless, rec, stream), GPU and layout, and below it what the camera reports right now: video size, recording and stream `on` / `waiting` (reconnecting) / `off`, and the overlay message while it has no picture (`Unreachable: …`).
@@ -215,6 +216,7 @@ nova layout export NAME FORMAT   window rules that place the layout on a Wayland
 | `--output-dir` | Base directory for snapshots and recordings. |
 | `--snapshot-dir` | Directory for snapshots (overrides --output-dir for snapshots). |
 | `--recording-dir` | Directory for recorded videos (overrides --output-dir for recordings). |
+| `--recent` | Keep the camera's last TIME of video in memory (e.g. 90s, 5m, 1h), as it came: `nova look` makes stills of any moment in it. Without it the pictures since the last key picture are kept, enough for the still of now. NOVA_RECENT_MB (512) limits the memory of one camera. |
 | `--ffmpeg` | FFmpeg options as on an ffmpeg command line, e.g. "-rtsp_transport udp -b:v 4M -g 60 -movflags +faststart"; an -i may separate input from output options (docs/ffmpeg-options.md). |
 | `-t, --target` | Live stream URL (e.g. YouTube, Twitch) or output path. |
 | `-l, --log-level` | Logging level (NAME or NUMBER; e.g., DEBUG, INFO, 5, 10). Default: INFO. |
@@ -310,6 +312,38 @@ What cameras send is decoded by the FFmpeg inside PyAV: G.711 µ-law and A-law, 
 
 **S** saves the current frame as `snapshots/<camera>_YYYYMMDD_HHMMSS.png` (`--snapshot-dir` / `--output-dir` change the folder). The PNG is encoded off the GUI thread; the full frame is saved regardless of zoom.
 
+## Stills from memory: nova look
+
+Every running camera keeps the video it was sent last in memory, as it came, and `nova look` makes stills of it: for a person at a terminal, a script, or an AI agent that watches the cameras with you and should not be sent video. It asks the camera's process over its control channel, so it takes no second connection to the camera, and it works for a camera in a window, one that records, and one that does neither.
+
+```
+nova look                               a still of every running camera, as it is now
+nova look gate yard                     of these cameras
+nova look gate --at -10s                as it was ten seconds ago (-2m, 14:03:20, "2026-12-12 02:13:20")
+nova look gate --from -30s --tiles 6    one JPEG with six stills from then to now, each with its time
+nova look gate --from 02:13:10 --to 02:13:40 --tiles 9
+nova look gate --zoom 0.5,0.4,0.2,0.2   that region of the picture, in the camera's own pixels
+nova look gate --width 640              a smaller JPEG (default 1280; never larger than the camera's pixels)
+nova look gate -o gate.jpg              into this file; --dir DIR for a folder; --json for a program
+```
+
+```
+$ nova look gate yard
+gate  02:13:20.4  1280x720  52 kB  /run/user/1000/nova/look/gate-20261212-021320-417.jpg
+yard  02:13:20.3  1280x720  61 kB  /run/user/1000/nova/look/yard-20261212-021320-417.jpg
+```
+
+- **How far back it reaches**: `--recent TIME` on a camera (`opts = --recent 10m` in `cameras.ini`) keeps that much. Without it a camera keeps what it was sent since its last key picture, which is enough for the still of now and nothing before. What it costs is the size of the camera's stream and nothing else: four 1080p cameras at 10 pictures a second sent 0.10 to 0.51 Mbit/s, 4 to 19 MB for five minutes; a 2160p camera at 8 Mbit/s takes 60 MB a minute. `NOVA_RECENT_MB` (512) limits one camera, whatever time was asked for, and the log says when it does. `nova status` shows what a camera holds (`last 0:10:00 in memory (23 MB)`).
+- **A moment is the time of this computer's clock** at which the camera's packet arrived, not the camera's own clock. A moment that memory no longer holds is answered with what it holds (`nothing in memory from that time: it holds 02:03:20.1 to 02:13:20.4`); a sheet that begins before it begins where memory begins and says so.
+- **Nothing is decoded until a still is asked for.** A still is made from the key picture before its moment on, by a software decoder of its own, on a thread beside the camera's: the window and the recording go on. On a 24-core PC a still of now took 35 to 65 ms for a 1080p camera and 120 to 270 ms for a 2160p HEVC camera at 25 pictures a second, a sheet of six to nine stills 45 to 400 ms, and `nova look` for five cameras at once 0.27 s.
+- **A sheet** spreads its stills evenly from `--from` to `--to` (now, when it is not given), row by row, each with the time of its picture in its lower left corner; `--tiles` is their count, 6 unless given, 36 at most. Stills that are at least two key picture intervals apart are key pictures, one decoded picture each: a sheet over ten minutes costs what one over ten seconds costs, and each still's time says which picture it is. Moments at which the camera showed the same picture make one still.
+- **`--zoom rx,ry,rw,rh`** is a region as fractions of the picture, as for a window (`0.5,0.4,0.2,0.2`: a fifth of the width and of the height, from the middle rightwards). It is cut out of the decoded picture before anything is made smaller, so a region of a 2160p camera is a still of up to its own pixels where the whole picture at that width would show a tenth of them. This is the way to read a number plate or look into a nest box: ask for the region, not for a larger picture.
+- **A camera for stills alone**: `nova start ID --headless --recent 10m` (or those options in the camera's `opts`) keeps the packets and decodes nothing: a 1080p camera at 10 pictures a second took 0.5 % of a core that way and a 2160p HEVC camera at 8 Mbit/s 2.4 %. The log says `not decoded: its packets are kept for nova look`. With `-r` or `-t` beside it the camera is decoded or copied as ever.
+- **The files** go to a folder of the session that only you can read (`$XDG_RUNTIME_DIR/nova/look` on Linux, which is memory; the temporary folder elsewhere), and stills older than an hour are removed from it at the next `nova look`. Files named with `-o` or `--dir` are yours to keep.
+- **`--json`** prints one line per camera: `ok`, `path`, `width`, `height`, `pictures` (the time of each still, in the sheet's order, as text and as seconds since 1970), `columns`, `source` (the camera's picture size), `region` (the pixels shown), `age` (seconds since the newest still's picture arrived), `notes`, and `error` with `held` (what memory holds) where there is no still. The exit code is 1 when a camera gave none.
+- **The newest picture is old** (`! its newest picture is 41 s old: the camera is not sending`): the camera's stream has stopped or is reconnecting; the still is the last picture that came.
+- An AV1 camera on an FFmpeg build that decodes AV1 only through a GPU (the custom build's, [docs/custom-ffmpeg.md](custom-ffmpeg.md)) has no stills yet, and neither has a capture device that sends uncompressed pictures; the reply says so.
+
 ## Where settings are stored
 
 Per camera (keyed by a hash of the `-i` URL): window geometry and the zoom region. They are written within 2 s of every move, resize or zoom change, and once more when the window closes, on Ctrl-C and on `nova stop`. A fullscreen or maximized window keeps its normal place on record, and a camera reconnect never changes the zoom. When a monitor is unplugged or drops out while asleep, the windows keep their places on record and go back once the monitor returns (unless you moved them meanwhile); a remembered place that is on no screen (its monitor is not connected, or the monitors were rearranged) opens on the nearest screen. A place is a place on its monitor: when that monitor's corner moves among the screens while Nova runs (a laptop's lid closed beside a second monitor, which then begins at 0,0; monitors arranged anew), the window stays where it is on that monitor and the numbers on record follow it, and a window whose monitor has gone waits where the system puts it until that monitor is back, also when its numbers now lie on another monitor. A layout (`nova layout save`) is a named snapshot of these values in `layouts/NAME.json`.
@@ -334,6 +368,7 @@ Everything Nova and the launcher write (recordings, snapshots, logs, layouts, th
 | `NOVA_AUDIO_DEVICE_INDEX` | force a PortAudio output device |
 | `NOVA_AUDIO_STALL` | seconds without audio, on a connection that had it and while video keeps coming, after which Nova reconnects to get the sound back (default 30; only while the sound is played, recorded or streamed; `0` never reconnects for it). Some cameras stop sending the audio of a long connection |
 | `NOVA_TIMESTAMP_STEPS` | `keep` writes every step of a camera's timestamps into recordings and streams as it comes, as Nova did until November 2026. Without it, timestamps that step back while the stream goes on are not taken for a new connection, and a camera that has done so gets a gap in the file only where the arrival of its packets shows one ([Recording](recording.md#timestamps-and-av-sync)) |
+| `NOVA_RECENT_MB` | megabytes one camera's memory of its last video may take at most (default 512), whatever `--recent` asks for ([nova look](#stills-from-memory-nova-look)) |
 | `NOVA_WHEEL_INVERT` | `1` reverses the wheel's zoom direction (default: pushing the wheel away zooms in) |
 | `NOVA_MIN_RECORD_INTERVAL` | the shortest `--record-interval` in seconds (default 60; the test suite lowers it) |
 | `NOVA_MAC_SELF` | `0`: on macOS 15 and later `nova start` and `nova record` start the cameras as before December 2026, as processes the Terminal (or the ssh login) answers for. macOS then asks nothing about Python and the local network, and every camera loses the network for good when that Terminal quits. Without it each camera answers for itself, as a copy of Python's application signed so that macOS can match it to the user's answer: allowed once under Privacy & Security, Local Network, the wall outlives Terminal ([install guide](install.md#macos)) |

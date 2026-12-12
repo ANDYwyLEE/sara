@@ -7,13 +7,17 @@ The launcher passes the address (--control): a Unix socket in the user's private
 a named pipe, both accessible to this user only. One JSON line in, one JSON line out:
   {"cmd": "status"}  -> {"ok": true, "pid": ..., "video": "1920x1080", "record": "on", ...}
   {"cmd": "stop"}    -> {"ok": true}, then the camera quits as on Ctrl-C (state and recordings saved)
-  {"cmd": "place", "geometry": "x,y,w,h", "zoom": "rx,ry,rw,rh"} -> moves the window"""
+  {"cmd": "place", "geometry": "x,y,w,h", "zoom": "rx,ry,rw,rh"} -> moves the window
+  {"cmd": "look", "path": FILE, "at": T | "from": T, "to": T, "tiles": N, "zoom": ..., "width": W}
+                     -> a still (or a sheet of stills) of the camera's last pictures written to FILE (recent.py);
+                        the reply says what it shows.  Made on a thread of its own: the window goes on meanwhile"""
 import os
 import json
 import time
 import logging
+import threading
 
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 FRESH_FRAME_S = 3.0      # a frame this recent means the camera is playing, whatever the overlay said last
@@ -27,9 +31,17 @@ def _player_state(p):
     return "on" if p.is_on() else "off"
 
 
+def _recent(core):
+    """The camera's memory of its last packets (recent.py); None where it has none."""
+    return getattr(getattr(core, "vid_worker", None), "recent", None)
+
+
 class ControlServer(QObject):
+    answered = Signal(object, object)       # (connection, reply) from a thread that worked on a request
+
     def __init__(self, address, camera_id, core, view, quit_fn):
         super().__init__()
+        self.answered.connect(self._reply)
         self.address, self.camera_id = address, camera_id
         self.core, self.view, self.quit_fn = core, view, quit_fn
         self.started = time.time()
@@ -87,12 +99,34 @@ class ControlServer(QObject):
             return
         line = buf.split(b"\n", 1)[0]
         try:
-            reply = self.handle(json.loads(line.decode("utf-8")))
+            req = json.loads(line.decode("utf-8"))
+            if isinstance(req, dict) and req.get("cmd") == "look" and _recent(self.core) is not None:
+                threading.Thread(target=self._work, args=(s, req), name="look", daemon=True).start()
+                return                                   # answered when the still is written
+            reply = self.handle(req)
         except Exception as e:
             reply = {"ok": False, "error": str(e)}
-        s.write((json.dumps(reply) + "\n").encode("utf-8"))
-        s.flush()
-        s.disconnectFromServer()
+        self._reply(s, reply)
+
+    def _work(self, s, req):
+        try:
+            reply = self.handle(req)
+        except Exception as e:
+            reply = {"ok": False, "error": str(e)}
+        try:
+            self.answered.emit(s, reply)                 # written on the thread the connection lives on
+        except RuntimeError:
+            pass                                         # the camera is quitting
+
+    def _reply(self, s, reply):
+        if s not in self._buffers:
+            return                                       # whoever asked has gone
+        try:
+            s.write((json.dumps(reply) + "\n").encode("utf-8"))
+            s.flush()
+            s.disconnectFromServer()
+        except RuntimeError:
+            pass
 
     # ------------------------------------------------------------------ requests
     def handle(self, req):
@@ -105,6 +139,12 @@ class ControlServer(QObject):
             return {"ok": True}
         if cmd == "place":
             return self.place(req.get("geometry"), req.get("zoom"))
+        if cmd == "look":
+            recent = _recent(self.core)
+            if recent is None:
+                return {"ok": False, "error": "this camera keeps no pictures in memory (its log says why)"}
+            from recent import answer
+            return answer(recent, req)
         return {"ok": False, "error": f"unknown command {cmd!r}"}
 
     def status(self):
@@ -130,6 +170,9 @@ class ControlServer(QObject):
             "audio": "on" if getattr(core, "audio", None) and core.audio.is_on() else "off",
         }
         st["notes"] = self._notes()
+        recent = _recent(core)
+        if recent is not None and recent.seconds:
+            st["recent"] = recent.held()                 # --recent: what `nova look` can go back to
         if self.view is not None:
             g = self.view.geometry()
             st["geometry"] = f"{g.x()},{g.y()},{g.width()},{g.height()}"

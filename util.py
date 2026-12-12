@@ -167,6 +167,47 @@ def parse_time(value):
     raise ValueError(f"unsupported interval unit: {unit}")
 
 
+_AGO = re.compile(r"-(\d+(?:\.\d+)?)\s*([smh]?)")
+_CLOCK = re.compile(r"(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d+)?))?")
+_AGO_UNIT = {"": 1.0, "s": 1.0, "m": 60.0, "h": 3600.0}
+
+def parse_when(text, now=None):
+    """A moment, as `nova look --at` takes it -> seconds as time.time() counts them; None for "now".
+      -10, -10s, -2m, -1h      that long ago
+      14:03, 14:03:20.5        the last time the clock here showed that (today's, or yesterday's)
+      2026-12-12 02:13:20      a day and a time, with a space or a T between them
+      1797038000.5             seconds since 1970, as a program has them
+    ValueError for anything else."""
+    import time
+    from datetime import datetime, timedelta
+    now = time.time() if now is None else now
+    s = str(text).strip().lower()
+    if s in ("now", "-0", "0"):
+        return None
+    m = _AGO.fullmatch(s)
+    if m:
+        return now - float(m.group(1)) * _AGO_UNIT[m.group(2)]
+    m = _CLOCK.fullmatch(s)
+    if m:
+        h, mi, sec = int(m.group(1)), int(m.group(2)), float(m.group(3) or 0)
+        if h > 23 or mi > 59 or sec >= 60:
+            raise ValueError(f"no such time of day: {text}")
+        day = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
+        t = (day + timedelta(hours=h, minutes=mi, seconds=sec)).timestamp()
+        return t if t <= now + 60 else (day - timedelta(days=1) + timedelta(hours=h, minutes=mi, seconds=sec)).timestamp()
+    try:
+        return datetime.fromisoformat(str(text).strip()).timestamp()
+    except ValueError:
+        pass
+    try:
+        t = float(s)
+    except ValueError:
+        t = 0.0
+    if t >= 1e9:
+        return t
+    raise ValueError(f"not a moment: {text} (-10s, -2m, 14:03:20, 2026-12-12 02:13:20)")
+
+
 _ERR_HEAD = re.compile(r'^\[[^\]]+\]\s*([^:]+)')
 
 def short_err(e) -> str:

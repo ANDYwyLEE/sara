@@ -99,6 +99,12 @@ if __name__ == "__main__":
         print(f'{str(e)}')
         sys.exit(-1)
 
+    try:
+        recent = parse_time(args.recent) if args.recent else 0
+    except ValueError:
+        print(f"--recent needs a time such as 90s, 5m or 1h, not {args.recent!r}")
+        sys.exit(-1)
+
     # Validate the log level
     log_level = args.log_level
     if isinstance(log_level, str):
@@ -215,6 +221,7 @@ if __name__ == "__main__":
         record_interval=record_interval,
         ffmpeg=args.ffmpeg,
         target_url=args.target,
+        recent=recent,
     )
 
     nova = None

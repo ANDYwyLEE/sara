@@ -527,3 +527,23 @@ def test_process_gone():
     assert util.process_gone(p.pid)
     assert not util.process_gone(os.getpid())
     assert not util.process_gone(1)                 # another user's process that lives: EPERM, not gone
+
+
+def test_a_moment_as_a_person_or_a_program_names_it():
+    import time
+    from util import parse_when
+    now = time.mktime((2026, 12, 12, 2, 13, 20, 0, 0, -1)) + 0.5
+    day = time.mktime((2026, 12, 12, 0, 0, 0, 0, 0, -1))
+    assert parse_when("now", now) is None and parse_when("-0", now) is None
+    assert parse_when("-10", now) == now - 10 and parse_when("-10s", now) == now - 10
+    assert parse_when("-2m", now) == now - 120 and parse_when("-1.5h", now) == now - 5400
+    assert parse_when("02:13", now) == day + 2 * 3600 + 13 * 60
+    assert parse_when("2:13:19.5", now) == day + 2 * 3600 + 13 * 60 + 19.5
+    assert parse_when("02:14:00", now) == day + 2 * 3600 + 14 * 60             # within a minute ahead: today's
+    assert parse_when("23:59:00", now) == day - 60                             # not yet today: yesterday's
+    assert parse_when("2026-12-11 23:00:00", now) == day - 3600
+    assert parse_when("2026-12-11T23:00:00.25", now) == day - 3600 + 0.25
+    assert parse_when("1797038000.5", now) == 1797038000.5
+    for bad in ("", "noon", "25:00", "12:61", "10", "10s", "--5", "2026-13-40 00:00"):
+        with pytest.raises(ValueError):
+            parse_when(bad, now)

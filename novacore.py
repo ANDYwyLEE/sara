@@ -50,6 +50,7 @@ class NovaCore(QObject):
                  ffmpeg,
                  target_url,
                  gpu=None,
+                 recent=0.0,
         ):
         super().__init__()
 
@@ -84,7 +85,8 @@ class NovaCore(QObject):
         self.snapshot_dir = snapshot_dir or "./snapshots"
         os.makedirs(self.snapshot_dir, exist_ok=True)
 
-        self.vid_worker = VideoWorker(url, fps, opengl, accel, headless, ffmpeg, gpu=gpu)
+        self.vid_worker = VideoWorker(url, fps, opengl, accel, headless, ffmpeg, gpu=gpu, recent=recent)
+        self.vid_worker.kept_only = bool(headless and recent and not auto_record and target_url is None)
         self.audio_q, self.rec_q, self.stream_q, self.frame_q = self.vid_worker.get_queues()
 
         self.audio = AudioPlayer(self.audio_q, self.vid_worker)
