@@ -218,7 +218,8 @@ OWN_KINDS = ("motion", "sound", "lost", "back", "note")     # (activity.KINDS an
 MOTION_RATIO = 2.0              # NOVA_MOTION_RATIO: a second is active above this many times the baseline ...
 MOTION_FLOOR = 300              # NOVA_MOTION_FLOOR: ... and this many bytes above it
 MOTION_PICTURES = 5             # a second's mean is taken over this many pictures at least (seconds back are added)
-MOTION_BASE_S = 90              # NOVA_MOTION_BASE_S: the baseline is the median of the last this many still seconds
+MOTION_BASE_S = 90              # NOVA_MOTION_BASE_S: the baseline is taken from the last this many still seconds:
+MOTION_BASE_Q = 0.9             # NOVA_MOTION_BASE_Q: ... their means sorted, the one this far up (0.5: the median)
 MOTION_LEARN_S = 30             # still seconds it needs before the first event
 MOTION_STEADY_S = 20            # this many seconds in a row, the last active, within MOTION_STEADY_BAND of each other ...
 MOTION_STEADY_BAND = 1.5        # ... (the largest at most this many times the smallest) are a new level: learned
@@ -256,10 +257,17 @@ def motion_rule_text():
     cells = PICTURE_GRID[0] * PICTURE_GRID[1]
     return [
         f"**Motion** is found two ways, and one thing that moved is one event. **By sizes** (no picture is "
-        f"decoded): each second's mean size of the pictures that are not key pictures, from `samples`: "
-        f"`other_bytes` / (`pictures`, less one where `key_bytes` is not 0), over {MOTION_PICTURES} pictures at "
-        f"least (a slower camera adds the seconds before), is active above {_g(MOTION_RATIO)} times the baseline (`base_bytes`: "
-        f"the median of the last {MOTION_BASE_S} s that were not active) and {MOTION_FLOOR} bytes above it. "
+        f"decoded): each second's mean size of the pictures that are not key pictures, without the largest of "
+        f"them, from `samples`: (`other_bytes` - `largest_other_bytes`) / (`pictures` - 1, less one more where "
+        f"`key_bytes` is not 0), where that leaves {MOTION_PICTURES} pictures or more; a second with fewer (a "
+        f"slower camera), or with `largest_other_bytes` null, is taken whole, `other_bytes` / its pictures that are "
+        f"not key pictures, with the seconds before it added until there are {MOTION_PICTURES}. So one large "
+        f"picture is no motion by itself in a second of more than {MOTION_PICTURES} that are not key pictures: "
+        f"a thing that moves makes several larger. The second is active above {_g(MOTION_RATIO)} times the "
+        f"baseline and {MOTION_FLOOR} bytes above it; the baseline (`base_bytes`) is taken from the last "
+        f"{MOTION_BASE_S} s that were not active: their values sorted, the one at {round(MOTION_BASE_Q * 100)} % "
+        f"(index floor({_g(MOTION_BASE_Q)} x their number), counting from 0), so that a rhythm of the camera's "
+        f"own (seconds of large pictures at a fixed beat) is part of it. "
         f"{MOTION_STEADY_S} seconds in a row, the last of them active, whose means stay within "
         f"{_g(MOTION_STEADY_BAND)} times of each other are a new level (the light went on), not motion: an event "
         f"ends where they began, and they become the baseline. **By pictures**: every key picture is made {PICTURE_SIZE[0]}x{PICTURE_SIZE[1]} grey and "
@@ -331,11 +339,12 @@ EVENT = [
     F("found_by", "string", "What found the motion: `sizes` (the pictures' sizes), `pictures` (the key pictures "
                             "compared) or `both` (the two at the same time). In a begin record: what began it.",
       kinds="motion"),
-    F("base_bytes", "integer", "The baseline of the sizes: the median of each second's mean size of a picture that "
-                               f"is not a key picture, over the last {MOTION_BASE_S} s that were not active; null while it is "
-                               "learned.", kinds="motion", null=True),
-    F("peak_ratio", "number", "The largest second's mean size as a multiple of the baseline; null where the sizes "
-                              "found nothing.", kinds="motion end", null=True),
+    F("base_bytes", "integer", "The baseline of the sizes: of each second's mean size of a picture that is not a "
+                               "key picture (without the second's largest), over the last "
+                               f"{MOTION_BASE_S} s that were not active, the one {round(MOTION_BASE_Q * 100)} % of "
+                               "the way up when sorted; null while it is learned.", kinds="motion", null=True),
+    F("peak_ratio", "number", "The largest second's mean size (without its largest picture) as a multiple of the "
+                              "baseline; null where the sizes found nothing.", kinds="motion end", null=True),
     F("pictures", "integer", "Pictures in the seconds the sizes found active (0 where the sizes found none: "
                              "what the key pictures found is in `key_pictures`).",
       kinds="motion end"),
@@ -371,6 +380,9 @@ SAMPLE = [
     F("pictures", "integer", "Pictures that came in that second (0: none came)."),
     F("key_bytes", "integer", "Bytes of the key pictures among them."),
     F("other_bytes", "integer", "Bytes of the others: what changed, the number motion is found in."),
+    F("largest_other_bytes", "integer", "Bytes of the largest of the others (0: none came), which the motion rule "
+                                        "leaves out of the second's mean; null in seconds a Nova before "
+                                        "2026-12-12 wrote.", null=True),
     F("sound_dbfs", "number", "The loudest sound frame of that second; null without sound.", null=True),
     F("changed_cells", "integer", f"Of the {PICTURE_GRID[0] * PICTURE_GRID[1]} cells ({PICTURE_GRID[0]}x{PICTURE_GRID[1]}) of the key picture of that second, how many changed "
                                   "against the key picture before: the number motion by pictures is found in. "
@@ -1712,7 +1724,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                      '"2026-12-12 07:59:58.0"}], "columns": 2, '
                                                                      '"source_width": 640, "source_height": 360, '
                                                                      '"region": "0,0,1,1", "age_seconds": 2.0, '
-                                                                     '"decoded": 4, "ms": 7, "notes": []}\n',
+                                                                     '"decoded": 4, "ms": 12, "notes": []}\n',
                                                            'type': 'application/x-ndjson'},
  'GET /v1/cameras/gate/stream?from=-10s': {'status': 200, 'stdout': '', 'type': 'video/x-matroska'},
  'GET /v1/cameras/yard/clip?from=02:13:20&to=02:13:26': {'status': 404,
@@ -1747,10 +1759,10 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                               '02:13:20.0"}, "to": {"t": 1797041606.0, "time": '
                                                               '"2026-12-12 02:13:26.0"}, "seconds": 6.0, "more": '
                                                               'false, "notes": [], "found_by": "both", '
-                                                              '"base_bytes": 222, "region": '
+                                                              '"base_bytes": 227, "region": '
                                                               '"0,0.5556,0.375,0.3333", "region_at": {"t": '
                                                               '1797041600.044, "time": "2026-12-12 02:13:20.0"}, '
-                                                              '"peak_ratio": 11.6, "pictures": 60, "bytes": '
+                                                              '"peak_ratio": 11.2, "pictures": 60, "bytes": '
                                                               '145170, "key_pictures": 3}], "found": 2, "notes": '
                                                               '[], "hint": null}\n',
                                                     'type': 'application/x-ndjson'},
@@ -1826,7 +1838,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                       '07:59:59.9"}, "seconds": 62.0, "pictures": 32, "decoded": '
                                                       '31, "codec": "h264", "encoder": "libx264", "width": 640, '
                                                       '"height": 360, "source_width": 640, "source_height": 360, '
-                                                      '"ms": 17, "notes": ["video only: a clip of memory has no '
+                                                      '"ms": 19, "notes": ["video only: a clip of memory has no '
                                                       'sound"], "hint": null}\n'},
  'clip gate --from 1797041600.04 --to 1797041605.94 --json': {'exit': 0,
                                                               'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -1858,9 +1870,9 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                           '"2026-12-12 02:13:20.0"}, "to": {"t": 1797041606.0, '
                                                           '"time": "2026-12-12 02:13:26.0"}, "seconds": 6.0, '
                                                           '"more": false, "notes": [], "found_by": "both", '
-                                                          '"base_bytes": 222, "region": "0,0.5556,0.375,0.3333", '
+                                                          '"base_bytes": 227, "region": "0,0.5556,0.375,0.3333", '
                                                           '"region_at": {"t": 1797041600.044, "time": "2026-12-12 '
-                                                          '02:13:20.0"}, "peak_ratio": 11.6, "pictures": 60, '
+                                                          '02:13:20.0"}, "peak_ratio": 11.2, "pictures": 60, '
                                                           '"bytes": 145170, "key_pictures": 3}], "found": 2, '
                                                           '"notes": [], "hint": null}\n'},
  'events yard --json': {'exit': 0,
@@ -1905,7 +1917,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                   '1797062398.04, "time": "2026-12-12 '
                                                                   '07:59:58.0"}], "columns": 2, "source_width": '
                                                                   '640, "source_height": 360, "region": "0,0,1,1", '
-                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 10, '
+                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 12, '
                                                                   '"notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -1913,7 +1925,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                 '"bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, '
                                 '"time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, '
                                 '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, '
-                                '"ms": 7, "notes": []}\n'},
+                                '"ms": 10, "notes": []}\n'},
  'look porch --json': {'exit': 1,
                        'stdout': '{"ok": false, "camera": "porch", "error": "not_running", "message": "porch is '
                                  'not running (its owner starts it).", "hint": "nova cameras"}\n'},
@@ -1989,37 +2001,44 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                  '02:13:24.0"}, "source": "files", "samples": '
                                                                  '[{"t": 1797041598, "time": "2026-12-12 '
                                                                  '02:13:18.0", "pictures": 10, "key_bytes": 9000, '
-                                                                 '"other_bytes": 2046, "sound_dbfs": null, '
-                                                                 '"changed_cells": 0}, {"t": 1797041599, "time": '
-                                                                 '"2026-12-12 02:13:19.0", "pictures": 10, '
-                                                                 '"key_bytes": 0, "other_bytes": 2157, '
-                                                                 '"sound_dbfs": null, "changed_cells": null}, '
-                                                                 '{"t": 1797041600, "time": "2026-12-12 '
-                                                                 '02:13:20.0", "pictures": 10, "key_bytes": 9000, '
-                                                                 '"other_bytes": 22965, "sound_dbfs": null, '
+                                                                 '"other_bytes": 2046, "largest_other_bytes": 258, '
+                                                                 '"sound_dbfs": null, "changed_cells": 0}, {"t": '
+                                                                 '1797041599, "time": "2026-12-12 02:13:19.0", '
+                                                                 '"pictures": 10, "key_bytes": 0, "other_bytes": '
+                                                                 '2157, "largest_other_bytes": 259, "sound_dbfs": '
+                                                                 'null, "changed_cells": null}, {"t": 1797041600, '
+                                                                 '"time": "2026-12-12 02:13:20.0", "pictures": 10, '
+                                                                 '"key_bytes": 9000, "other_bytes": 22965, '
+                                                                 '"largest_other_bytes": 2696, "sound_dbfs": null, '
                                                                  '"changed_cells": 3}, {"t": 1797041601, "time": '
                                                                  '"2026-12-12 02:13:21.0", "pictures": 10, '
                                                                  '"key_bytes": 0, "other_bytes": 25465, '
-                                                                 '"sound_dbfs": null, "changed_cells": null}, '
-                                                                 '{"t": 1797041602, "time": "2026-12-12 '
-                                                                 '02:13:22.0", "pictures": 10, "key_bytes": 9000, '
-                                                                 '"other_bytes": 23025, "sound_dbfs": null, '
+                                                                 '"largest_other_bytes": 2692, "sound_dbfs": null, '
+                                                                 '"changed_cells": null}, {"t": 1797041602, '
+                                                                 '"time": "2026-12-12 02:13:22.0", "pictures": 10, '
+                                                                 '"key_bytes": 9000, "other_bytes": 23025, '
+                                                                 '"largest_other_bytes": 2688, "sound_dbfs": null, '
                                                                  '"changed_cells": 3}, {"t": 1797041603, "time": '
                                                                  '"2026-12-12 02:13:23.0", "pictures": 10, '
                                                                  '"key_bytes": 0, "other_bytes": 25665, '
-                                                                 '"sound_dbfs": null, "changed_cells": null}, '
-                                                                 '{"t": 1797041604, "time": "2026-12-12 '
-                                                                 '02:13:24.0", "pictures": 10, "key_bytes": 9000, '
-                                                                 '"other_bytes": 22785, "sound_dbfs": null, '
+                                                                 '"largest_other_bytes": 2684, "sound_dbfs": null, '
+                                                                 '"changed_cells": null}, {"t": 1797041604, '
+                                                                 '"time": "2026-12-12 02:13:24.0", "pictures": 10, '
+                                                                 '"key_bytes": 9000, "other_bytes": 22785, '
+                                                                 '"largest_other_bytes": 2676, "sound_dbfs": null, '
                                                                  '"changed_cells": 3}], "notes": []}\n'},
  'samples yard --from 07:19:39 --to 07:19:42': {'exit': 0,
                                                 'stdout': 'yard  2026-12-12 07:19:39.0 to 07:19:42.0  4 s\n'
-                                                          'time        pictures  key bytes  other bytes    dBFS  '
-                                                          'cells\n'
-                                                          '07:19:39.0        10          0         2078   -50.1\n'
-                                                          '07:19:40.0        10       9000         2006   -20.3\n'
-                                                          '07:19:41.0        10          0         2194   -20.3\n'
-                                                          '07:19:42.0        10       9000         1907   -50.2\n'},
+                                                          'time        pictures  key bytes  other bytes  '
+                                                          'largest    dBFS  cells\n'
+                                                          '07:19:39.0        10          0         2078      238   '
+                                                          '-50.1\n'
+                                                          '07:19:40.0        10       9000         2006      247   '
+                                                          '-20.3\n'
+                                                          '07:19:41.0        10          0         2194      260   '
+                                                          '-20.3\n'
+                                                          '07:19:42.0        10       9000         1907      250   '
+                                                          '-50.2\n'},
  'stream gate --from -10s --json > gate.mkv': {'exit': 0,
                                                'stderr': '{"ok": true, "camera": "gate", "start": {"t": '
                                                          '1797062388.04, "time": "2026-12-12 07:59:48.0"}, '

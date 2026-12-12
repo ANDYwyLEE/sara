@@ -63,3 +63,17 @@ def test_a_file_that_is_not_video_is_said(tmp_path, capsys):
     assert picture_replay.main([str(path)]) == 1
     assert "cannot be read as video" in capsys.readouterr().err
     assert picture_replay.main([str(tmp_path / "nothing.mkv")]) == 2
+
+
+def test_the_size_rule_alone_on_a_file_decodes_nothing_and_says_its_rule(tmp_path, capsys):
+    """--sizes-only replays the rule by sizes from the packets (no key picture decoded); --plain is that rule as it
+    was before the second's largest picture was left out, with the same options as tools/motion_replay.py."""
+    path = str(tmp_path / "scene.mp4")
+    video(path, seconds=60)
+    assert picture_replay.main([path, "--sizes-only", "--json", "--ratio", "3"]) == 0
+    summary = json.loads(capsys.readouterr().out.splitlines()[-1])["summary"]
+    assert summary["key_pictures"] == 0 and "without the second's largest" in summary["sizes"]
+    assert "ratio 3" in summary["sizes"] and "baseline at 0.9" in summary["sizes"]
+    assert picture_replay.main([path, "--sizes-only", "--plain"]) == 0
+    last = capsys.readouterr().out.splitlines()[-1]
+    assert last.startswith("scene.mp4: ") and "the rule before 2026-12-12" in last

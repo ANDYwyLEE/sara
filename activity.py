@@ -8,10 +8,12 @@ picture the camera compressed says how much changed since the picture before; th
 sizes cannot (a camera at its bit rate's ceiling) and where in the picture.
 
 Samples, one a second: `t`, `pictures`, `key_bytes` of the key pictures, `other_bytes` of the others,
-`sound_dbfs` the loudest sound frame (None without sound) and `changed_cells` of that second's key picture (None
-without one compared); a file keeps them as a line a minute of arrays (`n`, `k`, `b`, `a`, `c`).  Events: `motion` and `sound` with a begin and an end record, `lost` and `back` for the
-connection.  A record's fields are api.py's (EVENT, SAMPLE): what a reply carries is written as it is.  The rule is simple on purpose, and a caller
-can redo it from the samples: nothing is judged here that the numbers do not show.
+`largest_other_bytes` the largest of the others, `sound_dbfs` the loudest sound frame (None without sound) and
+`changed_cells` of that second's key picture (None without one compared); a file keeps them as a line a minute of
+arrays (`n`, `k`, `b`, `l`, `a`, `c`).  Events: `motion` and `sound` with a begin and an end record, `lost` and
+`back` for the connection.  A record's fields are api.py's (EVENT, SAMPLE): what a reply carries is written as it
+is.  The rule is simple on purpose, and a caller can redo it from the samples: nothing is judged here that the
+numbers do not show.
 
 In memory the last hour, always; on disk with --events (one line a minute of samples, one line a record).
 The camera's process writes its own records; `nova note` (the launcher, `nova serve`) appends notes, records written
@@ -35,18 +37,35 @@ from api import stamp, moment       # a moment in a record: api.py's words (stam
 # Two signals, one kind of event (the constants are api.py's, which the manual states).
 #
 # By sizes.  A picture that is not a key picture is as large as what changed since the one before; the signal is
-# the mean of such pictures over each second (api.MOTION_PICTURES at least: a slower camera adds seconds before),
-# computed from the second's own sample, so that a caller redoes it from `samples` exactly.  WP1's rule looked at
+# the mean of such pictures over each second without the largest of them (api.MOTION_PICTURES at least: a slower
+# camera's second is taken whole and adds seconds before), computed from the second's own sample, so that a caller
+# redoes it from `samples` exactly.  WP1's rule looked at
 # single pictures (3 times a 5 min median, two active pictures within a second) and six cameras of a user showed in
 # 40 min of dawn (December 2026) what that misses: a camera at 20 a second sends its pictures in a rhythm (1.6 kB,
 # 4.9 kB, ..., a larger one every 20th) and was called active 2100 s of 2400, while its mean per second is flat
 # (p99 4836 B, median 3925); a gate camera's sizes rose a hundredfold in twenty minutes as it got light, which a
 # 5 min median follows too slowly (20 events).  The replay of their samples (tools/motion_replay.py) chose the
 # rest: RATIO 2 is silent on the rhythm (its seconds' means were within 1.53 times their 90 s median in 99 % of
-# 5900 seconds, 1.65 in 99.9 %) and a 90 s median follows the dawn; FLOOR 300 B, not 400, still finds a quiet room's one-picture events (a still restaurant's 1-second
-# events: the mean of that second 465 and 545 B on a baseline of 135); and a level that stays (lights on: an
-# empty front desk went from 220 to 580 B a picture and stayed) ends the event after STEADY_S instead of at the
-# longest, 5 min.
+# 5900 seconds, 1.65 in 99.9 %) and a 90 s median follows the dawn; FLOOR 300 B, not 400, found a quiet room's
+# one-picture events (a still restaurant's 1-second events: the mean of that second 465 and 545 B on a baseline of
+# 135; since WP5c a single large picture is left out, two in a second are still found); and a level that stays
+# (lights on: an empty front desk went from 220 to 580 B a picture and stayed) ends the event after STEADY_S
+# instead of at the longest, 5 min.
+# WP5c (December 2026): the camera at 20 a second later made 46 events by sizes alone in 30 min, each 1 s, peak
+# 2.0 to 2.2, all at multiples of 6 s.  Its packets (a 23-minute capture in which nothing moved) showed why: key
+# pictures every 3 s, by turns large and small (~170 and ~95 kB); the second after the large one holds pictures of
+# 70 to 300 B, the 3 s after the smaller one about ten non-key pictures of 10 to 40 kB (8 to 60 times the median
+# picture, 683 B), two or more in 4 seconds of 10.  So whole seconds swing fiftyfold (means 104 B to 5.3 kB) in a
+# 6 s cycle; a median of 90 s falls between the cycle's high and low seconds, and the high ones sat over RATIO
+# times it: 15 to 100 events in the capture by the rule before, by the phase of the clock's seconds against the
+# cycle (100 at the capture's own, 95 of 99 gaps multiples of 6 s).  Leaving out each second's largest picture
+# alone (the design's guess: one large picture at a beat) made 18 to 90.  So two changes: the baseline is the 0.9
+# place of the still seconds' sorted means (BASE_Q), not the median, which a rhythm of the camera's own that fills
+# more than a tenth of the seconds is part of (0 events at every phase; 0.8 left 0 to 3, 0.75 0 to 6); and a second
+# of enough pictures leaves out its largest, so that a single large picture at a rarer beat (or once) is no event
+# either: a thing that moves makes several larger.  On quiet cameras the 0.9 place is a few per cent to 1.3 times
+# the median: three other captures kept their events (some shorter); a gate camera's three 1-second events at 2.0
+# to 2.1, at none of its cars, while its whole picture's sizes wandered between 10 and 30 kB, went.
 #
 # By pictures (keypictures.py).  Each key picture compared with the one before gives a number of changed cells;
 # 1 to half of them are active, at the key picture's moment.  Its region is the rectangle around the changed
@@ -76,7 +95,7 @@ MAX_EVENTS = 5000           # records in memory at most (an hour of a camera tha
 DAYS = 30                   # NOVA_EVENTS_DAYS: files of days older than this are removed by the camera's process
 KINDS = ("motion", "sound", "lost", "back")
 SAMPLES = "samples.jsonl"
-LINE_KEYS = ("t", "n", "b", "k", "a", "c")     # a minute's line: its start, then arrays of 60 (seconds_of)
+LINE_KEYS = ("t", "n", "b", "k", "l", "a", "c")    # a minute's line: its start, then arrays of 60 (seconds_of)
 EVENTS = "events.jsonl"
 _DAY_FILE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.(samples|events)\.jsonl$")
 # ---------------------------------------------------------------------- notes (`nova note`)
@@ -111,7 +130,8 @@ def _env_float(name, default, low=None):
 
 class Rule:
     """The constants of the rules, with the environment's overrides (api.py has the defaults)."""
-    def __init__(self, ratio=None, floor=None, quiet=None, max_s=None, margin=None, base_s=None, steady_s=None):
+    def __init__(self, ratio=None, floor=None, quiet=None, max_s=None, margin=None, base_s=None, steady_s=None,
+                 base_q=None, plain=False):
         self.ratio = _env_float("NOVA_MOTION_RATIO", api.MOTION_RATIO, 1.0) if ratio is None else ratio
         self.floor = _env_float("NOVA_MOTION_FLOOR", api.MOTION_FLOOR, 0.0) if floor is None else floor
         self.base_s = _env_float("NOVA_MOTION_BASE_S", api.MOTION_BASE_S, 10.0) if base_s is None else base_s
@@ -119,14 +139,23 @@ class Rule:
         self.quiet = _env_float("NOVA_QUIET_S", QUIET_S, 0.5) if quiet is None else quiet
         self.max_s = _env_float("NOVA_EVENT_MAX_S", MAX_S, 10.0) if max_s is None else max_s
         self.margin = _env_float("NOVA_SOUND_DB", MARGIN_DB, 1.0) if margin is None else margin
+        self.plain = bool(plain)    # the size rule before WP5c: the second's largest picture in, the median
+        q = _env_float("NOVA_MOTION_BASE_Q", api.MOTION_BASE_Q, 0.5) if base_q is None else base_q
+        self.base_q = 0.5 if plain else q if 0.5 <= q <= 1.0 else api.MOTION_BASE_Q
 
 
-def second_mean(seconds):
-    """The size signal of the last second of `seconds` [(pictures, key_bytes, other_bytes)], oldest first: the
-    mean size of a picture that is not a key picture (a second with key bytes has one key picture), over that
-    second and as many before it as make api.MOTION_PICTURES pictures; None where they do not."""
+def second_mean(seconds, plain=False):
+    """The size signal of the last second of `seconds` [(pictures, key_bytes, other_bytes, largest_other_bytes)],
+    oldest first: the mean size of the second's pictures that are not key pictures (a second with key bytes has
+    one key picture) without the largest of them, where that leaves api.MOTION_PICTURES; a second with fewer: the
+    mean of all of them, over that second and as many before it as make api.MOTION_PICTURES pictures; None where
+    they do not.  `plain`, or a largest of None (samples of a Nova before December 2026's WP5c): the mean of all."""
+    pictures, key_bytes, other_bytes, largest = seconds[-1]
+    others = pictures - (1 if key_bytes else 0)
+    if not plain and largest is not None and others - 1 >= api.MOTION_PICTURES:
+        return (other_bytes - largest) / (others - 1)
     n = b = 0
-    for pictures, key_bytes, other_bytes in reversed(seconds):
+    for pictures, key_bytes, other_bytes, _ in reversed(seconds):
         n += max(0, pictures - (1 if key_bytes else 0))
         b += other_bytes
         if n >= api.MOTION_PICTURES:
@@ -141,22 +170,22 @@ class SizeSignal:
 
     def __init__(self, rule):
         self.rule = rule
-        self._back = deque(maxlen=BACK_S)   # (pictures, key_bytes, other_bytes) of the last seconds
+        self._back = deque(maxlen=BACK_S)   # (pictures, key_bytes, other_bytes, largest) of the last seconds
         self._learned = deque()             # (second, mean) of the seconds that were not active, base_s back
         self._last = deque()                # (second, mean, active) of every second with a mean, RELEARN_S back
         self._need = api.MOTION_LEARN_S     # seconds the baseline needs (after a relearning: what it was given)
         self.base = None
 
-    def second(self, t, pictures, key_bytes, other_bytes):
+    def second(self, t, pictures, key_bytes, other_bytes, largest=None):
         rule = self.rule
-        self._back.append((pictures, key_bytes, other_bytes))
-        mean = second_mean(self._back) if pictures else None
+        self._back.append((pictures, key_bytes, other_bytes, largest))
+        mean = second_mean(self._back, rule.plain) if pictures else None
         if mean is None:
             return None, self.base, False, False
         q = self._learned
         while q and q[0][0] <= t - rule.base_s:
             q.popleft()
-        base = self.base = _median(v for _, v in q) if q and len(q) >= self._need else None
+        base = self.base = _quantile((v for _, v in q), rule.base_q) if q and len(q) >= self._need else None
         on = base is not None and mean > rule.ratio * base and mean > base + rule.floor
         last = self._last
         last.append((t, mean, on))
@@ -177,7 +206,17 @@ class SizeSignal:
         """The baseline from these seconds (or the last RELEARN_S), active ones and all."""
         self._learned = deque((t, v) for t, v, *_ in (stretch if stretch is not None else self._last))
         self._need = max(1, min(api.MOTION_LEARN_S, len(self._learned)))
-        self.base = _median(v for _, v in self._learned) if self._learned else None
+        self.base = _quantile((v for _, v in self._learned), self.rule.base_q) if self._learned else None
+
+
+def size_rule_text(rule):
+    """The size rule's constants in a line, for the replay tools."""
+    if rule.plain:
+        sig = "the plain mean and the median (the rule before 2026-12-12)"
+    else:
+        sig = f"the mean without the second's largest picture, baseline at {rule.base_q:g} of the still seconds"
+    return (f"size rule: {sig}; ratio {rule.ratio:g}, floor {rule.floor:g} B, baseline {rule.base_s:g} s, "
+            f"steady {rule.steady_s:g} s, quiet {rule.quiet:g} s")
 
 
 def day_of(t):
@@ -216,6 +255,12 @@ def _union(a, b):
     x0, y0 = min(a[0], b[0]), min(a[1], b[1])
     x1, y1 = max(a[0] + a[2], b[0] + b[2]), max(a[1] + a[3], b[1] + b[3])
     return (x0, y0, x1 - x0, y1 - y0)
+
+
+def _quantile(values, q):
+    """Of the values sorted, the one at index floor(q * n) (the median for q 0.5, as _median has it)."""
+    s = sorted(values)
+    return _median(s) if q == 0.5 else s[min(len(s) - 1, int(q * len(s)))] if s else 0.0
 
 
 def _median(values):
@@ -294,6 +339,8 @@ class Activity:
             m = self._minute
             m["n"][slot] += 1
             m["k" if key else "b"][slot] += int(size)
+            if not key and size > m["l"][slot]:
+                m["l"][slot] = int(size)
             if key:
                 if self._key_t is not None:
                     self._key_gap = t - self._key_t
@@ -361,8 +408,8 @@ class Activity:
             if m is not None:
                 self._close_seconds(m, 60)
                 self._finish_minute()
-            self._minute = m = {"t": start, "n": [0] * 60, "b": [0] * 60, "k": [0] * 60, "a": [None] * 60,
-                                "c": [None] * 60, "_done": 0}
+            self._minute = m = {"t": start, "n": [0] * 60, "b": [0] * 60, "k": [0] * 60, "l": [0] * 60,
+                                "a": [None] * 60, "c": [None] * 60, "_done": 0}
         slot = sec - start
         self._close_seconds(m, slot)
         return slot
@@ -372,7 +419,7 @@ class Activity:
         learns from them."""
         while m["_done"] < upto:
             i = m["_done"]
-            self._second_sizes(m["t"] + i, m["n"][i], m["k"][i], m["b"][i])
+            self._second_sizes(m["t"] + i, m["n"][i], m["k"][i], m["b"][i], m["l"][i])
             a = m["a"][i]
             if a is not None and not self._sec_active:
                 q = self._sound_learned
@@ -405,8 +452,8 @@ class Activity:
             self._write(SAMPLES, line, m["t"])
 
     # ------------------------------------------------------------------ the motion rule
-    def _second_sizes(self, sec, pictures, key_bytes, other_bytes):
-        mean, base, on, steady = self._sizes.second(sec, pictures, key_bytes, other_bytes)
+    def _second_sizes(self, sec, pictures, key_bytes, other_bytes, largest):
+        mean, base, on, steady = self._sizes.second(sec, pictures, key_bytes, other_bytes, largest)
         ev = self._motion
         if steady:
             if ev is not None:
@@ -608,8 +655,11 @@ def seconds_of(lines, start=None, end=None):
                 continue
             try:
                 cells = line.get("c")       # (a file of before WP5 has none)
+                big = line.get("l")         # (nor one of before WP5c this)
                 out.append({"t": t, "time": stamp(t), "pictures": line["n"][i], "key_bytes": line["k"][i],
-                            "other_bytes": line["b"][i], "sound_dbfs": line["a"][i],
+                            "other_bytes": line["b"][i],
+                            "largest_other_bytes": big[i] if isinstance(big, list) and len(big) == 60 else None,
+                            "sound_dbfs": line["a"][i],
                             "changed_cells": cells[i] if isinstance(cells, list) and len(cells) == 60 else None})
             except (KeyError, IndexError, TypeError):
                 break

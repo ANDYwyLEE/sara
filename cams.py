@@ -2045,12 +2045,14 @@ def sample_lines(r):
     if not rows:
         return f"{r['camera']}  no samples from {r['from']['time']} to {r['to']['time'][11:]}"
     out = [f"{r['camera']}  {rows[0]['time']} to {rows[-1]['time'][11:]}  {len(rows)} s",
-           f"{'time':<10}  {'pictures':>8}  {'key bytes':>9}  {'other bytes':>11}  {'dBFS':>6}  {'cells':>5}"]
+           f"{'time':<10}  {'pictures':>8}  {'key bytes':>9}  {'other bytes':>11}  {'largest':>7}  {'dBFS':>6}  "
+           f"{'cells':>5}"]
     for s in rows:
         a = "" if s.get("sound_dbfs") is None else f"{s['sound_dbfs']:.1f}"
         c = "" if s.get("changed_cells") is None else str(s["changed_cells"])
-        out.append(f"{s['time'][11:]:<10}  {s['pictures']:>8}  {s['key_bytes']:>9}  {s['other_bytes']:>11}  {a:>6}"
-                   f"  {c:>5}".rstrip())
+        big = "" if s.get("largest_other_bytes") is None else str(s["largest_other_bytes"])
+        out.append(f"{s['time'][11:]:<10}  {s['pictures']:>8}  {s['key_bytes']:>9}  {s['other_bytes']:>11}  "
+                   f"{big:>7}  {a:>6}  {c:>5}".rstrip())
     out += [f"! {note}" for note in r["notes"]]
     return "\n".join(out)
 

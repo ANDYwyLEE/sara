@@ -63,7 +63,8 @@ def test_a_second_counts_its_pictures_their_bytes_and_the_loudest_sound():
     a.video(140, False, T0 + 2.5)          # a second without anything between them
     s = {x["t"]: x for x in a.samples(T0, T0 + 2)}
     assert s[int(T0)] == {"t": int(T0), "time": activity.stamp(T0), "pictures": 3, "other_bytes": 280,
-                          "key_bytes": 20000, "sound_dbfs": -31.5, "changed_cells": None}
+                          "largest_other_bytes": 150, "key_bytes": 20000, "sound_dbfs": -31.5,
+                          "changed_cells": None}
     assert (s[int(T0) + 1]["pictures"], s[int(T0) + 1]["sound_dbfs"]) == (0, None)        # no sound: None, not a level
     assert s[int(T0) + 2]["other_bytes"] == 140 and len(s) == 3
 
@@ -80,7 +81,7 @@ def test_samples_are_written_one_line_a_minute_and_read_back_as_memory_has_them(
     assert files == [f"{day}.samples.jsonl"]               # no events
     lines = [json.loads(x) for x in open(folder / files[0])]
     assert [x["t"] for x in lines] == [T0, T0 + 60, T0 + 120]
-    assert all(len(x[k]) == 60 for x in lines for k in ("n", "b", "k", "a", "c"))
+    assert all(len(x[k]) == 60 for x in lines for k in ("n", "b", "k", "l", "a", "c"))
     assert lines[1]["a"][1] == -45.0 and lines[0]["a"][0] is None and sum(lines[0]["n"]) == 600
     assert activity.read_samples(str(folder), T0, T0 + 179) == a.samples(T0, T0 + 179)
     if os.name != "nt":
@@ -135,7 +136,7 @@ def test_a_still_scene_makes_no_event_and_a_moving_one_makes_one_with_its_begin_
     assert begin["found_by"] == "sizes" and begin["region"] is None
     assert done["from"]["t"] == begin["t"] and done["to"]["t"] == done["t"] == end   # the end of its last second
     assert done["pictures"] == 40 and done["bytes"] == 40 * 3000 and done["key_pictures"] == 0
-    assert done["peak_ratio"] == pytest.approx(3000 / done["base_bytes"], abs=0.1)
+    assert done["peak_ratio"] == pytest.approx(3000 / done["base_bytes"], rel=0.01)     # (base_bytes is rounded)
     assert done["seconds"] == 4.0 and done["more"] is False and done["found_by"] == "sizes" and done["region"] is None
 
 
@@ -162,15 +163,20 @@ def test_the_rule_reads_a_second_s_mean_so_a_camera_s_rhythm_of_sizes_is_no_moti
     assert a.events() == []
 
 
-def test_one_large_picture_in_a_quiet_room_is_an_event_of_its_second():
+def test_two_large_pictures_in_a_quiet_room_are_an_event_of_their_second_and_one_is_not():
     """A quiet room's events of the user's were one or two large pictures (a restaurant at 135 B a picture: the mean
-    of that second 465 B); FLOOR is low enough for them, a hiccup of a few hundred bytes is not."""
+    of that second 465 B); FLOOR is low enough for two, a hiccup of a few hundred bytes is not, and since WP5c a
+    single large picture is left out: a thing that moves makes more than one picture larger."""
     a = fresh()
     t = still_scene(a, 60, small=(120, 150))
     a.video(600, False, t + 0.05)                          # a few hundred bytes more: the mean +45 B
+    a.video(600, False, t + 0.06)
     t = still_scene(a, 10, start=t + 0.1, small=(120, 150), seed=2)
+    a.video(9000, False, t + 0.05)                         # one picture of 9 kB alone
+    t = still_scene(a, 10, start=t + 0.1, small=(120, 150), seed=4)
     assert a.events() == []
-    a.video(3500, False, t + 0.05)                         # 3.5 kB: that second's mean 460 B
+    a.video(3500, False, t + 0.05)                         # two of 3.5 kB: that second's mean without the larger 460 B
+    a.video(3400, False, t + 0.06)
     still_scene(a, 10, start=t + 0.1, small=(120, 150), seed=3)
     recs = a.events()
     assert kinds(recs) == [("motion", "begin"), ("motion", "end")] and recs[1]["seconds"] == 1.0
@@ -187,9 +193,14 @@ def test_no_event_before_the_baseline_has_its_seconds():
 
 def test_a_slow_camera_s_mean_reaches_back_for_its_pictures():
     """At 2 pictures a second one second is too few for a mean: seconds before are added up to MOTION_PICTURES."""
-    assert activity.second_mean([(2, 0, 200)]) is None
-    assert activity.second_mean([(2, 0, 200), (2, 0, 200), (2, 5000, 100)]) == 100.0     # 5 pictures, 500 B
-    assert activity.second_mean([(10, 9000, 900)]) == 100.0                             # the key picture is not one
+    assert activity.second_mean([(2, 0, 200, 150)]) is None
+    assert activity.second_mean([(2, 0, 200, 150), (2, 0, 200, 190), (2, 5000, 100, 100)]) == 100.0  # 5, 500 B
+    assert activity.second_mean([(10, 9000, 900, 100)]) == 100.0         # the key picture is not one; 9 others
+    assert activity.second_mean([(11, 9000, 2000, 1100)]) == 100.0       # 10 others: the largest left out
+    assert activity.second_mean([(11, 9000, 2000, 1100)], plain=True) == 200.0
+    assert activity.second_mean([(11, 9000, 2000, None)]) == 200.0       # (samples of before: the plain mean)
+    assert activity.second_mean([(6, 0, 1500, 1000)]) == 100.0           # 6 others: 5 left
+    assert activity.second_mean([(5, 0, 1400, 1000)]) == 280.0           # 5: taken whole, as before
 
 
 def test_key_pictures_are_never_active():
@@ -270,6 +281,101 @@ def test_the_rule_s_constants_come_from_the_environment(monkeypatch):
     monkeypatch.setenv("NOVA_MOTION_RATIO", "lots")
     monkeypatch.setenv("NOVA_QUIET_S", "0")                # below what makes sense: the default
     assert Rule().ratio == api.MOTION_RATIO and Rule().quiet == api.MOTION_QUIET_S
+
+
+def test_the_baseline_s_place_comes_from_the_environment_and_plain_is_the_rule_before(monkeypatch):
+    monkeypatch.setenv("NOVA_MOTION_BASE_Q", "0.75")
+    assert Rule().base_q == 0.75 and Rule(plain=True).base_q == 0.5
+    monkeypatch.setenv("NOVA_MOTION_BASE_Q", "2")          # no place in a sorted list: the default
+    assert Rule().base_q == api.MOTION_BASE_Q
+
+
+def beat_camera(a, seconds, fps, base, every, big, start=T0, gop=2.0, seed=7):
+    """A still camera of `base` bytes a picture (+-10 %) that sends one non-key picture of `big` bytes every
+    `every` seconds."""
+    r = random.Random(seed)
+    per_gop, per_beat = int(gop * fps), int(every * fps)
+    for i in range(int(seconds * fps)):
+        key = i % per_gop == 0
+        size = 40 * base if key else big if i % per_beat == per_beat // 2 + 1 else int(base * r.uniform(0.9, 1.1))
+        a.video(size, key, start + i / fps)
+    return start + int(seconds * fps) / fps
+
+
+@pytest.mark.parametrize("fps", [10, 20, 25])
+def test_one_large_picture_at_a_fixed_beat_is_no_motion_whatever_the_beat_and_the_baseline(fps):
+    """WP5c: the camera at 20 a second made an event every 6 s once its baseline fell (one picture lifted its
+    second's mean just over RATIO).  The second's largest picture is left out: no beat, however rare, is motion;
+    by the plain mean (the rule before) the same camera makes events."""
+    for base in (130, 1500, 4000):
+        for every in (3, 6, 20):
+            big = max(20000, 12 * base)
+            a = fresh()
+            beat_camera(a, 300, fps, base, every, big)
+            assert a.events() == [], (fps, base, every)
+    b = fresh(plain=True)
+    beat_camera(b, 300, fps, 130, 20, 20000)
+    assert len([r for r in b.events() if r.get("state") == "end"]) >= 10
+
+
+def cycle_camera(a, seconds, phase=0.0, start=T0, fps=20, moves=None, seed=8):
+    """The camera at 20 a second as it was captured (December 2026): key pictures every 3 s, by turns 170 kB and
+    95 kB; the second after the large one 70 to 300 B a picture; after the smaller one, for 3 s, pictures of 1 to
+    4 kB with a large one of 10 to 40 kB every 0.5 s or so.  `moves` (from, to): every picture 3 times larger."""
+    r = random.Random(seed)
+    for i in range(int(seconds * fps)):
+        t = start + phase + i / fps
+        k, j = divmod(i % (6 * fps), 3 * fps)               # which half of the 6 s cycle, and the picture in it
+        if j == 0:
+            size, key = (170000 if k == 0 else 95000), True
+        elif k == 0:
+            size, key = (r.randint(70, 300) if j < fps else r.randint(300, 2000)), False
+        else:
+            size, key = (r.randint(10000, 40000) if j % 11 == 1 else r.randint(1000, 4000)), False
+        if moves and moves[0] <= t - start < moves[1] and not key:
+            size *= 3
+        a.video(size, key, t)
+
+
+def test_a_camera_s_own_cycle_of_large_and_small_seconds_is_no_motion_at_any_phase():
+    """Whole seconds of that camera swing twentyfold in its 6 s cycle; a median of 90 s falls between the cycle's
+    high and low seconds.  The baseline at 0.9 of the still seconds holds the cycle, at every phase of the camera's
+    seconds against the clock's; the plain rule made events at some."""
+    plain = 0
+    for phase in (0.0, 0.25, 0.5, 0.75):
+        a = fresh()
+        cycle_camera(a, 600, phase)
+        assert a.events() == [], phase
+        b = fresh(plain=True)
+        cycle_camera(b, 600, phase)
+        plain += len([r for r in b.events() if r.get("state") == "end"])
+    assert plain > 0
+    a = fresh()
+    cycle_camera(a, 600, moves=(300, 306))                  # something moves for 6 s: every picture larger
+    ends = [r for r in a.events() if r.get("state") == "end"]
+    assert len(ends) == 1 and 300 <= ends[0]["from"]["t"] - T0 <= 306
+
+
+@pytest.mark.parametrize("fps", [10, 25])
+def test_motion_that_raises_every_picture_of_a_second_is_found_at_the_ratio(fps):
+    """Real motion makes all the pictures of a second larger: 2.3 times a baseline of 1.1 kB is found (the 0.9
+    place of a still scene's means is a few per cent above its median), 1.6 times is not."""
+    for times, found in ((2.3, True), (1.6, False)):
+        a = fresh()
+        t = still_scene(a, 120, fps=fps, small=(1000, 1200), key=40000)
+        t = moving(a, t, 3.0, size=int(1100 * times), fps=fps)
+        still_scene(a, 20, start=t, fps=fps, small=(1000, 1200), key=40000, seed=2)
+        assert (kinds(a.events()) == [("motion", "begin"), ("motion", "end")]) is found, (fps, times)
+
+
+def test_a_slow_camera_s_seconds_are_taken_whole_as_before():
+    """At 3 pictures a second no second has the pictures to leave one out: a large picture counts as it did."""
+    a, b = fresh(), fresh(plain=True)
+    for x in (a, b):
+        t = still_scene(x, 120, fps=3, gop=4.0, small=(120, 150))
+        x.video(4000, False, t + 0.1)
+        still_scene(x, 20, start=t + 0.34, fps=3, gop=4.0, small=(120, 150), seed=2)
+    assert kinds(a.events()) == kinds(b.events()) == [("motion", "begin"), ("motion", "end")]
 
 
 # ---------------------------------------------------------------- motion by pictures (keypictures.py hands them in)
