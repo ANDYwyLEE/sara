@@ -12,8 +12,11 @@ import re
 import time
 
 API = 1                         # the contract's version: additions keep it, a change that breaks a caller raises it
-HTTP = False                    # `nova serve` is not built yet: the manual says so and leaves the HTTP lines out
+HTTP = True                     # `nova serve` answers these commands over HTTP (serve.py): the manual has its part
 HTTP_PREFIX = "/v1"
+HTTP_PORT = 8600                # nova serve's port unless --port says otherwise
+HTTP_AT_ONCE = 32               # requests nova serve answers at a time (a long poll counts); one more is told `busy`
+HTTP_FILES = HTTP_PREFIX + "/files/"    # + a name a reply's `url` gave: the JPEG or MP4 itself
 
 
 # ---------------------------------------------------------------------- moments
@@ -76,14 +79,16 @@ class P:
 class F:
     """A field of a reply.  `type`: string, number, integer, boolean, moment, held, or "list of X";
     `when`: where it is not in every reply of its kind; `null`: where it can be null; `varies`: a number that is
-    different every time for the same request (the time it took; the size of what an encoder made)."""
-    def __init__(self, name, type, meaning, when=None, null=False, varies=False, kinds=None, optional=False):
+    different every time for the same request (the time it took; the size of what an encoder made); `door`:
+    "http" for a field that is in the replies over HTTP alone."""
+    def __init__(self, name, type, meaning, when=None, null=False, varies=False, kinds=None, optional=False,
+                 door=None):
         self.name, self.type, self.meaning, self.when = name, type, meaning, when
-        self.null, self.varies, self.kinds, self.optional = null, varies, kinds, optional
+        self.null, self.varies, self.kinds, self.optional, self.door = null, varies, kinds, optional, door
 
     def as_dict(self):
         d = {"name": self.name, "type": self.type, "meaning": self.meaning}
-        for k in ("when", "kinds"):
+        for k in ("when", "kinds", "door"):
             if getattr(self, k):
                 d[k] = getattr(self, k)
         if self.null:
@@ -106,7 +111,7 @@ VOCABULARY = [
              "or yesterday when today's is still to come); a day and a time, `\"2026-12-12 02:13:20\"`; seconds "
              "since 1970, `1797038000.5`. Quote a WHEN that has a space."),
     ("moment", "A moment in a reply: `{\"t\": seconds since 1970, \"time\": \"YYYY-MM-DD HH:MM:SS.d\"}`, `time` on "
-               "this computer's clock. `t` can be given back as a WHEN, unchanged."),
+               "this computer's clock, its tenths cut, not rounded. `t` can be given back as a WHEN, unchanged."),
     ("from, to", "A stretch of time: two WHENs in a request, two moments in a reply. `to` left out means now."),
     ("time of a picture", "When its packet arrived at this computer, not the camera's own clock (cameras' clocks "
                           "step and start again)."),
@@ -140,10 +145,17 @@ ERRORS = {
                              "this camera does not write it (or not for that time)."),
     "no_pictures": (1, 409, "The camera has no picture that can be made into one yet: none has come, no key "
                             "picture yet, or its video cannot be decoded here; the message says which."),
-    "busy": (1, 429, "The camera is making a clip; one at a time. Ask again when it is done."),
+    "busy": (1, 429, "The camera is making a clip (one at a time), or over HTTP the server is answering all the "
+                     "requests it takes at once. Ask again when it is done."),
     "timeout": (1, 504, "The camera did not answer in time (or `--wait` ended without a new record)."),
     "failed": (1, 500, "Something went wrong inside Nova; the message says what, the camera's log says more."),
+    "unauthorized": (2, 401, "Over HTTP: the request has no header `Authorization: Bearer TOKEN` with the server's "
+                             "token."),
+    "not_found": (2, 404, "Over HTTP: no such path, or a file the server no longer keeps (stills an hour, clips a "
+                          "day)."),
 }
+HTTP_ONLY = ("unauthorized", "not_found")       # codes of the server alone: a command line never gets them
+HTTP_ERRORS = ("unauthorized", "not_found", "busy", "failed")   # any request over HTTP can get these
 
 ENVELOPE = [
     F("ok", "boolean", "true: the reply holds what was asked for; false: it holds why not."),
@@ -171,6 +183,8 @@ OK, CAMERA = ENVELOPE
 NOTES = F("notes", "list of string", "What was done in place of what was asked for, and why; usually empty.")
 HELD = F("held", "held", "What the camera's memory holds now.", null=True)
 PATH = F("path", "string", "The file written, an absolute path on this computer.")
+URL = F("url", "string", "Over HTTP: the path on the server to GET, with the same token, for the file itself.",
+        door="http")
 MS = F("ms", "integer", "How long it took to make, in milliseconds.", varies=True)
 SOURCE_W = F("source_width", "integer", "The camera's picture: its width.")
 SOURCE_H = F("source_height", "integer", "The camera's picture: its height.")
@@ -263,8 +277,9 @@ COMMANDS = {
               choices=["motion", "sound", "lost", "back"]),
             P("wait", "float", "Print the first record written from now on and end (exit 0); end with `timeout` "
                                "(exit 1) after this many seconds without one. What an agent runs in the background "
-                               "to be woken.", low=1, high=86400),
-            P("follow", "flag", "Print every record from now on as it is written, until stopped.", http=False),
+                               "to be woken. `--kind` chooses which records wake it.", low=1, high=86400),
+            P("follow", "flag", "Print every record from now on as it is written, until stopped (over HTTP: while "
+                                "the connection stays open)."),
             JSON,
         ],
         "rules": [("one_of", "wait", "follow"), ("order", "from", "to")],
@@ -341,7 +356,7 @@ COMMANDS = {
                   ("order", "from", "to"), ("one_of", "o", "dir"), ("one_camera", "o")],
         "reply": "One line per camera.",
         "fields": [
-            OK, CAMERA, PATH,
+            OK, CAMERA, PATH, URL,
             F("bytes", "integer", "The JPEG's size.", varies=True),
             F("width", "integer", "The JPEG's width."),
             F("height", "integer", "The JPEG's height."),
@@ -349,8 +364,8 @@ COMMANDS = {
             F("columns", "integer", "Stills in a row of the sheet; 1 for a still."),
             SOURCE_W, SOURCE_H,
             F("region", "string", "The part of the camera's picture shown, rx,ry,rw,rh."),
-            F("age_seconds", "number", "How old the newest still's picture was when it was made: above a few "
-                                       "seconds for `now`, the camera is not sending."),
+            F("age_seconds", "number", "How old the newest still's picture was when it was made: for a still of "
+                                       "now, above a few seconds means the camera is not sending."),
             DECODED, MS, NOTES,
         ],
         "errors": ["unknown_camera", "bad_parameter", "not_running", "not_held", "no_pictures", "timeout",
@@ -358,8 +373,10 @@ COMMANDS = {
         "notes": [
             "Without `--recent` a camera holds only the pictures since its last key picture: a still of now and "
             "nothing before. `held` in `nova cameras` says how far back each reaches.",
-            "`--at` gives the camera's picture of that moment: the last one that had arrived by then.",
-            "A sheet spreads its stills evenly over the stretch; `--width` is the whole sheet's (a sheet of 6 at 1280 "
+            "`--at`, and each still of a sheet, gives the camera's picture of that moment: the last one that had "
+            "arrived by then.",
+            "A sheet spreads its stills evenly over the stretch; `--width` is the whole sheet's, rounded down to "
+            "whole stills (a sheet of 6 at 1280 "
             "has stills about 420 wide). Stills at least two key picture intervals apart (camera's own, often 2 to 4 "
             "s) are key pictures, one decoded picture each: a sheet over ten minutes costs what one over ten seconds "
             "costs; closer stills decode every picture between them (`decoded`). Moments that show the same picture "
@@ -378,10 +395,10 @@ COMMANDS = {
             ID_ONE,
             FROM.but(required=True),
             TO.but(meaning="Where the clip ends."),
-            P("as", "choice", "copy: the camera's packets as they came, from the key picture before `--from` on: "
-                              "exact, as large as the camera's stream, nothing decoded. keys: the key pictures "
-                              "alone, scaled and encoded as H.264: the cheapest way to see a stretch. video: every "
-                              "picture, at most `--fps` a second, scaled and encoded.",
+            P("as", "choice", "copy: the camera's packets as they came: exact, as large as the camera's stream, "
+                              "nothing decoded. keys: the key pictures alone (one every 1 to 4 s), scaled and "
+                              "encoded as H.264: the cheapest way to see minutes. video: every picture, at most "
+                              "`--fps` a second, scaled and encoded: for an event of seconds, or to see motion.",
               default="copy", choices=["copy", "keys", "video"]),
             P("width", "int", "Of the video (keys, video); never wider than the camera's pixels.", default=640,
               low=16, high=8192),
@@ -395,7 +412,7 @@ COMMANDS = {
                   ("only_as", "fps", "video"), ("order", "from", "to"), ("one_of", "o", "dir")],
         "reply": "One line.",
         "fields": [
-            OK, CAMERA, PATH,
+            OK, CAMERA, PATH, URL,
             F("bytes", "integer", "The file's size.", varies=True),
             F("as", "string", "copy, keys or video."),
             F("from", "moment", "When its first picture came (at 0 s in the file)."),
@@ -412,6 +429,7 @@ COMMANDS = {
         "errors": ["unknown_camera", "bad_parameter", "not_running", "not_held", "no_pictures", "busy", "timeout",
                    "failed"],
         "notes": [
+            "Every way begins at the key picture before `--from` (up to 4 s earlier; `from` in the reply says when). "
             "A clip is one connection (it ends where the camera's connection ended, and says so), 15 min at most, "
             "and has **no sound** yet: a `sound` event can be seen, not heard.",
             "Five minutes on a 24-core PC: copy 0.06 to 0.23 s (18 to 288 MB); keys 0.2 to 0.8 s (about 2 MB, 150 "
@@ -539,7 +557,10 @@ def parse(cmd, pairs, now=None, door="cli"):
     for name, text in pairs:
         p = param(cmd, name)
         if p is None:
-            known = ", ".join(f"`{flag_text(q)}`" for q in spec["params"] if q.type != "camera")
+            if door == "http":
+                known = ", ".join(f"`{q.name}`" for q in spec["params"] if q.http) or "nothing"
+            else:
+                known = ", ".join(f"`{flag_text(q)}`" for q in spec["params"] if q.type != "camera")
             what = f"`{name}`" if door == "http" else f"`{name if str(name).startswith('-') else '--' + name}`"
             return None, _bad(cmd, f"nova {cmd} does not know {what}; it takes {known}.")
         if p.type == "camera":
@@ -641,8 +662,67 @@ def parse_query(cmd, query, camera=None, now=None):
     except ValueError:
         return None, _bad(cmd, f"the query {query!r} cannot be read.")
     if camera is not None:
+        if any(name == "camera" for name, _ in pairs):
+            return None, _bad(cmd, f"the camera is named in the path ({http_path(cmd, '{camera}')}), not in the "
+                                   f"query.")
         pairs = [("camera", camera)] + pairs
     return parse(cmd, pairs, now, door="http")
+
+
+# ---------------------------------------------------------------------- the same over HTTP
+
+def http_path(cmd, camera=None):
+    """`/v1/cameras/gate/look`: where a command is asked over HTTP (`{camera}` filled in where given)."""
+    from urllib.parse import quote
+    path = HTTP_PREFIX + COMMANDS[cmd]["http"][1]
+    return path if camera is None else path.replace("{camera}", camera if camera == "{camera}" else
+                                                    quote(camera, safe=""))
+
+
+def http_request(cmd, words):
+    """A command line's words of `cmd` -> the same request over HTTP, `GET /v1/...?...`; None where it has a part
+    HTTP does not take."""
+    from urllib.parse import quote
+    pairs = cli_pairs(cmd, words)
+    ids = [v for n, v in pairs if n == "camera"]
+    camera = None
+    if "{camera}" in COMMANDS[cmd]["http"][1]:
+        if len(ids) != 1:
+            return None                         # over HTTP these ask one camera a request
+        camera, ids = ids[0], ids[1:]
+    query = [("camera", i) for i in ids]
+    for name, text in pairs:
+        p = param(cmd, name)
+        if name == "camera":
+            continue
+        if p is None or not p.http:
+            return None
+        query.append((name, "1" if p.type == "flag" else text))
+    q = "&".join(f"{n}={quote(str(v), safe=':,')}" for n, v in query)
+    return f"GET {http_path(cmd, camera)}" + (f"?{q}" if q else "")
+
+
+def http_hint(hint):
+    """A failure's hint (`nova look gate --at 1797062280.0`) as the request over HTTP that would work."""
+    if str(hint or "").startswith("GET "):
+        return hint
+    words = str(hint or "").split()
+    if len(words) < 2 or words[0] != "nova" or "..." in words:
+        return None
+    if words[1] == "api":
+        return f"GET {HTTP_PREFIX}/manual"
+    if words[1] not in COMMANDS:
+        return None
+    return http_request(words[1], words[2:])
+
+
+def http_status(replies):
+    """The status of an HTTP reply of these lines: 200 when one is ok (each line says its own); else the first
+    failure's, a request that is wrong (exit 2) before a camera that gave nothing."""
+    bad = [r for r in replies if r and not r.get("ok")]
+    if not replies or len(bad) < len(replies) and not any(ERRORS[r["error"]][0] == 2 for r in bad):
+        return 200
+    return ERRORS[sorted(bad, key=lambda r: -ERRORS[r["error"]][0])[0]["error"]][1]
 
 
 # ---------------------------------------------------------------------- checking a reply against the table
@@ -686,12 +766,14 @@ def _event_has(field, rec):
     return False
 
 
-def check_fields(obj, fields, where="reply", event=False, searched=True):
+def check_fields(obj, fields, where="reply", event=False, searched=True, http=False):
     """What is wrong with an object by its fields: one that is not in the table, one that is missing, a type."""
     problems = [f"{where}.{k} is not in the table" for k in obj if k not in {f.name for f in fields}]
     for f in fields:
         if event:
             expected = _event_has(f, obj)
+        elif f.door == "http":
+            expected = http
         elif f.when == SEARCHED:
             expected = searched
         else:
@@ -706,16 +788,17 @@ def check_fields(obj, fields, where="reply", event=False, searched=True):
     return problems
 
 
-def check_reply(cmd, reply, searched=True):
-    """What is wrong with a reply of `cmd` by the table: [] when nothing."""
+def check_reply(cmd, reply, searched=True, http=False):
+    """What is wrong with a reply of `cmd` by the table: [] when nothing.  `http`: a reply over HTTP (its fields
+    of that door, and the errors any request there can get)."""
     if not isinstance(reply, dict):
         return ["the reply is not an object"]
     if reply.get("ok") is False:
         problems = check_fields(reply, ENVELOPE + FAILURE)
-        if reply.get("error") not in COMMANDS[cmd]["errors"]:
+        if reply.get("error") not in COMMANDS[cmd]["errors"] + (list(HTTP_ERRORS) if http else []):
             problems.append(f"error {reply.get('error')!r} is not one of nova {cmd}'s errors")
         return problems
-    return check_fields(reply, COMMANDS[cmd]["fields"], searched=searched)
+    return check_fields(reply, COMMANDS[cmd]["fields"], searched=searched, http=http)
 
 
 # ---------------------------------------------------------------------- the table as JSON
@@ -727,7 +810,12 @@ def table():
         "vocabulary": [{"term": t, "meaning": m} for t, m in VOCABULARY],
         "envelope": [f.as_dict() for f in ENVELOPE],
         "failure": [f.as_dict() for f in FAILURE],
-        "errors": [{"error": c, "exit": e, "http": h, "meaning": m} for c, (e, h, m) in ERRORS.items()],
+        "errors": [{"error": c, "exit": None if c in HTTP_ONLY else e, "http": h, "meaning": m}
+                   for c, (e, h, m) in ERRORS.items()],
+        "http": {"manual": f"GET {HTTP_PREFIX}/manual", "table": f"GET {HTTP_PREFIX}",
+                 "openapi": f"GET {HTTP_PREFIX}/openapi.json", "files": f"GET {HTTP_FILES}NAME",
+                 "token": "header Authorization: Bearer TOKEN", "errors_of_every_request": list(HTTP_ERRORS),
+                 "at_once": HTTP_AT_ONCE},
         "objects": {k: [f.as_dict() for f in v] for k, v in OBJECTS.items()},
         "commands": {c: {"summary": COMMANDS[c]["summary"], "cli": synopsis(c),
                          "http": f"{COMMANDS[c]['http'][0]} {HTTP_PREFIX}{COMMANDS[c]['http'][1]}",
@@ -739,6 +827,8 @@ def table():
                          "examples": [{"cli": f"nova {c} {a}".strip(), "why": why, "output": example_output(c, a)}
                                       for a, why in COMMANDS[c]["examples"]]}
                      for c in ORDER},
+        "http_examples": [{"request": f"GET {path}", "token": how != "no token", "why": why,
+                           "output": example_output("GET", path)} for path, why, how in HTTP_EXAMPLES],
     }
 
 
@@ -781,6 +871,8 @@ def usage(indent=2, width=118):
                              initial_indent=" " * (indent + 12), subsequent_indent=" " * (indent + 12))
     out.append(" " * indent + "nova api [COMMAND] [--json | --openapi]  these five commands' manual, for programs "
                               "and AI agents (docs/agents.md)")
+    out.append(" " * indent + "nova serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE]  the five over HTTP, "
+                              "for an agent elsewhere")
     return "\n".join(out)
 
 
@@ -883,9 +975,11 @@ WOKEN = """\
 `nova events --wait S` prints the first record written after it starts and ends with exit 0; after S seconds
 without one it prints a `timeout` reply and ends with exit 1. Run it in the background, read its line when it
 ends, then look; run it again to wait for the next. A motion event's `begin` record is written about a second after
-movement began, its `end` record 5 s after it stopped. `--wait` and `--follow` read the event files: they need a
+movement began, its `end` record 5 s after it stopped: the first record can be the end of an event that began
+before you waited; to see one begin, wait again until a record has `"state": "begin"`. `--kind motion` wakes for
+motion alone. `--wait` and `--follow` read the event files: they need a
 camera that writes them (`events_on_disk` in `nova cameras`); for others, ask `nova events ID --from -1m` now and
-then."""
+then. Over HTTP the same is `GET /v1/events?wait=S`: the request is held until the record comes."""
 
 LIMITS = """\
 ## Limits
@@ -896,13 +990,32 @@ LIMITS = """\
   yet.
 - One clip at a time per camera; a clip is one connection, 15 min at most, without sound.
 - These commands never start, stop or change a camera, and no reply carries a camera's address or password.
-- Files Nova writes without `-o`/`--dir` are removed by it: stills after an hour, clips after a day."""
+- Files Nova writes without `-o`/`--dir` are removed by it: stills after an hour, clips after a day.
+- `nova serve` answers {at_once} requests at a time (a held `wait` or `follow` counts); one more is told `busy`."""
 
-HTTP_TEXT_OFF = """\
+HTTP_TEXT = """\
 ## Over HTTP
 
-This version has no HTTP server. When it has (`nova serve`), the paths are the ones `nova api --openapi` names,
-every query parameter is the option's name without its dashes, and the replies are these."""
+`nova serve`, started by the computer's owner, answers the same five commands over HTTP: an agent on another
+machine needs the server's address, its token and an HTTP client such as curl. Below, `$NOVA` is the address the
+owner gave (`http://127.0.0.1:{port}` on the computer itself) and `$TOKEN` the token.
+
+| request | is |
+|---|---|
+{rows}
+
+- Every request is a GET with the header `Authorization: Bearer $TOKEN`.
+- A query parameter is the option's name without its dashes (`from=-10m&width=640`), a flag `follow=1`, several
+  cameras `camera=gate&camera=yard`; options marked (command line alone) are refused. Quote the URL for the shell;
+  a space in a WHEN is `%20`.
+- The body is the `--json` reply, every line one JSON object (`application/x-ndjson`; `samples`, `look` and `clip`
+  give one line). `look` and `clip` add `url`: GET it with the same token for the JPEG or the MP4. A `hint` is the
+  request that would work.
+- The status is 200 when a camera answered (with several cameras each line says its own), else the error's (the
+  table above; `(HTTP 404)` under an example). `{files}NAME` serves only names a reply gave, while Nova keeps
+  the file.
+- `wait=S` holds the request until the first new record, or a `timeout` reply after S s; `follow=1` sends each new
+  record as a line while the connection stays open (`curl -sN`)."""
 
 
 def manual():
@@ -911,7 +1024,8 @@ def manual():
     out = [f"# Nova for programs and AI agents", "",
            f"API version {API}. This page is printed by `nova api` and is the exact contract of these commands; "
            f"`nova api COMMAND` (the same as `nova COMMAND --help`) prints one command's part, `nova api --json` the "
-           f"table it is made from.", "",
+           f"table it is made from. An agent on another machine asks the same over HTTP: each command line below is "
+           f"a GET request there (\"Over HTTP\" near the end, and this page is `GET {HTTP_PREFIX}/manual`).", "",
            INTRO.format(commands=rows), "", "## Words", "", "| word | meaning |", "|---|---|"]
     out += [f"| {t} | {_md(m)} |" for t, m in VOCABULARY]
     out += ["", "## Replies and errors", "",
@@ -920,26 +1034,64 @@ def manual():
             "add fields, never take one away. Without `--json` the same reply comes as short lines for a person. "
             "A reply that has nothing has `ok: false` and:", ""]
     out += _field_rows(FAILURE) + [""]
-    out += ["| error | exit | meaning |", "|---|---|---|"]
-    out += [f"| `{c}` | {e} | {_md(m)} |" for c, (e, _, m) in ERRORS.items()]
+    out += ["| error | exit | HTTP | meaning |", "|---|---|---|---|"]
+    out += [f"| `{c}` | {'' if c in HTTP_ONLY else e} | {h} | {_md(m)} |" for c, (e, h, m) in ERRORS.items()]
     out += ["", "The exit code is 0 when every reply is ok, 2 when the request itself is wrong, else 1. Every "
-                "reply goes to standard output.", "",
+                "reply goes to standard output. Over HTTP the status says the same (below).", "",
             "Objects inside replies:", ""]
     for name in ("held", "event", "sample"):
         out += [f"`{name}`:", ""] + _field_rows(OBJECTS[name], kinds=name == "event") + [""]
     out += [WAY, ""]
     for c in ORDER:
         out.append(command_text(c))
-    out += [WOKEN, "", (http_text() if HTTP else HTTP_TEXT_OFF), "", LIMITS, "",
+    out += [WOKEN, "", http_text(), "", LIMITS.format(at_once=HTTP_AT_ONCE), "",
             "## Version", "",
             f"`api: {API}`. Fields and options are added without changing it; one that is renamed or removed "
             f"raises it.", ""]
     return "\n".join(out).rstrip("\n") + "\n"
 
 
-def http_text():          # pragma: no cover - when nova serve exists
-    rows = [f"- `{COMMANDS[c]['http'][0]} {HTTP_PREFIX}{COMMANDS[c]['http'][1]}`: `nova {c}`" for c in ORDER]
-    return "## Over HTTP\n\n" + "\n".join(rows)
+# The examples over HTTP, in this order against one server (the file of the third is fetched by the fourth):
+# (path and query, why, how): how is "" (with the token), "-o FILE" (the file written, the body not shown) or
+# "no token".  Their output is stored in EXAMPLES under "GET path" by docs/gen_api.py --examples.
+HTTP_EXAMPLES = [
+    ("/v1/events?camera=gate&from=02:00&to=03:00", "`nova events gate --from 02:00 --to 03:00 --json` over HTTP.",
+     ""),
+    ("/v1/cameras/gate/look?from=-60s&tiles=4&width=640", "A sheet of the last minute: its `url` is the JPEG.", ""),
+    ("/v1/files/gate-20261212-080000-000.jpg", "The JPEG itself, with the same token.", "-o sheet.jpg"),
+    ("/v1/cameras/gate/clip?from=02:13:20&to=02:13:26", "A failure: the status says it too, and `hint` is the "
+                                                         "request that would work.", ""),
+    ("/v1/events?camera=gate&wait=1", "Waiting to be woken: nothing new came within the second.", ""),
+    ("/v1/cameras", "Without the token.", "no token"),
+]
+
+
+def curl_line(path, how):
+    """The curl command of an example over HTTP."""
+    auth = "" if how == "no token" else '-H "Authorization: Bearer $TOKEN" '
+    out = f"{how} " if how.startswith("-o") else ""
+    return f'$ curl -s {auth}{out}"$NOVA{path}"'
+
+
+def http_text():
+    """The manual's part on `nova serve`."""
+    rows = [f"| `GET {http_path(c)}` | `nova {c}` |" for c in ORDER]
+    rows += [f"| `GET {HTTP_FILES}NAME` | the JPEG or MP4 a reply's `url` names |",
+             f"| `GET {HTTP_PREFIX}` | `nova api --json`: the table this page is made from |",
+             f"| `GET {HTTP_PREFIX}/manual` | this page |",
+             f"| `GET {HTTP_PREFIX}/openapi.json` | `nova api --openapi`: an OpenAPI 3.1 document of these requests |"]
+    out = [HTTP_TEXT.format(port=HTTP_PORT, rows="\n".join(rows), files=HTTP_FILES), ""]
+    for path, why, how in HTTP_EXAMPLES:
+        o = example_output("GET", path)
+        out += [why, "", "```", curl_line(path, how)]
+        if o is not None:
+            out += o["stdout"].rstrip("\n").splitlines()
+            if how.startswith("-o"):
+                out.append(f"(HTTP {o['status']}, {o['type']}, into {how.split()[1]})")
+            elif o["status"] != 200:
+                out.append(f"(HTTP {o['status']})")
+        out += ["```", ""]
+    return "\n".join(out).rstrip("\n")
 
 
 # ---------------------------------------------------------------------- OpenAPI
@@ -958,12 +1110,41 @@ def _schema(type_, null=False):
 
 def _object_schema(fields, required=True):
     props = {f.name: {**_schema(f.type, f.null), "description": f.meaning} for f in fields}
-    req = [f.name for f in fields if not f.when and not f.kinds] if required else []
+    req = [f.name for f in fields if not f.when and not f.kinds and not f.optional] if required else []
     return {"type": "object", "properties": props, "required": req}
 
 
+QUERY_EXAMPLE = {"when": "-10m", "zoom": "0.25,0.25,0.5,0.5", "kinds": "motion,sound", "camera": "gate"}
+
+
+def _query_schema(p):
+    """A parameter's schema in a query: what nova serve takes for it."""
+    if p.type in ("int", "float"):
+        sch = {"type": "integer" if p.type == "int" else "number", "minimum": p.low, "maximum": p.high}
+    elif p.type == "choice":
+        sch = {"type": "string", "enum": p.choices}
+    elif p.type == "flag":
+        sch = {"type": "boolean"}
+    else:
+        sch = {"type": "string"}
+        if p.type in QUERY_EXAMPLE:
+            sch["examples"] = [QUERY_EXAMPLE[p.type]]
+    if p.default is not None:
+        sch["default"] = p.default
+    return sch
+
+
+def _failures(codes):
+    out = {}
+    for e in codes:
+        r = out.setdefault(str(ERRORS[e][1]), {"description": "", "content": {
+            "application/x-ndjson": {"schema": {"$ref": "#/components/schemas/failure"}}}})
+        r["description"] = ", ".join(x for x in (r["description"], e) if x)
+    return out
+
+
 def openapi():
-    """The table as an OpenAPI 3.1 document, for the HTTP server (`nova serve`) and agent frameworks."""
+    """The table as an OpenAPI 3.1 document of what `nova serve` takes and answers, for agent frameworks."""
     comps = {k: _object_schema(v) for k, v in OBJECTS.items()}
     comps["failure"] = _object_schema(ENVELOPE + FAILURE)
     paths = {}
@@ -978,40 +1159,38 @@ def openapi():
                 params.append({"name": "camera", "in": "path", "required": True, "schema": {"type": "string"},
                                "description": p.meaning})
                 continue
-            sch = {"type": "string"}
-            if p.type in ("int", "float"):
-                sch = {"type": "integer" if p.type == "int" else "number", "minimum": p.low, "maximum": p.high}
-            elif p.choices and p.type == "choice":
-                sch = {"type": "string", "enum": p.choices}
-            if p.default is not None:
-                sch["default"] = p.default
-            q = {"name": p.name, "in": "query", "required": bool(p.required), "schema": sch,
+            q = {"name": p.name, "in": "query", "required": bool(p.required), "schema": _query_schema(p),
                  "description": p.meaning + (f" ({p.range_text()})" if p.type in ("when", "kinds", "zoom") else "")}
             if p.many:
-                q.update(schema={"type": "array", "items": {"type": "string"}}, explode=True)
+                q.update(schema={"type": "array", "items": {"type": "string", "examples": ["gate"]}},
+                         explode=True, style="form")
             params.append(q)
         reply = _object_schema(spec["fields"])
-        if c == "look":
-            ok = {"description": "The JPEG; the reply in the header X-Nova-Reply.",
-                  "content": {"image/jpeg": {}}, "headers": {"X-Nova-Reply": {"schema": reply}}}
-        elif c == "clip":
-            ok = {"description": "The video; the reply in the header X-Nova-Reply.",
-                  "content": {"video/mp4": {}}, "headers": {"X-Nova-Reply": {"schema": reply}}}
-        else:
-            kind = "application/x-ndjson" if c in ("cameras", "events") else "application/json"
-            ok = {"description": spec["reply"], "content": {kind: {"schema": reply}}}
-        responses = {"200": ok}
-        for e in spec["errors"]:
-            responses.setdefault(str(ERRORS[e][1]), {"description": "", "content": {
-                "application/json": {"schema": {"$ref": "#/components/schemas/failure"}}}})
-            responses[str(ERRORS[e][1])]["description"] = ", ".join(
-                x for x in (responses[str(ERRORS[e][1])]["description"], e) if x)
+        if any(p.type == "camera" and p.many and p.http for p in spec["params"]):
+            # several cameras: a line of one that gave nothing is a failure in a reply that is 200
+            reply = {"anyOf": [reply, {"$ref": "#/components/schemas/failure"}]}
+        responses = {"200": {"description": spec["reply"], "content": {"application/x-ndjson": {"schema": reply}}}}
+        responses.update(_failures(list(spec["errors"]) + [e for e in HTTP_ERRORS if e not in spec["errors"]]))
         paths[HTTP_PREFIX + path] = {method.lower(): {
             "operationId": c, "summary": spec["summary"], "description": " ".join(spec["notes"]),
             "parameters": params, "responses": responses}}
+    paths[HTTP_FILES + "{name}"] = {"get": {
+        "operationId": "file", "summary": "The JPEG or MP4 a reply of look or clip names in `url`.",
+        "description": "Only names this server gave in a reply, while Nova keeps the file (stills an hour, clips "
+                       "a day).",
+        "parameters": [{"name": "name", "in": "path", "required": True, "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "The file.", "content": {"image/jpeg": {}, "video/mp4": {}}},
+                      **_failures(HTTP_ERRORS)}}}
+    for path, op, kind, what in (("", "table", "application/json", "The table of these commands (nova api --json)."),
+                                 ("/manual", "manual", "text/markdown", "The manual (nova api), Markdown."),
+                                 ("/openapi.json", "openapi", "application/json", "This document.")):
+        paths[HTTP_PREFIX + path] = {"get": {"operationId": op, "summary": what, "parameters": [],
+                                             "responses": {"200": {"description": what, "content": {kind: {}}},
+                                                           **_failures(HTTP_ERRORS)}}}
     return {"openapi": "3.1.0",
             "info": {"title": "Nova", "version": str(API),
-                     "description": "Cameras, events, samples, stills and clips of the cameras Nova runs."},
+                     "description": "Cameras, events, samples, stills and clips of the cameras Nova runs. The "
+                                    f"manual: GET {HTTP_PREFIX}/manual."},
             "security": [{"bearer": []}],
             "paths": paths,
             "components": {"schemas": comps, "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}}}
@@ -1022,7 +1201,62 @@ def openapi():
 # the cameras of tests/api_world.py; tests/test_api.py runs them again and compares (fields that vary, such as
 # `ms`, aside).  Written by that script: do not edit by hand.
 # <examples>
-EXAMPLES = {'cameras': {'exit': 0,
+EXAMPLES = {'GET /v1/cameras': {'status': 401,
+                     'stdout': '{"ok": false, "camera": null, "error": "unauthorized", "message": "This server '
+                               'needs the header `Authorization: Bearer TOKEN` with its token; its owner has it.", '
+                               '"hint": null}\n',
+                     'type': 'application/x-ndjson'},
+ 'GET /v1/cameras/gate/clip?from=02:13:20&to=02:13:26': {'status': 404,
+                                                         'stdout': '{"ok": false, "camera": "gate", "error": '
+                                                                   '"not_held", "message": "nothing in memory from '
+                                                                   'that time: it holds 07:58:00.0 to 07:59:59.9 '
+                                                                   "(120 s; a longer --recent, its owner's option, "
+                                                                   'keeps more)", "hint": "GET '
+                                                                   '/v1/cameras/gate/clip?from=1797062280.0", '
+                                                                   '"held": {"from": {"t": 1797062280.04, "time": '
+                                                                   '"2026-12-12 07:58:00.0"}, "to": {"t": '
+                                                                   '1797062399.94, "time": "2026-12-12 '
+                                                                   '07:59:59.9"}, "seconds": 119.9, "bytes": '
+                                                                   '245340}}\n',
+                                                         'type': 'application/x-ndjson'},
+ 'GET /v1/cameras/gate/look?from=-60s&tiles=4&width=640': {'status': 200,
+                                                           'stdout': '{"ok": true, "camera": "gate", "path": '
+                                                                     '"/run/user/1000/nova/look/gate-20261212-080000-000.jpg", '
+                                                                     '"url": '
+                                                                     '"/v1/files/gate-20261212-080000-000.jpg", '
+                                                                     '"bytes": 13870, "width": 640, "height": 360, '
+                                                                     '"stills": [{"t": 1797062340.04, "time": '
+                                                                     '"2026-12-12 07:59:00.0"}, {"t": '
+                                                                     '1797062360.04, "time": "2026-12-12 '
+                                                                     '07:59:20.0"}, {"t": 1797062380.04, "time": '
+                                                                     '"2026-12-12 07:59:40.0"}, {"t": '
+                                                                     '1797062398.04, "time": "2026-12-12 '
+                                                                     '07:59:58.0"}], "columns": 2, "source_width": '
+                                                                     '640, "source_height": 360, "region": '
+                                                                     '"0,0,1,1", "age_seconds": 2.0, "decoded": 4, '
+                                                                     '"ms": 12, "notes": []}\n',
+                                                           'type': 'application/x-ndjson'},
+ 'GET /v1/events?camera=gate&from=02:00&to=03:00': {'status': 200,
+                                                    'stdout': '{"ok": true, "camera": "gate", "from": {"t": '
+                                                              '1797040800.0, "time": "2026-12-12 02:00:00.0"}, '
+                                                              '"to": {"t": 1797044400.0, "time": "2026-12-12 '
+                                                              '03:00:00.0"}, "source": "files", "events": '
+                                                              '[{"kind": "motion", "state": "end", "t": '
+                                                              '1797041605.94, "time": "2026-12-12 02:13:25.9", '
+                                                              '"from": {"t": 1797041600.04, "time": "2026-12-12 '
+                                                              '02:13:20.0"}, "to": {"t": 1797041605.94, "time": '
+                                                              '"2026-12-12 02:13:25.9"}, "seconds": 5.9, "more": '
+                                                              'false, "notes": [], "base_bytes": 220, '
+                                                              '"peak_ratio": 12.3, "pictures": 60, "bytes": '
+                                                              '152790}], "notes": []}\n',
+                                                    'type': 'application/x-ndjson'},
+ 'GET /v1/events?camera=gate&wait=1': {'status': 504,
+                                       'stdout': '{"ok": false, "camera": "gate", "error": "timeout", "message": '
+                                                 '"no new record in 1 s.", "hint": "GET '
+                                                 '/v1/events?camera=gate&wait=1"}\n',
+                                       'type': 'application/x-ndjson'},
+ 'GET /v1/files/gate-20261212-080000-000.jpg': {'status': 200, 'stdout': '', 'type': 'image/jpeg'},
+ 'cameras': {'exit': 0,
              'stdout': 'gate   running  640x360 h264 10 fps  memory 07:58:00.0 to 07:59:59.9 (0:01:59, 240 kB)  '
                        'events on disk since 2026-12-12 02:12  (Front gate)\n'
                        'yard   running  640x360 h264 10 fps + aac  memory 07:58:00.0 to 07:59:59.9 (0:01:59, 240 '
@@ -1052,7 +1286,7 @@ EXAMPLES = {'cameras': {'exit': 0,
                                                       '1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": '
                                                       '62.0, "pictures": 32, "decoded": 31, "codec": "h264", '
                                                       '"encoder": "libx264", "width": 640, "height": 360, '
-                                                      '"source_width": 640, "source_height": 360, "ms": 25, '
+                                                      '"source_width": 640, "source_height": 360, "ms": 27, '
                                                       '"notes": ["video only: a clip has no sound yet"]}\n'},
  'clip gate --from 02:13:20 --to 02:13:26 --json': {'exit': 1,
                                                     'stdout': '{"ok": false, "camera": "gate", "error": '
@@ -1096,7 +1330,7 @@ EXAMPLES = {'cameras': {'exit': 0,
                                                                   '"2026-12-12 07:59:58.0"}], "columns": 2, '
                                                                   '"source_width": 640, "source_height": 360, '
                                                                   '"region": "0,0,1,1", "age_seconds": 2.0, '
-                                                                  '"decoded": 4, "ms": 11, "notes": []}\n'},
+                                                                  '"decoded": 4, "ms": 10, "notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
                                 '"/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "bytes": 5375, "width": '
@@ -1143,6 +1377,8 @@ EXAMPLES = {'cameras': {'exit': 0,
 
 
 def example_output(cmd, args):
+    """The stored output of `nova CMD ARGS` ({"stdout", "exit"}), or of an example over HTTP, cmd "GET" and args
+    its path ({"stdout": the body, "status", "type": its Content-Type})."""
     return EXAMPLES.get(f"{cmd} {args}".strip())
 
 

@@ -145,6 +145,7 @@ nova samples ID [options]            one line a second: pictures, their bytes, t
 nova look   [ID ...] [options]       a still of each running camera, or of a moment its memory holds, as a JPEG
 nova clip   ID --from WHEN [options] a video file of a stretch its memory holds: as it came, or made small
 nova api [COMMAND]                   the manual of those five for programs and AI agents (docs/agents.md)
+nova serve [--bind A] [--port P]     those five over HTTP, for a program or an agent on another machine
 nova list                            cameras, enabled state and options (passwords masked)
 nova find [NETWORK | ADDRESS ...]    look for cameras on the network and add the ones you pick to cameras.ini
 nova doctor                          versions, drivers, the FFmpeg build, cameras.ini summary: paste it into a bug report
@@ -327,7 +328,7 @@ What cameras send is decoded by the FFmpeg inside PyAV: G.711 µ-law and A-law, 
 
 Five commands read what the running cameras hold and never change a camera: `nova cameras` (what there is), `nova events` (what happened), `nova samples` (the raw numbers of every second), `nova look` (stills) and `nova clip` (video). They answer a person in short lines and a program, with `--json`, in one JSON object a line, every one with `ok` and `camera`, and a failure with an error code, a sentence and the call that would work. The exit code is 0 when all went well, 2 when the request itself is wrong, 1 when a camera gave nothing. They use the same words everywhere (a moment is `t` and `time`, a region of the picture `rx,ry,rw,rh`), and they import neither Qt nor PyAV, so the launcher answers in tens of milliseconds.
 
-**[docs/agents.md](agents.md) is their exact contract**: every option with its values and default, every field of every reply, every error, and examples that are Nova's real output. It is written for an AI model that has never seen Nova and is given that page alone; `nova api` prints the same page, `nova api look` (or `nova look --help`) one command's part, `nova api --json` the table it is all made from, and `nova api --openapi` the same as an OpenAPI 3.1 document for an HTTP server to come. The sections below describe the commands for people.
+**[docs/agents.md](agents.md) is their exact contract**: every option with its values and default, every field of every reply, every error, and examples that are Nova's real output. It is written for an AI model that has never seen Nova and is given that page alone; `nova api` prints the same page, `nova api look` (or `nova look --help`) one command's part, `nova api --json` the table it is all made from, and `nova api --openapi` the same as an OpenAPI 3.1 document of `nova serve`'s requests. The sections below describe the commands for people.
 
 ```
 $ nova cameras
@@ -335,6 +336,24 @@ gate   running  1920x1080 h264 10 fps + pcm_mulaw  memory 02:03:20.4 to 02:13:20
 yard   running  2560x1440 hevc 15 fps  memory 02:13:18.1 to 02:13:20.3 (0:00:02, 1 MB)
 porch  not running
 ```
+
+## Over the network: nova serve
+
+`nova serve` answers the same five commands over HTTP, for a program or an AI agent on another machine. It runs in the foreground until Ctrl-C and writes one line per request to standard error (time, client, request, status, milliseconds):
+
+```
+$ nova serve
+nova serve: http://127.0.0.1:8600/v1  (the cameras of /home/me/nova/cameras.ini)
+  token: made now and kept in /home/me/.config/nova/serve-token (send it as "Authorization: Bearer TOKEN")
+  give an agent the address, the token and the manual: http://127.0.0.1:8600/v1/manual
+```
+
+**Give an agent three things**: the address, the token (the one line of that file) and the manual's address. With these and curl it can work: the manual's part "Over HTTP" says how, and its examples are the server's real answers. Every request needs the token; one without it gets status 401. The token is made at the first start, in a file only you can read (`%APPDATA%\nova\serve-token` on Windows), and is never printed or logged; to change it, delete the file and start the server again.
+
+- **This computer alone, unless you say otherwise.** By default the server listens on 127.0.0.1, which only programs on this computer reach. `--bind 0.0.0.0` (or one of the machine's addresses) lets every computer that reaches this one ask, and the token is what keeps them out; without `--cert FILE --key FILE` (a certificate and its key, PEM) the token, the pictures and the videos cross the network unencrypted, and the server says so when it starts. An SSH tunnel is the other way: `ssh -L 8600:127.0.0.1:8600 ME@NOVA-MACHINE` on the agent's machine, and the agent uses `http://127.0.0.1:8600` there.
+- **It only reads.** No request starts, stops or changes a camera; `-o` and `--dir` are refused over HTTP; a JPEG or MP4 is fetched by the name the server gave in its reply (`url`), nothing else on the disk can be asked for. No reply carries a camera's address, password or options.
+- **It is light and does not hold the cameras up.** It loads neither Qt nor PyAV and asks the camera processes as `nova look` does: 31 MB idle, 35 MB after 125 requests on the Linux machine. Each request has a thread of its own: a clip that takes seconds holds only itself. It answers 32 requests at a time (a held `wait` counts); one more is told `busy`.
+- `--port PORT` (8600). It reads cameras.ini at every request: cameras added or started later are there.
 
 ## Stills from memory: nova look
 
@@ -448,6 +467,8 @@ Per camera (keyed by a hash of the `-i` URL): window geometry and the zoom regio
 |---|---|
 | Linux, macOS | `~/.config/nova/windows/<hash>.conf`, one file per camera window |
 | Windows | `%APPDATA%\nova\windows\<hash>.conf` |
+
+`nova serve`'s token is `serve-token` in the same folder (`~/.config/nova`, `%APPDATA%\nova`), readable by you alone.
 
 One file per window, because windows that close at the same moment (`nova stop`, a logout) must not wait for one another: Qt retries a shared settings file's lock with sleeps doubling from 0.1 s to 5 s, and thirteen windows closing on one file took up to 45 s to exit.
 

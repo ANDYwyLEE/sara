@@ -21,6 +21,7 @@ from fractions import Fraction
 
 NOW = 1_797_062_400.0           # 2026-12-12 08:00:00 UTC
 SECRET = "s3cret-Pa55"          # in every URL and opts line of the world's cameras.ini
+TOKEN = "the-world-s-token-0123456789"      # of the world's `nova serve`
 FPS, GOP = 10, 20
 SIZE = (640, 360)
 HELD_S = 120.0
@@ -151,7 +152,7 @@ class World:
         if extra:
             from recent import Recent
             cores["door"] = _Core("door", Recent(60.0, clock=clock), activity.Activity(None, clock=clock),
-                                  playing=False, status="Connecting...")
+                                  playing=False, status=f"Connecting...\nrtsp://***:***@192.0.2.13/{SECRET}")
         self.servers = {cid: ControlServer(cid, cid, core, None, lambda: None) for cid, core in cores.items()}
         for s in self.servers.values():
             s.started = time.time() - 7200                                        # up for two hours
@@ -194,9 +195,53 @@ class World:
                 code = cams.main(["-c", self.ini] + shlex.split(line))
             except SystemExit as e:
                 code = e.code if isinstance(e.code, int) else 1
-        text = out.getvalue().replace(os.path.join(self.run_dir, "nova"), "/run/user/1000/nova")
-        text = text.replace(self.cache, "/home/me/.cache").replace(self.folder, "/home/me/nova")
-        return {"stdout": text, "exit": code or 0}
+        return {"stdout": self.masked(out.getvalue()), "exit": code or 0}
+
+    def masked(self, text):
+        """The world's folders written as a user's would be."""
+        text = text.replace(os.path.join(self.run_dir, "nova"), "/run/user/1000/nova")
+        return text.replace(self.cache, "/home/me/.cache").replace(self.folder, "/home/me/nova")
+
+    # ------------------------------------------------------------------ the same over HTTP (nova serve)
+    @contextlib.contextmanager
+    def serving(self, tls=None):
+        """A real `nova serve` (serve.Server) on a free port of 127.0.0.1 in front of the world, while the block
+        runs; `self.address` its address."""
+        import threading
+        import serve
+        with self.patched():
+            server = serve.Server(("127.0.0.1", 0), self.ini, TOKEN, tls=tls)
+            th = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            th.start()
+            self.address = f"{'https' if tls else 'http'}://127.0.0.1:{server.server_address[1]}"
+            self.server = server
+            try:
+                yield server
+            finally:
+                server.stop()
+                th.join(5)
+
+    def get(self, path, token=None, auth=True, timeout=30, context=None):
+        """GET path from the world's server -> {"status", "type", "headers", "body": bytes, "stdout": the body as
+        text with the world's folders masked (none for a file)}."""
+        import urllib.error
+        import urllib.request
+        req = urllib.request.Request(self.address + path)
+        if auth:
+            req.add_header("Authorization", f"Bearer {token or TOKEN}")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=context) as r:
+                status, headers, body = r.status, r.headers, r.read()
+        except urllib.error.HTTPError as e:
+            status, headers, body = e.code, e.headers, e.read()
+        kind = headers.get("Content-Type", "")
+        text = "" if kind.startswith(("image/", "video/")) else self.masked(body.decode("utf-8"))
+        return {"status": status, "type": kind, "headers": headers, "body": body, "stdout": text}
+
+    def example(self, path, how):
+        """An example of api.HTTP_EXAMPLES run against the world's server: what the manual stores."""
+        got = self.get(path, auth=how != "no token")
+        return {"status": got["status"], "type": got["type"], "stdout": got["stdout"]}
 
 
 def utc():

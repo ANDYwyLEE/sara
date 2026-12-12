@@ -1,0 +1,469 @@
+"""serve.py: `nova serve`, the five commands over HTTP.  A real server on a free port of 127.0.0.1 in front of the
+made-up cameras of tests/api_world.py: its replies are the command line's, its examples in the manual are what it
+answers, its OpenAPI document is what it takes and answers, and it is safe by default."""
+import contextlib
+import http.client
+import json
+import os
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import textwrap
+import threading
+import time
+
+import pytest
+
+import api
+import serve
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FIVE = api.ORDER
+REAL_TIME = time.time               # the world stops the clock; a few waits here need the real one
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory):
+    import api_world
+    return api_world.World(tmp_path_factory.mktemp("world"), extra=True)
+
+
+def lines(got):
+    return [json.loads(x) for x in got["stdout"].splitlines() if x.strip()]
+
+
+@contextlib.contextmanager
+def camera_trouble(world, line):
+    """--failed and --busy of test_api's cases: the gate camera fails, or is making a clip."""
+    gate = world.servers["gate"].core.vid_worker.recent
+    saved = gate.look, gate.clip
+    if " --failed" in line:
+        gate.look = gate.clip = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("the disk caught fire"))
+    busy = " --busy" in line
+    if busy:
+        gate._clipping.acquire()
+    try:
+        yield line.replace(" --failed", "").replace(" --busy", "")
+    finally:
+        gate.look, gate.clip = saved
+        if busy:
+            gate._clipping.release()
+
+
+def as_over_http(cmd, reply):
+    """A command line's --json reply as nova serve gives it: `url` beside a file's path, the hint as a request."""
+    r = dict(reply)
+    if r.get("ok") and r.get("path") and cmd in ("look", "clip"):
+        r["url"] = api.HTTP_FILES + os.path.basename(r["path"])
+    if not r.get("ok") and r.get("hint"):
+        r["hint"] = api.http_hint(r["hint"])
+    if r.get("ok"):
+        r.update({f.name: "*" for f in api.COMMANDS[cmd]["fields"] if f.varies and f.name in r})
+    return r
+
+
+def masked(cmd, replies):
+    return [dict(r, **{f.name: "*" for f in api.COMMANDS[cmd]["fields"] if f.varies and f.name in r})
+            if r.get("ok") else r for r in replies]
+
+
+# ---------------------------------------------------------------- the replies are the command line's
+
+def test_every_command_over_http_answers_what_the_command_line_answers(world):
+    """Each case of test_api (every success and every error code of every command) asked over HTTP: the body is
+    the command line's --json reply, line for line, with `url` beside a file's `path` and the hint as the request
+    that would work; every line is what the table says for HTTP; the status is the table's; and no line carries a
+    camera's address, password or options."""
+    import test_api
+    from api_world import SECRET
+    asked = 0
+    with world.serving():
+        for cmd in FIVE:
+            for case in test_api.SUCCESS_CASES[cmd] + test_api.ERROR_CASES[cmd]:
+                with camera_trouble(world, case) as line:
+                    words = line.split()[1:]
+                    request = api.http_request(cmd, words)
+                    if request is None:             # several cameras, or none, for a one-camera path
+                        continue
+                    cli = [json.loads(x) for x in world.run(line + " --json")["stdout"].splitlines()]
+                    got = world.get(request[4:])
+                asked += 1
+                body = lines(got)
+                assert masked(cmd, body) == [as_over_http(cmd, r) for r in cli], request
+                for r in body:
+                    assert api.check_reply(cmd, r, searched=" --wait" not in line, http=True) == [], (request, r)
+                assert got["status"] == api.http_status(body), request
+                assert got["type"] == serve.NDJSON
+                text = got["stdout"]
+                assert SECRET not in text and "192.0.2." not in text and "rtsp" not in text and "rtmp" not in text
+    assert asked >= 30
+
+
+def test_options_of_the_command_line_alone_are_refused_over_http(world):
+    """-o and --dir would let a caller name a place on the server's disk: the table keeps them to the command
+    line, and the server refuses them as it refuses an option no command has."""
+    with world.serving():
+        for path in ("/v1/cameras/gate/look?o=/tmp/x.jpg", "/v1/cameras/gate/look?dir=/tmp",
+                     "/v1/cameras/gate/clip?from=-10s&o=/tmp/x.mp4", "/v1/cameras/gate/clip?from=-10s&dir=/etc",
+                     "/v1/cameras?json=1", "/v1/cameras/gate/look?fast=1", "/v1/cameras/gate/look?camera=yard",
+                     "/v1/cameras/gate/look?width=wide", "/v1/events?%zz"):
+            got = world.get(path)
+            r = lines(got)[0]
+            assert got["status"] == 400 and r["error"] == "bad_parameter", path
+            assert r["hint"] == "GET /v1/manual", path
+
+
+# ---------------------------------------------------------------- the manual's examples are real
+
+def test_every_http_example_in_the_manual_is_what_the_server_answers(tmp_path):
+    """The examples of the manual's "Over HTTP" run again against a real server on a free port, on the fixed
+    clock, in their order: the same status, the same type, the same body (`ms` and an encoder's bytes aside)."""
+    import api_world
+    tz = os.environ.get("TZ")
+    if not api_world.utc():
+        pytest.skip("the time zone cannot be set here")
+    try:
+        w = api_world.World(tmp_path)
+        with w.serving():
+            for path, _, how in api.HTTP_EXAMPLES:
+                stored = api.example_output("GET", path)
+                assert stored is not None, f"no output for GET {path}: run python docs/gen_api.py --examples"
+                got = w.example(path, how)
+                assert (got["status"], got["type"]) == (stored["status"], stored["type"]), path
+                cmd = next((c for c in FIVE if path.split("?")[0].endswith(api.COMMANDS[c]["http"][1].split("/")[-1])),
+                           None)
+                if cmd:
+                    assert masked(cmd, lines(got)) == masked(cmd, lines(stored)), path
+                else:
+                    assert got["stdout"] == stored["stdout"], path
+                if how.startswith("-o"):
+                    assert w.get(path)["body"][:3] == b"\xff\xd8\xff"           # a JPEG
+    finally:
+        if tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = tz
+        time.tzset()
+
+
+def test_the_manual_table_and_openapi_document_are_served(world):
+    with world.serving():
+        got = world.get("/v1/manual")
+        assert got["status"] == 200 and got["type"].startswith("text/markdown")
+        assert got["body"].decode() == api.manual()
+        assert json.loads(world.get("/v1")["body"]) == json.loads(json.dumps(api.table()))
+        assert json.loads(world.get("/v1/openapi.json")["body"]) == json.loads(json.dumps(api.openapi()))
+        got = world.get("/v1/cameras/gate")
+        assert got["status"] == 404 and lines(got)[0]["error"] == "not_found"
+
+
+# ---------------------------------------------------------------- the OpenAPI document is what the server does
+
+def _valid(value, schema, doc, where="body"):
+    """A small check of a value against the subset of JSON Schema api.openapi() writes -> problems."""
+    if "$ref" in schema:
+        schema = doc["components"]["schemas"][schema["$ref"].split("/")[-1]]
+    if "anyOf" in schema:
+        if not any(not _valid(value, s, doc, where) for s in schema["anyOf"]):
+            return [f"{where}: none of anyOf"]
+        return []
+    types = schema.get("type")
+    types = types if isinstance(types, list) else [types]
+    kind = {dict: "object", list: "array", str: "string", bool: "boolean", type(None): "null"}.get(type(value))
+    if isinstance(value, int) and not isinstance(value, bool):
+        kind = "integer"
+    elif isinstance(value, float):
+        kind = "number"
+    if None not in types and kind not in types and not (kind == "integer" and "number" in types):
+        return [f"{where} is {kind}, not {types}"]
+    problems = []
+    if kind == "object":
+        problems += [f"{where}.{k} is missing" for k in schema.get("required", []) if k not in value]
+        for k, v in value.items():
+            if k in schema.get("properties", {}):
+                problems += _valid(v, schema["properties"][k], doc, f"{where}.{k}")
+    if kind == "array" and "items" in schema:
+        for i, v in enumerate(value):
+            problems += _valid(v, schema["items"], doc, f"{where}[{i}]")
+    return problems
+
+
+CONTEXT = {"clip": {"from": "from=-20s", "width": "from=-20s&as=keys", "speed": "from=-20s&as=keys",
+                    "fps": "from=-20s&as=video", "to": "from=-30m"},
+           "look": {"to": "from=-30m", "tiles": "from=-60s"},
+           "events": {"to": "from=-30m"}, "samples": {"to": "from=-30m"}}
+
+
+def _ask(world, path, query, timeout=30):
+    return world.get(path + ("?" + query if query else ""), timeout=timeout)
+
+
+def test_the_openapi_document_is_what_the_server_takes_and_answers(world):
+    """Walked from the document: every path it names is answered; every query parameter is taken with each value
+    its schema names (example, default, minimum, maximum, every choice) and refused beyond its range or choices
+    (400, bad_parameter), an unknown one too; every status that comes is one of the responses the document lists
+    for that path, and every line validates against the schema of that response."""
+    doc = api.openapi()
+    statuses = set()
+    with world.serving():
+        look = lines(world.get("/v1/cameras/gate/look"))[0]
+        for path, ops in doc["paths"].items():
+            op = ops["get"]
+            real = path.replace("{camera}", "gate").replace("{name}", look["url"].rsplit("/", 1)[1])
+            cmd = op["operationId"] if op["operationId"] in FIVE else None
+
+            def check(got, why):
+                status = str(got["status"])
+                statuses.add(status)
+                assert status in op["responses"], (why, status, got["stdout"][:300])
+                content = op["responses"][status]["content"]
+                kind = got["type"].split(";")[0]
+                assert kind in content, (why, kind)
+                schema = content[kind].get("schema")
+                if schema:
+                    for r in lines(got):
+                        assert _valid(r, schema, doc) == [], (why, r)
+                        if cmd:
+                            assert api.check_reply(cmd, r, http=True) == [], (why, r)
+
+            if cmd is None:
+                check(world.get(real), path)
+                continue
+            base = CONTEXT.get(cmd, {}).get("from", "")
+            check(_ask(world, real, base), path)
+            for p in op["parameters"]:
+                if p["in"] != "query":
+                    continue
+                name, sch = p["name"], p["schema"]
+                ctx = CONTEXT.get(cmd, {}).get(name, base)
+                ctx = "" if name == "from" else ctx
+                if name == "follow":
+                    continue                        # streams until the caller leaves: its own test below
+                if sch.get("type") == "array":
+                    values = sch["items"]["examples"]
+                elif name == "wait":
+                    values = [sch["minimum"]]
+                else:
+                    values = list(sch.get("examples", [])) + list(sch.get("enum", []))
+                    values += [sch[k] for k in ("default", "minimum", "maximum") if k in sch]
+                    if sch.get("type") == "boolean":
+                        values.append("true")
+                assert values, (path, name)
+                for v in values:
+                    q = "&".join(x for x in (ctx, f"{name}={v}") if x)
+                    got = _ask(world, real, q)
+                    check(got, (path, q))
+                    assert all(r.get("error") != "bad_parameter" for r in lines(got)), (path, q, got["stdout"])
+                wrong = [f"{name}={sch['maximum'] * 10 + 1}"] if "maximum" in sch else []
+                wrong += [f"{name}=nothing-of-it"] if "enum" in sch or name in ("from", "at", "zoom", "kind") else []
+                for w in wrong:
+                    got = _ask(world, real, "&".join(x for x in (ctx, w) if x))
+                    check(got, (path, w))
+                    assert got["status"] == 400 and lines(got)[0]["error"] == "bad_parameter", (path, w)
+            got = _ask(world, real, "&".join(x for x in (base, "nothing=1") if x))
+            check(got, (path, "nothing=1"))
+            assert got["status"] == 400
+    assert {"200", "400", "404"} <= statuses
+
+
+# ---------------------------------------------------------------- safe by default
+
+def test_a_request_without_the_server_s_token_is_refused_and_the_token_is_never_logged(world, tmp_path):
+    from api_world import TOKEN
+    log = []
+    with world.serving() as server:
+        server.log = log.append
+        for path, auth, token in (("/v1/cameras", False, None), ("/v1/cameras", True, "x" * 40),
+                                  ("/v1/manual", True, TOKEN[:-1]), ("/v1/files/x.jpg", True, TOKEN + "x"),
+                                  (f"/v1/cameras?token={TOKEN}", False, None)):
+            got = world.get(path, auth=auth, token=token)
+            r = lines(got)[0]
+            assert got["status"] == 401 and r["error"] == "unauthorized", path
+            assert got["headers"]["WWW-Authenticate"].startswith("Bearer")
+        req = __import__("urllib.request").request.Request(world.address + "/v1/cameras",
+                                                            headers={"Authorization": f"Basic {TOKEN}"})
+        with pytest.raises(__import__("urllib.error").error.HTTPError):
+            __import__("urllib.request").request.urlopen(req, timeout=10)
+        assert world.get("/v1/cameras")["status"] == 200
+    assert log and not any(TOKEN in line for line in log)
+    assert any("***" in line for line in log)
+    assert server.token_ok(TOKEN) and not server.token_ok("") and not server.token_ok(TOKEN * 2)
+
+
+def test_files_are_served_by_the_names_the_server_handed_out_alone(world):
+    """No path from the caller reaches the file system: a name the server never gave, one with the folders of a
+    path in it, a still Nova wrote for the command line, and a handed-out file that Nova removed are not found."""
+    with world.serving() as server:
+        r = lines(world.get("/v1/cameras/gate/look?width=320"))[0]
+        name = r["url"].rsplit("/", 1)[1]
+        assert world.get(r["url"])["body"][:3] == b"\xff\xd8\xff"
+        assert world.get(r["url"])["type"] == "image/jpeg"
+        clip = lines(world.get("/v1/cameras/gate/clip?from=-10s&as=keys"))[0]
+        got = world.get(clip["url"])
+        assert got["type"] == "video/mp4" and len(got["body"]) == clip["bytes"]
+        cli = world.run("look yard --json")
+        other = os.path.basename(json.loads(cli["stdout"])["path"])
+        for bad in (other, "..%2F..%2Fcameras.ini", "%2Fetc%2Fpasswd", "..", "cameras.ini", name + ".part",
+                    name.replace("gate", "yard")):
+            got = world.get("/v1/files/" + bad)
+            assert got["status"] == 404 and lines(got)[0]["error"] == "not_found", bad
+        assert world.get("/v1/files/a/b")["status"] == 404
+        with contextlib.suppress(FileNotFoundError):       # (the world's clock is hours ahead: Nova may have)
+            os.remove(server.files[name])
+        assert world.get(r["url"])["status"] == 404
+
+
+def test_the_server_listens_on_this_computer_alone_unless_told_and_warns_beyond_it(tmp_path):
+    """Started as the owner starts it: bound to 127.0.0.1, the token made in a file only this user reads, its path
+    printed and the token not; a second start reads the same token.  Beyond the loopback without a certificate it
+    says plainly that token and pictures cross the network unencrypted."""
+    ini = tmp_path / "cameras.ini"
+    ini.write_text("[gate]\nurl = rtsp://192.0.2.1/\n")
+    env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path / "cfg"))
+    tokens = []
+    for _ in range(2):
+        p = subprocess.Popen([sys.executable, os.path.join(ROOT, "cams.py"), "-c", str(ini), "serve", "--port", "0"],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=str(tmp_path))
+        try:
+            out = [p.stdout.readline() for _ in range(3)]
+        finally:
+            p.terminate()
+            p.wait(10)
+        path = tmp_path / "cfg" / "nova" / serve.TOKEN_FILE
+        token = path.read_text().strip()
+        tokens.append(token)
+        assert "http://127.0.0.1:" in out[0] and str(path) in out[1] and token not in "".join(out)
+        if os.name != "nt":
+            assert path.stat().st_mode & 0o777 == 0o600
+    assert tokens[0] == tokens[1] and len(tokens[0]) >= 32
+    assert serve.is_loopback("127.0.0.1") and serve.is_loopback("::1") and serve.is_loopback("localhost")
+    assert not serve.is_loopback("0.0.0.0") and not serve.is_loopback("192.0.2.5") and not serve.is_loopback("")
+    assert "unencrypted" in serve.network_note("0.0.0.0", None)
+    assert "unencrypted" not in serve.network_note("0.0.0.0", object()) and serve.network_note("127.0.0.1", None) is None
+    assert serve.main(["--port", "99999"], str(ini)) == 2 and serve.main(["--cert", "x"], str(ini)) == 2
+    assert serve.main(["--fast"], str(ini)) == 2
+
+
+def test_https_with_the_owner_s_certificate(world, tmp_path):
+    if not shutil.which("openssl"):
+        pytest.skip("no openssl to make a test certificate")
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    r = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj",
+                        "/CN=127.0.0.1", "-keyout", str(key), "-out", str(cert)], capture_output=True)
+    if r.returncode:
+        pytest.skip("openssl could not make a test certificate")
+    ctx = ssl.create_default_context(cafile=str(cert))
+    ctx.check_hostname = False
+    with world.serving(tls=serve.tls_context(str(cert), str(key))):
+        got = world.get("/v1/cameras", context=ctx)
+        assert got["status"] == 200 and lines(got)[0]["camera"] == "gate"
+        host, port = world.address.rsplit("/", 1)[1].split(":")
+        with socket.create_connection((host, int(port)), timeout=5) as s:       # plain HTTP to the TLS port
+            s.sendall(b"GET /v1 HTTP/1.0\r\n\r\n")
+            with contextlib.suppress(OSError):
+                assert b"200" not in s.recv(100)
+        assert world.get("/v1/cameras", context=ctx)["status"] == 200        # and the server goes on
+
+
+# ---------------------------------------------------------------- a slow request blocks its own thread alone
+
+def test_a_slow_still_holds_its_own_request_and_the_others_go_on(world):
+    gate = world.servers["gate"].core.vid_worker.recent
+    saved = gate.look
+
+    def slow(*a, **k):
+        time.sleep(2.0)
+        return saved(*a, **k)
+
+    gate.look = slow
+    try:
+        with world.serving():
+            box = []
+            th = threading.Thread(target=lambda: box.append(world.get("/v1/cameras/gate/look")))
+            t0 = REAL_TIME()
+            th.start()
+            time.sleep(0.2)
+            for path in ("/v1/cameras", "/v1/events?camera=gate&from=02:00", "/v1/cameras/yard/look"):
+                t1 = REAL_TIME()
+                assert world.get(path)["status"] == 200
+                assert REAL_TIME() - t1 < 1.0, path
+            th.join(10)
+            assert box[0]["status"] == 200 and REAL_TIME() - t0 >= 2.0
+    finally:
+        gate.look = saved
+
+
+def _open(world, path):
+    host, port = world.address.rsplit("/", 1)[1].split(":")
+    c = http.client.HTTPConnection(host, int(port), timeout=10)
+    from api_world import TOKEN
+    c.request("GET", path, headers={"Authorization": f"Bearer {TOKEN}"})
+    return c
+
+
+def _free_slots(server):
+    return server.slots._value
+
+
+def test_requests_beyond_the_limit_are_told_busy_and_a_caller_that_leaves_frees_its_place(world):
+    with world.serving() as server:
+        server.slots = threading.BoundedSemaphore(1)
+        held = _open(world, "/v1/events?camera=gate&wait=30")
+        deadline = REAL_TIME() + 5
+        while _free_slots(server) and REAL_TIME() < deadline:
+            time.sleep(0.02)
+        got = world.get("/v1/cameras")
+        assert got["status"] == 429 and lines(got)[0]["error"] == "busy"
+        held.close()                                    # the caller leaves the held request
+        deadline = REAL_TIME() + 5
+        while not _free_slots(server) and REAL_TIME() < deadline:
+            time.sleep(0.02)
+        assert world.get("/v1/cameras")["status"] == 200
+
+
+def test_follow_sends_each_new_record_as_a_line_until_the_caller_leaves(world):
+    import activity
+    folder = os.path.join(world.folder, "events", "Front_gate")
+    with world.serving() as server:
+        c = _open(world, "/v1/events?camera=gate&follow=1")
+        r = c.getresponse()
+        assert r.status == 200 and r.getheader("Content-Type") == serve.NDJSON
+        t = REAL_TIME()
+        rec = {"kind": "lost", "t": t, "time": api.stamp(t), "reason": "the stream ended"}
+        with open(os.path.join(folder, f"{activity.day_of(t)}.{activity.EVENTS}"), "a") as f:
+            f.write(json.dumps(rec) + "\n")
+        line = json.loads(r.readline())
+        assert line == {"ok": True, "camera": "gate", "events": [rec]}
+        assert api.check_reply("events", line, searched=False, http=True) == []
+        r.close()
+        c.close()
+        deadline = REAL_TIME() + 5
+        while _free_slots(server) < api.HTTP_AT_ONCE and REAL_TIME() < deadline:
+            time.sleep(0.02)
+        assert _free_slots(server) == api.HTTP_AT_ONCE
+
+
+def test_the_server_imports_neither_qt_nor_pyav(tmp_path):
+    """A server that holds a decoder or Qt for nothing would hold their memory: it asks the camera processes."""
+    ini = tmp_path / "cameras.ini"
+    ini.write_text("[gate]\nurl = rtsp://192.0.2.1/\n")
+    script = textwrap.dedent(f"""
+        import sys, threading, urllib.request
+        sys.path.insert(0, {ROOT!r})
+        import serve
+        s = serve.Server(("127.0.0.1", 0), {str(ini)!r}, "t" * 32)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        for p in ("/v1/cameras", "/v1/events", "/v1/cameras/gate/look", "/v1/manual", "/v1/openapi.json"):
+            try:
+                urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{{s.server_address[1]}}" + p,
+                                       headers={{"Authorization": "Bearer " + "t" * 32}}), timeout=10).read()
+            except urllib.error.HTTPError:
+                pass
+        s.stop()
+        print("HEAVY", [m for m in ("PySide6", "av", "numpy") if m in sys.modules], file=sys.stderr)
+    """)
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path / "run"), XDG_CACHE_HOME=str(tmp_path / "cache"))
+    r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, cwd=str(tmp_path))
+    assert "HEAVY []" in r.stderr, r.stderr[-2000:]

@@ -1223,8 +1223,17 @@ def _ordered(cmd, reply):
     return out
 
 
+# Where a reply goes instead of standard output: nova serve (serve.py) sets `emit(cmd, reply)` for the thread that
+# answers a request, and `sleep(seconds)` for the waits of --wait and --follow (it ends them when the caller left).
+DOOR = threading.local()
+
+
 def _put(cmd, reply, as_json, text=None):
     """Print one reply: a JSON line, or for a person its text (`text(reply)`; a failure has a line of its own)."""
+    emit = getattr(DOOR, "emit", None)
+    if emit is not None:
+        emit(cmd, _ordered(cmd, reply))
+        return
     if as_json:
         print(json.dumps(_ordered(cmd, reply)), flush=True)
     elif not reply.get("ok"):
@@ -1363,6 +1372,13 @@ def camera_line(r, w):
     return "  ".join(parts) + (f"  ({r['name']})" if r.get("name") and r["name"] != r["camera"] else "")
 
 
+def overlay_text(status):
+    """What a camera's window says, on one line and without the camera's address ("Connecting...\nrtsp://..."
+    shows it to the person at the window; no reply carries it, masked or not)."""
+    text = re.sub(r"\b[a-z][a-z0-9+.-]*://\S*", "", str(status or ""), flags=re.I)
+    return " ".join(text.split()) or None
+
+
 def cmd_cameras(values, defaults, env, cams, as_json):
     import activity
     from api import moment
@@ -1386,7 +1402,7 @@ def cmd_cameras(values, defaults, env, cams, as_json):
                                         (folder and activity.day_files(folder, activity.SAMPLES))
                                         or since is not None),
                  "events_since": moment(since),
-                 "overlay": (" ".join(str(st.get("status") or "").split()) or None) if st and not playing else None}
+                 "overlay": overlay_text(st.get("status")) if st and not playing else None}
         _put("cameras", reply, as_json, lambda r: camera_line(r, w))
     return 0
 
@@ -1711,7 +1727,7 @@ def cmd_events(values, defaults, env, cams, as_json):
         _put("events", {"ok": True, "camera": cid, "events": [rec]}, as_json, lambda r: event_line(cid, w, rec))
 
     try:
-        rc = tail_events(folders, kinds, values["wait"], show)
+        rc = tail_events(folders, kinds, values["wait"], show, sleep=getattr(DOOR, "sleep", None) or time.sleep)
     except KeyboardInterrupt:
         return 0
     if rc:
@@ -1839,6 +1855,13 @@ def api_command(cmd, tokens, config):
     if bad:
         _put(cmd, bad, as_json)
         return 2
+    return answer(cmd, values, config, as_json)
+
+
+def answer(cmd, values, config, as_json=True):
+    """Run a request read by the table (api.parse_cli, or api.parse_query in nova serve) -> its exit code; the
+    replies go to standard output, or where DOOR.emit sends them."""
+    import api
     defaults, env, cams = load(config, quiet=True)
     known = {c.id for c in cams}
     for cid in values["camera"]:
@@ -2104,6 +2127,9 @@ def main(argv=None):
         return 0
     if cmd == "desktop":
         return cmd_desktop(tokens)
+    if cmd == "serve":                               # the commands below over HTTP (serve.py)
+        import serve
+        return serve.main(tokens, config)
     if cmd == "api":                                 # the manual of the commands below: no cameras.ini needed
         import api
         return api.main(tokens)

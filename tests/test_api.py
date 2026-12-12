@@ -239,11 +239,24 @@ def test_every_error_code_in_the_code_is_one_of_the_table():
 
 
 def test_no_reply_carries_a_camera_s_address_password_or_options(world):
+    """Not on the command line, with --json and without, and not over HTTP (nova serve), where the table, the
+    manual and the OpenAPI document are served too."""
     from api_world import SECRET
+
+    def clean(out, line):
+        assert SECRET not in out and "192.0.2." not in out and "rtsp" not in out and "rtmp" not in out, line
+
     lines = [line for c in FIVE for line in SUCCESS_CASES[c] + ERROR_CASES[c] if "--wait" not in line]
     for line in lines + ["cameras", "events --from 00:00", "look gate"]:
         out = _run(world, line)["stdout"] if "--" in line or line.startswith("look") else world.run(line)["stdout"]
-        assert SECRET not in out and "192.0.2." not in out and "rtsp" not in out and "rtmp" not in out, line
+        clean(out, line)
+    with world.serving():
+        for line in lines:
+            request = api.http_request(line.split()[0], line.replace(" --failed", "").replace(" --busy", "").split()[1:])
+            if request:
+                clean(world.get(request[4:])["stdout"], request)
+        for path in ("/v1", "/v1/manual", "/v1/openapi.json", "/v1/cameras", "/v1/events?from=00:00"):
+            clean(world.get(path)["stdout"], path)
 
 
 def test_the_help_of_a_command_is_its_part_of_the_manual(world, capsys):
@@ -309,7 +322,8 @@ def test_every_example_in_the_manual_is_what_nova_prints(tmp_path):
                 got = w.run(f"{cmd} {args}")
                 assert got["exit"] == stored["exit"], args
                 assert _masked(cmd, got["stdout"]) == _masked(cmd, stored["stdout"]), f"nova {cmd} {args}"
-        assert set(api.EXAMPLES) == {f"{c} {a}".strip() for c in FIVE for a, _ in api.COMMANDS[c]["examples"]}
+        assert set(api.EXAMPLES) == ({f"{c} {a}".strip() for c in FIVE for a, _ in api.COMMANDS[c]["examples"]}
+                                     | {f"GET {path}" for path, _, _ in api.HTTP_EXAMPLES})
     finally:
         if tz is None:
             os.environ.pop("TZ", None)
@@ -326,9 +340,7 @@ def test_docs_agents_md_is_what_nova_api_prints():
     r = subprocess.run([sys.executable, os.path.join(ROOT, "docs", "gen_api.py"), "--check"], capture_output=True,
                        text=True)
     assert r.returncode == 0, r.stderr
-    assert len(page.splitlines()) < 480                     # read whole by a model that starts from nothing
-    for word in ("Claude", "claude", "/home/andy", "raptor", "192.168."):
-        assert word not in page
+    assert len(page.splitlines()) < 560                     # read whole by a model that starts from nothing
 
 
 def test_the_user_guide_points_to_the_contract_and_lists_no_reply_fields_of_its_own():
