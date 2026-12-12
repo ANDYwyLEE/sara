@@ -456,15 +456,51 @@ def test_the_end_of_a_camera_s_process_ends_the_stream_with_stopped():
     assert list(relay.read_pieces(f)) == [("D", b"abc")]
 
 
+@pytest.mark.skipif(os.name != "nt", reason="a named pipe of Windows")
+def test_on_windows_a_stream_is_written_into_the_control_channel_s_named_pipe():
+    """relay.PipeConn writes the camera's end of a pipe opened for overlapped I/O, as Qt's QLocalServer opens it:
+    what it writes is read whole at the other end, a reader that takes nothing ends the write after its time limit,
+    and a reader that has gone is noticed without a write."""
+    import _winapi
+    import secrets
+    name = r"\\.\pipe\sara-test-" + secrets.token_hex(4)
+    server = _winapi.CreateNamedPipe(name, _winapi.PIPE_ACCESS_DUPLEX | _winapi.FILE_FLAG_OVERLAPPED,
+                                     _winapi.PIPE_WAIT, 1,      # (byte mode: 0)
+                                     65536, 65536, 0, _winapi.NULL)
+    try:
+        client = open(name, "r+b", buffering=0)
+        conn = relay.PipeConn(server)             # (a duplicate: the server's own handle stays, as Qt's does)
+        conn.settimeout(2.0)
+        data = bytes(range(256)) * 4096           # 1 MB, more than the pipe holds
+        got = []
+        reader = threading.Thread(target=lambda: got.append(relay._read(client, len(data))))
+        reader.start()
+        conn.sendall(data)
+        reader.join(10)
+        assert got == [data] and not conn.gone() and not relay._gone(conn)
+        conn.settimeout(0.5)
+        t0 = time.monotonic()
+        with pytest.raises(TimeoutError):
+            conn.sendall(data)                    # nobody reads
+        assert time.monotonic() - t0 < 5
+        client.close()
+        assert conn.gone() and relay._gone(conn)
+        with pytest.raises(OSError):
+            conn.sendall(b"more")
+        conn.close()
+        conn.close()
+    finally:
+        _winapi.CloseHandle(server)
+
+
 def test_sara_stream_reads_a_running_camera_over_its_control_channel(tmp_path, monkeypatch):
     """sara.py --headless --recent, asked over its control channel as `sara stream` asks; ffprobe (FFmpeg's
-    own program, where it is installed) reads what comes; the camera's stop ends the stream with `stopped`."""
+    own program, where it is installed) reads what comes; the camera's stop ends the stream with `stopped`.  On
+    Windows the channel is a named pipe (relay.PipeConn writes it) and the camera is stopped as `sara stop` does."""
     import shutil
     import signal
     import subprocess
     import sys
-    if os.name == "nt":
-        pytest.skip("not on Windows yet")
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     address = cams.control_address("streamed")
@@ -491,7 +527,10 @@ def test_sara_stream_reads_a_running_camera_over_its_control_channel(tmp_path, m
                 got += body
             if time.time() > t_end:
                 break
-        p.send_signal(signal.SIGINT)
+        if os.name == "nt":
+            assert cams.control(address, {"cmd": "stop"}) == {"ok": True}
+        else:
+            p.send_signal(signal.SIGINT)
         for kind, body in pieces:
             if kind == "D":
                 got += body

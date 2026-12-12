@@ -133,17 +133,18 @@ class ControlServer(QObject):
 
     def _stream_from(self, s, req):
         """Hand this connection to a thread that writes the camera's stream into it (relay.Relay.serve); False
-        where it cannot be (no memory of packets; a named pipe, Windows: then handle() says so)."""
+        where it cannot be (no memory of packets: then handle() says so)."""
         recent = _recent(self.core)
-        if recent is None or os.name == "nt" or getattr(recent, "relay", None) is None:
+        if recent is None or getattr(recent, "relay", None) is None:
             return False
         try:
-            fd = int(s.socketDescriptor())
-            if fd < 0:
+            fd = int(s.socketDescriptor())                # (Windows: the pipe's handle)
+            if fd in (-1, 0):
                 return False
             import relay
             sock = relay.sock_of(fd)
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError) as e:
+            logging.warning(f"[Control] a stream cannot have this connection: {type(e).__name__}: {e}")
             return False
         try:
             s.readyRead.disconnect()                     # nothing more is read from it here
@@ -215,8 +216,8 @@ class ControlServer(QObject):
             if _recent(self.core) is None:
                 return {"ok": False, "error": "no_pictures",
                         "message": "this camera keeps no pictures in memory (its log says why)"}
-            return {"ok": False, "error": "failed", "message": "sara stream is not available on this system yet "
-                                                               "(the camera's control channel is a named pipe)"}
+            return {"ok": False, "error": "failed", "message": "the camera could not hand its stream to this "
+                                                               "connection (its log says why)"}
         if cmd in ("events", "samples"):
             act = _activity(self.core)
             if act is None:

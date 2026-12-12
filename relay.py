@@ -334,6 +334,8 @@ def _gone(sock):
     """Has the reader closed its end?  Nothing is ever sent this way after the request: a connection that is
     readable has ended.  (Without this a reader that leaves while the camera sends nothing, a reconnect that
     takes minutes, would hold one of the camera's READERS streams until its next picture.)"""
+    if isinstance(sock, PipeConn):
+        return sock.gone()
     import select
     try:
         if not select.select([sock], [], [], 0)[0]:
@@ -410,6 +412,62 @@ def _read(f, n):
 
 def sock_of(fd):
     """A socket object of its own for a connection's file descriptor (a duplicate: the control channel's Qt
-    socket keeps its own and closes it when the caller goes)."""
+    socket keeps its own and closes it when the caller goes).  Windows: the connection is a named pipe, and `fd` its
+    handle (QLocalSocket.socketDescriptor): a PipeConn."""
     import os
+    if os.name == "nt":
+        return PipeConn(fd)
     return socket.socket(fileno=os.dup(fd))
+
+
+class PipeConn:
+    """Windows: the camera's end of a control channel's named pipe, written as serve() writes a socket (sendall
+    with a time limit; _gone).  A duplicate of Qt's handle, which Qt opened for overlapped I/O and keeps a read
+    pending on: so each write is overlapped too, and waited for here.  Nothing ends the connection from this side:
+    Qt's own close would disconnect the pipe and drop what the reader has not read yet (the last line); the reader
+    ends it after the last line, and Qt then drops its handle."""
+
+    def __init__(self, handle):
+        import _winapi
+        me = _winapi.GetCurrentProcess()
+        self.h = _winapi.DuplicateHandle(me, int(handle), me, 0, False, _winapi.DUPLICATE_SAME_ACCESS)
+        self.timeout = None
+
+    def settimeout(self, seconds):
+        self.timeout = seconds
+
+    def sendall(self, data):
+        import _winapi
+        view = memoryview(data)
+        while len(view):
+            if self.h is None:
+                raise OSError("the pipe is closed")
+            ov, err = _winapi.WriteFile(self.h, view[:1 << 20], overlapped=True)
+            if err == _winapi.ERROR_IO_PENDING:
+                ms = _winapi.INFINITE if self.timeout is None else int(self.timeout * 1000)
+                if _winapi.WaitForMultipleObjects([ov.event], False, ms) != _winapi.WAIT_OBJECT_0:
+                    ov.cancel()
+                    try:
+                        ov.GetOverlappedResult(True)
+                    except OSError:
+                        pass
+                    raise TimeoutError("the reader took nothing")
+            n, err = ov.GetOverlappedResult(True)     # (raises where the reader has gone: BrokenPipeError)
+            view = view[n:]
+
+    def gone(self):
+        import _winapi
+        try:
+            _winapi.PeekNamedPipe(self.h, 0)
+            return False
+        except OSError:                             # ERROR_BROKEN_PIPE, ERROR_PIPE_NOT_CONNECTED
+            return True
+
+    def shutdown(self, how):
+        pass
+
+    def close(self):
+        import _winapi
+        h, self.h = self.h, None
+        if h is not None:
+            _winapi.CloseHandle(h)

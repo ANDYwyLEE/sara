@@ -719,8 +719,10 @@ def control_stream(address, request, timeout=STREAM_WAIT_S):
     """Ask a camera's control channel for a request that does not end (`stream`, control.py) -> (its reply as a
     dict, a binary file to read the rest from) or (None, None) where no camera answers there.  The reply is waited
     for `timeout` s (a camera that has had no key picture yet waits for one); the rest has no time limit."""
-    if not address or WINDOWS:
+    if not address:
         return None, None
+    if WINDOWS:
+        return _pipe_stream(address, request, timeout)
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         s.settimeout(timeout)
@@ -739,8 +741,44 @@ def control_stream(address, request, timeout=STREAM_WAIT_S):
     return reply, _Owned(f, s)
 
 
+def _pipe_stream(address, request, timeout):
+    """control_stream on Windows: the camera's named pipe, read as a file; the reply line waited for on a thread (a
+    pipe's read has no time limit), the rest read here."""
+    try:
+        f = open("\\\\.\\pipe\\" + address, "r+b", buffering=0)
+    except OSError:
+        return None, None
+    box = []
+
+    def first():
+        try:
+            f.write((json.dumps(request) + "\n").encode())
+            got = b""
+            while not got.endswith(b"\n"):
+                c = f.read(1)
+                if not c:
+                    break
+                got += c
+            box.append(got)
+        except OSError:
+            pass
+
+    t = threading.Thread(target=first, daemon=True)
+    t.start()
+    t.join(timeout)
+    try:
+        reply = json.loads(box[0].decode("utf-8")) if box and box[0].strip() else None
+    except ValueError:
+        reply = None
+    if reply is None or not reply.get("ok"):
+        with contextlib.suppress(OSError):
+            f.close()
+        return reply, None
+    return reply, _Owned(f, None)
+
+
 class _Owned:
-    """A file read from a socket that closes the socket with it."""
+    """A file read from a socket that closes the socket with it (Windows: the named pipe's file alone, s None)."""
     def __init__(self, f, s):
         self.f, self.s = f, s
 
@@ -2179,8 +2217,13 @@ class _Stopper:
         """End the stream after the picture being written: no more is read from the camera (`f`, the stream's
         connection: its read ends)."""
         self.asked, self.message = "leave", message
-        with contextlib.suppress(OSError, AttributeError):
-            f.s.shutdown(socket.SHUT_RD)
+        with contextlib.suppress(OSError, AttributeError, ValueError):
+            if f.s is not None:
+                f.s.shutdown(socket.SHUT_RD)
+            elif WINDOWS:                       # (a named pipe: its read waiting on another thread is cancelled)
+                import ctypes
+                import msvcrt
+                ctypes.windll.kernel32.CancelIoEx(ctypes.c_void_p(msvcrt.get_osfhandle(f.f.fileno())), None)
 
     def when(self, event, f, message):
         """(A thread of its own) sara serve: when `event` (its stop) is set, the stream ends."""
@@ -2355,6 +2398,8 @@ def cmd_stream(values, defaults, env, cams, as_json):
         except _Closed:
             stop.writing = False
             end = {"ended": "closed", "message": CLOSED}
+        except KeyboardInterrupt:               # (Windows: Ctrl-C, where _Stopper has no signals to take)
+            end = {"ended": "closed", "message": "the reader ended the stream (SIGINT)"}
         except (ValueError, OSError):           # (the camera's side: its process went, or it cut the stream off)
             end = {"ended": "closed", "message": stop.message} if stop.asked else _cut_off(cid)
     finally:
