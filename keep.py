@@ -27,9 +27,11 @@ when all of these hold (each one is a test in tests/test_keep.py):
      day), or now where that is earlier.  A clock set forward between two runs therefore deletes nothing more than
      the run before did; a clock set back deletes less.  By `--gb N`: among the oldest recordings, while all of the
      camera's recordings (the file being written too) take more than N x 2^30 bytes.
-  7. The camera's own process has not seen this computer's clock step by more than STEP_S against its monotonic
-     clock within the last HOLD_S (a clock set by hand or by a first time sync while it ran): it waits that long
-     before it deletes again, and says so in its log.
+  7. The camera's own process has not seen this computer's clock step by more than STEP_S within the last HOLD_S
+     (a clock set by hand or by a first time sync while it ran): it waits that long before it deletes again, and
+     says so in its log.  The step is measured against a count of seconds that goes on while the computer sleeps
+     (steady()), so that a night's sleep is no step: time.monotonic stands still there on Linux and macOS, and a
+     computer that sleeps every day would never delete.
 Every deleted file is one line in the log (what, how large, which stretch, why); a file that cannot be removed is
 said once per process and the others go on.  One process enforces at a time (a lock beside keep.json); a file
 another process removed first is passed over.
@@ -522,13 +524,29 @@ def enforce(config, cid, folders, others, now=None, rule=None, who=None, log=Non
 
 # ---------------------------------------------------------------------- a camera's own process
 
+def steady():
+    """Seconds that go on while the computer sleeps, for telling a stepped clock from a sleep (rule 7).
+    time.monotonic does not count the sleep on Linux and macOS; CLOCK_BOOTTIME does on Linux, and macOS'
+    CLOCK_MONOTONIC does (its mach_continuous_time).  On Windows time.monotonic counts it."""
+    import sys
+    name = "CLOCK_BOOTTIME" if sys.platform.startswith("linux") else "CLOCK_MONOTONIC" if sys.platform == "darwin" \
+        else None
+    clock_id = getattr(time, name, None) if name else None
+    if clock_id is not None:
+        try:
+            return time.clock_gettime(clock_id)
+        except OSError:
+            pass
+    return time.monotonic()
+
+
 class Keeper:
     """The camera's process enforces its own rule: once at its start, when the recorder has finished a file
     (poke), and every HOUR_S, on a thread of its own (the window and the recording never wait for it).  It reads
     keep.json each time, so a rule set or taken away while it runs counts from its next run.  It holds its
     deletions for HOLD_S after it saw this computer's clock step by more than STEP_S (rule 7 above)."""
 
-    def __init__(self, config, cid, folders, others_fn, activity=None, clock=time.time, mono=time.monotonic,
+    def __init__(self, config, cid, folders, others_fn, activity=None, clock=time.time, mono=steady,
                  log=None):
         self.config, self.cid, self.folders, self.others_fn = config, cid, folders, others_fn
         self.activity, self.clock, self.mono = activity, clock, mono
@@ -536,8 +554,8 @@ class Keeper:
         self.rule = rule_of(config, cid)
         self.checked = None             # the last run's moment
         self.refused = None
-        self._offset = None             # clock - monotonic at the run before
-        self._hold_until = None         # (monotonic)
+        self._offset = None             # clock - steady count at the run before
+        self._hold_until = None         # (on the steady count)
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread = None
@@ -570,7 +588,7 @@ class Keeper:
             self._wake.clear()
 
     def clock_stepped(self):
-        """Has the clock stepped against the monotonic clock since the last run?  Holds deletions if so."""
+        """Has the clock stepped against the steady count since the last run?  Holds deletions if so."""
         offset = self.clock() - self.mono()
         stepped = self._offset is not None and abs(offset - self._offset) > STEP_S
         if stepped:

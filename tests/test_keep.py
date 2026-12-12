@@ -659,3 +659,36 @@ def test_the_launcher_answers_nova_keep_without_qt_or_pyav(tmp_path):
                        env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path / "run")))
     assert "HEAVY []" in r.stderr, r.stderr[-2000:]
     assert json.loads(r.stdout.splitlines()[0])["step"] == "confirm"
+
+
+def test_the_steady_count_goes_on_where_the_computer_sleeps():
+    """What the clock is compared with (rule 7) must count a sleep: time.monotonic does not on Linux and macOS."""
+    a, m = keep.steady(), time.monotonic()
+    time.sleep(0.05)
+    assert 0.04 < keep.steady() - a < 5
+    if sys.platform.startswith("linux") and hasattr(time, "CLOCK_BOOTTIME"):
+        assert abs(keep.steady() - time.clock_gettime(time.CLOCK_BOOTTIME)) < 1
+        assert keep.steady() >= time.monotonic() - 1          # (boot time is monotonic plus what was slept)
+    assert keep.Keeper.__init__.__defaults__[-2] is keep.steady
+
+
+def test_a_nights_sleep_is_no_step_of_the_clock(tmp_path):
+    """The computer sleeps eight hours: the clock and the steady count both go on, and the rule is enforced after
+    it as before; with a count that stood still through the sleep the same night would hold deletions for a day."""
+    rec = tmp_path / "videos" / "Gate"
+    rec.mkdir(parents=True)
+    config = str(tmp_path / "cameras.ini")
+    keep.write_rules(config, {"gate": {"days": 30, "gb": None}}, NOW)
+    clock = {"wall": NOW, "steady": 5000.0}
+    k = keep.Keeper(config, "gate", {"recording folder": str(rec), "events folder": None}, lambda: {},
+                    clock=lambda: clock["wall"], mono=lambda: clock["steady"])
+    assert k.clock_stepped() is False
+    clock.update(wall=clock["wall"] + 8 * 3600, steady=clock["steady"] + 8 * 3600)      # asleep, both counted
+    assert k.clock_stepped() is False
+    stood_still = {"wall": NOW, "steady": 5000.0}
+    k2 = keep.Keeper(config, "gate", {"recording folder": str(rec), "events folder": None}, lambda: {},
+                     clock=lambda: stood_still["wall"], mono=lambda: stood_still["steady"])
+    assert k2.clock_stepped() is False
+    stood_still.update(wall=stood_still["wall"] + 8 * 3600)                              # the count missed the sleep
+    assert k2.clock_stepped() is True
+
