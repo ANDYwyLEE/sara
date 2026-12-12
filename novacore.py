@@ -51,6 +51,7 @@ class NovaCore(QObject):
                  target_url,
                  gpu=None,
                  recent=0.0,
+                 events_dir=None,
         ):
         super().__init__()
 
@@ -87,6 +88,9 @@ class NovaCore(QObject):
 
         self.vid_worker = VideoWorker(url, fps, opengl, accel, headless, ffmpeg, gpu=gpu, recent=recent)
         self.vid_worker.kept_only = bool(headless and recent and not auto_record and target_url is None)
+        if events_dir:                  # --events: what happened goes to events/NAME/ as well (activity.py)
+            from activity import Activity
+            self.vid_worker.activity = Activity(os.path.join(events_dir, self.camera_name))
         self.audio_q, self.rec_q, self.stream_q, self.frame_q = self.vid_worker.get_queues()
 
         self.audio = AudioPlayer(self.audio_q, self.vid_worker)

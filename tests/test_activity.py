@@ -1,0 +1,472 @@
+"""activity.py: the numbers of every second and the events of Nova's simple rule, in memory and on disk,
+fed with packet sizes and sound levels made up here (no camera, no decoder)."""
+import json
+import os
+import random
+import time
+
+import av
+import numpy as np
+import pytest
+
+import activity
+from activity import Activity, Rule
+
+T0 = 1_797_000_000.0        # a moment of December 2026 (a whole minute), as time.time() counts
+FPS = 10
+
+
+def still_scene(a, seconds, start=T0, fps=FPS, gop=2.0, small=(100, 160), key=20000, seed=1):
+    """A camera that sees nothing move: pictures of 100 to 160 bytes (the user's empty rooms at night
+    sent ~130), a key picture every `gop` seconds.  Returns the time after the last picture."""
+    r = random.Random(seed)
+    n = int(seconds * fps)
+    per_gop = int(gop * fps)
+    for i in range(n):
+        t = start + i / fps
+        a.video(key if i % per_gop == 0 else r.randint(*small), i % per_gop == 0, t)
+    return start + n / fps
+
+
+def moving(a, start, seconds, size=3000, fps=FPS):
+    for i in range(int(seconds * fps)):
+        a.video(size, False, start + i / fps)
+    return start + int(seconds * fps) / fps
+
+
+def kinds(recs):
+    return [(r["kind"], r.get("state")) for r in recs]
+
+
+@pytest.fixture
+def clock():
+    box = [T0 + 10_000]
+    return box
+
+
+def fresh(folder=None, clock=None, **rule):
+    return Activity(folder, rule=Rule(**{"ratio": 3.0, "floor": 400, "quiet": 5.0, "max_s": 300.0, "margin": 12.0,
+                                         **rule}),
+                    clock=(lambda: clock[0]) if clock else (lambda: 0.0))     # (0: now is the last packet's time)
+
+
+# ---------------------------------------------------------------- samples
+
+def test_a_second_counts_its_pictures_their_bytes_and_the_loudest_sound():
+    a = fresh()
+    a.video(20000, True, T0 + 0.05)
+    a.video(150, False, T0 + 0.15)
+    a.video(130, False, T0 + 0.95)
+    a.sound(-40.0, T0 + 0.2)
+    a.sound(-31.5, T0 + 0.6)
+    a.video(140, False, T0 + 2.5)          # a second without anything between them
+    s = {x["t"]: x for x in a.samples(T0, T0 + 2)}
+    assert s[int(T0)] == {"t": int(T0), "time": activity.stamp(T0)[:19], "n": 3, "b": 280, "k": 20000, "a": -31.5}
+    assert (s[int(T0) + 1]["n"], s[int(T0) + 1]["a"]) == (0, None)        # no sound: None, not a level
+    assert s[int(T0) + 2]["b"] == 140 and len(s) == 3
+
+
+def test_samples_are_written_one_line_a_minute_and_read_back_as_memory_has_them(tmp_path):
+    folder = tmp_path / "events" / "gate"
+    a = fresh(str(folder))
+    still_scene(a, 61)
+    a.sound(-45.0, T0 + 61.05)
+    end = still_scene(a, 89, start=T0 + 61.1)
+    a.video(150, False, end + 60)                          # a later minute: the ones before are done
+    files = sorted(os.listdir(folder))
+    day = activity.day_of(T0)
+    assert files == [f"{day}.samples.jsonl"]               # no events
+    lines = [json.loads(x) for x in open(folder / files[0])]
+    assert [x["t"] for x in lines] == [T0, T0 + 60, T0 + 120]
+    assert all(len(x[k]) == 60 for x in lines for k in ("n", "b", "k", "a"))
+    assert lines[1]["a"][1] == -45.0 and lines[0]["a"][0] is None and sum(lines[0]["n"]) == 600
+    assert activity.read_samples(str(folder), T0, T0 + 179) == a.samples(T0, T0 + 179)
+    if os.name != "nt":
+        assert os.stat(folder).st_mode & 0o777 == 0o700 and os.stat(folder / files[0]).st_mode & 0o777 == 0o600
+
+
+def test_a_minute_without_anything_is_not_written(tmp_path):
+    a = fresh(str(tmp_path))
+    a.video(150, False, T0 + 1)
+    a.video(150, False, T0 + 600)                          # nine minutes of nothing between them
+    lines = activity.read_lines(tmp_path / f"{activity.day_of(T0)}.samples.jsonl")
+    assert [x["t"] for x in lines] == [T0]
+
+
+def test_a_minute_written_when_the_connection_went_and_again_at_its_end_counts_once(tmp_path):
+    a = fresh(str(tmp_path))
+    a.video(150, False, T0 + 1)
+    a.lost("the stream ended", T0 + 2)                     # the minute so far goes to the file at once
+    a.video(170, False, T0 + 30)
+    a.video(150, False, T0 + 61)
+    rows = activity.read_samples(str(tmp_path), T0, T0 + 59)
+    assert len(rows) == 60 and sum(r["n"] for r in rows) == 2 and rows[30]["b"] == 170
+
+
+def test_samples_ask_for_nothing_that_has_not_come_yet(clock):
+    a = fresh(clock=clock)
+    clock[0] = T0 + 20.5
+    a.video(150, False, T0 + 20.2)
+    assert a.samples(T0)[-1]["t"] == int(T0) + 20
+
+
+def test_memory_holds_the_last_hour():
+    a = fresh()
+    for m in range(70):
+        a.video(150, False, T0 + m * 60)
+    held = a.samples()
+    assert held[0]["t"] >= T0 + 69 * 60 - activity.HOUR_S - 60 and held[-1]["t"] == T0 + 69 * 60
+
+
+# ---------------------------------------------------------------- motion
+
+def test_a_still_scene_makes_no_event_and_a_moving_one_makes_one_with_its_begin_and_end():
+    a = fresh()
+    t = still_scene(a, 60)
+    assert a.events() == []
+    end = moving(a, t, 4.0)                                # four seconds of 3 kB pictures (a person walks by)
+    still_scene(a, 20, start=end)
+    recs = a.events()
+    assert kinds(recs) == [("motion", "begin"), ("motion", "end")]
+    begin, done = recs
+    assert begin["t"] == pytest.approx(t, abs=1e-3) and 100 <= begin["base"] <= 160
+    assert done["begin"] == begin["t"] and done["t"] == pytest.approx(end - 0.1, abs=1e-3)
+    assert done["pictures"] == 40 and done["bytes"] == 40 * 3000
+    assert done["peak"] == pytest.approx(3000 / done["base"], abs=0.1)
+    assert done["seconds"] == pytest.approx(3.9, abs=0.05) and done["more"] is False
+
+
+def test_an_event_ends_after_the_quiet_time_and_not_before():
+    a = fresh()
+    t = still_scene(a, 60)
+    t = moving(a, t, 1.0)
+    t = still_scene(a, 4.5, start=t, seed=2)                # quieter than QUIET_S: the same event
+    t = moving(a, t, 1.0)
+    still_scene(a, 6, start=t, seed=3)
+    assert kinds(a.events()) == [("motion", "begin"), ("motion", "end")]
+    assert a.events()[-1]["pictures"] == 20
+
+
+def test_one_large_picture_is_no_event_two_within_a_second_are():
+    a = fresh()
+    t = still_scene(a, 60)
+    a.video(5000, False, t)                                # a hiccup of the encoder
+    t = still_scene(a, 3, start=t + 0.1, seed=2)
+    assert a.events() == []
+    a.video(5000, False, t)
+    a.video(5000, False, t + 0.9)
+    assert kinds(a.events()) == [("motion", "begin")]
+
+
+def test_no_event_before_the_baseline_has_its_pictures():
+    """A camera that starts with motion has no baseline yet: what moves then is learned as the picture."""
+    a = fresh()
+    moving(a, T0, (activity.LEARN_N - 1) / FPS, size=4000)
+    a.video(100, False, T0 + 5)
+    assert a.events() == []
+
+
+def test_key_pictures_are_never_active():
+    a = fresh()
+    still_scene(a, 120, gop=1.0, key=60000)                 # a key picture every second, 400 times the others
+    assert a.events() == []
+
+
+def test_a_camera_whose_packets_come_in_bursts_does_not_look_active():
+    """frontdesk sends its pictures in bursts: sizes are per picture, so a burst is not a large picture."""
+    a = fresh()
+    r = random.Random(4)
+    for s in range(120):
+        for i in range(10):                                # ten pictures in the same millisecond, once a second
+            a.video(20000 if i == 0 and s % 2 == 0 else r.randint(100, 160), i == 0 and s % 2 == 0, T0 + s + i * 1e-4)
+    assert a.events() == []
+
+
+def test_a_few_hundred_bytes_more_on_a_tiny_baseline_is_no_event():
+    """Three times 130 bytes is no movement: an event needs FLOOR bytes above the baseline too."""
+    a = fresh()
+    t = still_scene(a, 60)
+    moving(a, t, 3.0, size=480)                            # 3.7 times the baseline, 350 bytes above it
+    assert a.events() == []
+    b = fresh(floor=0)
+    t = still_scene(b, 60)
+    moving(b, t, 3.0, size=480)
+    assert kinds(b.events()) == [("motion", "begin")]
+
+
+def test_a_change_that_stays_is_cut_at_the_longest_and_then_learned():
+    """The light goes on and stays: the event is cut at max_s with "more", the baseline is learned anew
+    from the last minute, and the picture as it is now makes no event."""
+    a = fresh(max_s=60.0)
+    t = still_scene(a, 60)
+    t = still_scene(a, 200, start=t, small=(2500, 3500), seed=5)    # every picture now 3 kB
+    recs = a.events()
+    assert kinds(recs) == [("motion", "begin"), ("motion", "end")]
+    assert recs[1]["more"] is True and recs[1]["seconds"] == pytest.approx(60, abs=0.2)
+    assert a._base > 2000                                  # the picture as it is now
+
+
+def test_the_rule_s_constants_come_from_the_environment(monkeypatch):
+    for k, v in {"NOVA_MOTION_RATIO": "4", "NOVA_MOTION_FLOOR": "900", "NOVA_QUIET_S": "8", "NOVA_EVENT_MAX_S": "120",
+                 "NOVA_SOUND_DB": "20"}.items():
+        monkeypatch.setenv(k, v)
+    r = Rule()
+    assert (r.ratio, r.floor, r.quiet, r.max_s, r.margin) == (4.0, 900.0, 8.0, 120.0, 20.0)
+    monkeypatch.setenv("NOVA_MOTION_RATIO", "lots")
+    monkeypatch.setenv("NOVA_QUIET_S", "0")                # below what makes sense: the default
+    assert Rule().ratio == activity.RATIO and Rule().quiet == activity.QUIET_S
+
+
+# ---------------------------------------------------------------- sound
+
+def quiet_room(a, seconds, start=T0, level=-55.0, fps=25, seed=1):
+    r = random.Random(seed)
+    for i in range(int(seconds * fps)):
+        a.sound(level + r.uniform(-3, 3), start + i / fps)
+    return start + int(seconds * fps) / fps
+
+
+def test_a_sound_above_the_room_s_own_level_is_an_event():
+    a = fresh()
+    t = quiet_room(a, 60)
+    assert a.events() == []
+    for i in range(50):                                    # two seconds of a door bell
+        a.sound(-12.0, t + i / 25)
+    quiet_room(a, 10, start=t + 2, seed=2)
+    begin, end = a.events()
+    assert (begin["kind"], begin["state"], end["state"]) == ("sound", "begin", "end")
+    assert end["peak"] == -12.0 and end["frames"] == 50 and -56 < end["base"] < -51
+    assert end["seconds"] == pytest.approx(1.96, abs=0.05)
+
+
+def test_a_loud_room_needs_more_and_a_silent_one_stays_silent():
+    a = fresh()
+    t = quiet_room(a, 60, level=-30.0)                     # a fan: -30 dBFS all the time
+    for i in range(25):
+        a.sound(-24.0, t + i / 25)                         # 6 dB more: below the margin
+    assert a.events() == []
+    b = fresh()
+    t = quiet_room(b, 60, level=activity.SILENCE_DB)       # a camera that sends zeros
+    for i in range(25):
+        b.sound(-60.0, t + i / 25)                         # 40 dB above zeros, but quieter than SOUND_MIN_DB
+    assert b.events() == []
+
+
+def test_a_sound_frame_s_level_whatever_its_sample_format():
+    def frame(arr, fmt, layout="mono"):
+        return av.AudioFrame.from_ndarray(arr, format=fmt, layout=layout)
+    full = np.full((1, 800), 0.5, np.float32)
+    assert activity.level_db(frame(full, "flt")) == pytest.approx(-6.0, abs=0.1)
+    stereo = frame(np.full((2, 1024), 0.5, np.float32), "fltp", "stereo")
+    assert activity.level_db(stereo) == pytest.approx(-6.0, abs=0.1)
+    assert activity.level_db(frame((full * 32767).astype(np.int16), "s16")) == pytest.approx(-6.0, abs=0.1)
+    assert activity.level_db(frame((full * 2**31).astype(np.int32), "s32")) == pytest.approx(-6.0, abs=0.1)
+    assert activity.level_db(frame(np.full((1, 800), 192, np.uint8), "u8")) == pytest.approx(-6.0, abs=0.1)
+    assert activity.level_db(frame(np.zeros((1, 800), np.int16), "s16")) == activity.SILENCE_DB
+
+
+def test_g711_sound_as_a_camera_sends_it_is_measured_from_the_decoded_frames():
+    """pcm_mulaw and pcm_alaw, most cameras' sound: the frames Nova decodes anyway give the level."""
+    for codec in ("pcm_mulaw", "pcm_alaw"):
+        enc = av.CodecContext.create(codec, "w")
+        enc.sample_rate, enc.format, enc.layout = 8000, "s16", "mono"
+        enc.open()
+        tone = (np.sin(np.arange(1600) * 2 * np.pi * 440 / 8000) * 0.25 * 32767).astype(np.int16).reshape(1, -1)
+        f = av.AudioFrame.from_ndarray(tone, format="s16", layout="mono")
+        f.sample_rate, f.pts = 8000, 0
+        dec = av.CodecContext.create(codec, "r")
+        dec.sample_rate, dec.layout = 8000, "mono"
+        levels = [activity.level_db(out) for p in enc.encode(f) for out in dec.decode(p)]
+        assert levels and all(abs(v - (-15.1)) < 0.5 for v in levels), (codec, levels)
+
+
+# ---------------------------------------------------------------- the connection
+
+def test_the_connection_s_loss_is_said_once_and_its_return_with_the_time_it_was_gone():
+    a = fresh()
+    a.video(150, False, T0 + 1)                            # the first connection: no record
+    a.lost("no picture for 10 s; reconnecting", T0 + 12)
+    a.lost("unreachable: 192.0.2.7:554 does not answer", T0 + 25)     # the attempts after it: the same loss
+    a.video(150, False, T0 + 70)
+    recs = a.events()
+    assert kinds(recs) == [("lost", None), ("back", None)]
+    assert recs[0]["reason"] == "no picture for 10 s; reconnecting" and recs[1]["after"] == 58.0
+
+
+def test_a_camera_that_cannot_be_reached_from_the_start_is_lost():
+    a = fresh()
+    a.lost("unreachable: 192.0.2.7:554 does not answer", T0)
+    a.video(150, False, T0 + 30)
+    assert kinds(a.events()) == [("lost", None), ("back", None)]
+
+
+def test_a_lost_connection_ends_the_motion_it_was_in_and_a_stop_ends_what_is_open():
+    a = fresh()
+    t = still_scene(a, 60)
+    t = moving(a, t, 2.0)
+    a.lost("the stream ended", t + 1)
+    assert kinds(a.events()) == [("motion", "begin"), ("motion", "end"), ("lost", None)]
+    assert a.events()[1]["t"] == pytest.approx(t - 0.1, abs=1e-3)
+    b = fresh()
+    t = still_scene(b, 60)
+    moving(b, t, 2.0)
+    b.close()
+    assert b.events()[-1]["note"] == "Nova stopped" and b.events()[-1]["state"] == "end"
+
+
+# ---------------------------------------------------------------- records and files
+
+def test_events_go_to_the_file_of_their_day_and_old_days_are_removed(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOVA_EVENTS_DAYS", "3")
+    for d in (2, 5):                                        # files a run of days ago left
+        day = activity.day_of(T0 - d * 86400)
+        for what in ("samples", "events"):
+            (tmp_path / f"{day}.{what}.jsonl").write_text("{}\n")
+    (tmp_path / "notes.txt").write_text("mine")
+    a = fresh(str(tmp_path))
+    a.lost("the stream ended", T0)
+    names = sorted(os.listdir(tmp_path))
+    assert names == sorted([f"{activity.day_of(T0 - 2 * 86400)}.{w}.jsonl" for w in ("samples", "events")]
+                           + [f"{activity.day_of(T0)}.events.jsonl", "notes.txt"])
+    a.lost("x", T0 + 86400)                                 # (the same loss: nothing written)
+    a.video(150, False, T0 + 86400)
+    assert f"{activity.day_of(T0 + 86400)}.events.jsonl" in os.listdir(tmp_path)      # back, filed under its day
+
+
+def test_a_search_gives_an_event_once_and_an_open_one_by_its_begin(tmp_path):
+    a = fresh(str(tmp_path))
+    t = still_scene(a, 60)
+    t = moving(a, t, 2.0)
+    t = still_scene(a, 10, start=t)
+    t2 = moving(a, t, 2.0)                                  # still going on
+    search = activity.read_events(str(tmp_path))
+    assert kinds(search) == [("motion", "end"), ("motion", "begin")] and search[1]["t"] == pytest.approx(t, abs=1e-3)
+    assert kinds(activity.read_events(str(tmp_path), ends=False)) == [("motion", "begin"), ("motion", "end"),
+                                                                      ("motion", "begin")]
+    assert activity.read_events(str(tmp_path), start=t2 + 1) == []
+    first_end = search[0]
+    within = activity.read_events(str(tmp_path), start=first_end["begin"] - 5, end=first_end["begin"] + 0.5)
+    assert within == [first_end]                            # an event that began in the stretch and ended after it
+    assert activity.read_events(str(tmp_path), kinds=["sound"]) == []
+    assert a.events(kinds=["motion"], ends=True) == search
+
+
+def test_lost_takes_back_with_it_and_a_line_cut_by_a_crash_is_left_out(tmp_path):
+    a = fresh(str(tmp_path))
+    a.video(150, False, T0)
+    a.lost("the stream ended", T0 + 5)
+    a.video(150, False, T0 + 20)
+    path = tmp_path / f"{activity.day_of(T0)}.events.jsonl"
+    with open(path, "a") as f:
+        f.write('{"kind": "motion", "state": "beg')
+    assert kinds(activity.read_events(str(tmp_path), kinds=["lost"])) == [("lost", None), ("back", None)]
+    assert kinds(activity.read_events(str(tmp_path), kinds=["motion"])) == []
+
+
+def test_a_record_with_keys_a_reader_does_not_know_is_read_all_the_same(tmp_path):
+    path = tmp_path / f"{activity.day_of(T0)}.events.jsonl"
+    path.write_text(json.dumps({"kind": "motion", "state": "end", "t": T0 + 9, "begin": T0, "seconds": 9,
+                                "region": [0.1, 0.2, 0.3, 0.3]}) + "\n")
+    assert activity.read_events(str(tmp_path))[0]["region"] == [0.1, 0.2, 0.3, 0.3]
+
+
+def test_a_folder_that_cannot_be_made_leaves_the_record_in_memory(tmp_path, caplog):
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    a = fresh(str(blocker / "gate"))
+    a.lost("the stream ended", T0)
+    assert a.folder is None and kinds(a.events()) == [("lost", None)] and "events are not written" in caplog.text
+
+
+def test_what_nova_status_says(clock):
+    a = fresh(clock=clock)
+    clock[0] = T0 + 200
+    t = still_scene(a, 60)
+    moving(a, t, 2.0)
+    a.lost("the stream ended", T0 + 90)
+    s = a.summary()
+    assert (s["motion"], s["sound"], s["lost"], s["dir"]) == (1, 0, 1, None) and s["last"] == T0 + 90
+
+
+def test_the_control_channel_s_request():
+    a = fresh()
+    t = still_scene(a, 60)
+    moving(a, t, 2.0)
+    a.lost("the stream ended", t + 10)
+    reply = activity.answer(a, {"cmd": "events", "from": T0, "kinds": ["lost"]})
+    assert reply["ok"] and kinds(reply["events"]) == [("lost", None)]
+    assert kinds(activity.answer(a, {"cmd": "events"})["events"]) == [("motion", "end"), ("lost", None)]
+    rows = activity.answer(a, {"cmd": "samples", "from": T0 + 10, "to": T0 + 19})["samples"]
+    assert [r["t"] for r in rows] == list(range(int(T0) + 10, int(T0) + 20)) and rows[0]["n"] == 10
+    assert not activity.answer(a, {"cmd": "events", "from": "noon"})["ok"]
+    assert "kinds are some of" in activity.answer(a, {"cmd": "events", "kinds": ["fox"]})["error"]
+
+
+def test_a_picture_costs_little_time():
+    """The decoder's thread hands every packet over: it must not notice.  (About 5 µs a packet on the
+    24-core PC of December 2026; the bound here is for slow machines and busy test runners.)"""
+    a = fresh()
+    t = still_scene(a, 400)                                 # a full baseline
+    n = 20000
+    t0 = time.perf_counter()
+    for i in range(n):
+        a.video(130, False, t + i / 25)
+    assert (time.perf_counter() - t0) / n < 100e-6
+
+
+# ---------------------------------------------------------------- the decoder's thread
+
+@pytest.fixture(scope="module")
+def app():
+    from PySide6.QtGui import QGuiApplication
+    return QGuiApplication.instance() or QGuiApplication([])
+
+
+def camera_with_sound(folder, seconds=3):
+    """A camera as a file: H.264 at 10 pictures a second (a key picture every 10) and AAC sound at -6 dBFS."""
+    path = str(folder / "cam.ts")
+    with av.open(path, "w", format="mpegts") as c:
+        v = c.add_stream("libx264", rate=FPS)
+        v.width, v.height, v.pix_fmt = 160, 96, "yuv420p"
+        v.codec_context.gop_size = 10
+        v.codec_context.options = {"bf": "0", "preset": "ultrafast"}
+        a = c.add_stream("aac", rate=16000)
+        a.layout = "mono"
+        for i in range(seconds * FPS):
+            f = av.VideoFrame.from_ndarray(np.full((96, 160, 3), (i * 7) % 255, np.uint8), format="rgb24")
+            f.pts = i
+            c.mux(v.encode(f.reformat(format="yuv420p")))
+        for i in range(seconds * 16000 // 1024):
+            s = av.AudioFrame.from_ndarray(np.full((1, 1024), 0.5, np.float32), format="fltp", layout="mono")
+            s.sample_rate, s.pts = 16000, i * 1024
+            c.mux(a.encode(s))
+        c.mux(v.encode())
+        c.mux(a.encode())
+    return path
+
+
+def test_the_worker_hands_over_every_packet_every_sound_frame_and_the_end_of_the_stream(app, tmp_path):
+    from videoworker import VideoWorker
+    w = VideoWorker(str(tmp_path / "none.ts"), 30, False, None, True, None, recent=60)
+    w.kept_only = True                      # nothing decodes the pictures: they are counted all the same
+    w.activity = Activity(str(tmp_path / "events"), clock=lambda: 0.0)
+    with av.open(camera_with_sound(tmp_path)) as c:
+        w._stream_loop(c, "file")
+    rows = w.activity.samples()
+    assert sum(r["n"] for r in rows) == 30 and sum(r["k"] for r in rows) > 0 and sum(r["b"] for r in rows) > 0
+    assert max(r["a"] for r in rows if r["a"] is not None) == pytest.approx(-6.0, abs=0.5)
+    assert kinds(w.activity.events()) == [("lost", None)] and w.activity.events()[0]["reason"] == "the stream ended"
+    assert any(n.endswith(".events.jsonl") for n in os.listdir(tmp_path / "events"))
+
+
+def test_a_record_that_fails_is_not_the_camera_s_trouble(app, tmp_path, caplog):
+    from videoworker import VideoWorker
+    w = VideoWorker(str(tmp_path / "none.ts"), 30, False, None, True, None)
+
+    class Broken:
+        def take(self, packet):
+            raise ValueError("broken")
+    w.activity = Broken()
+    w._note("take", object())
+    assert w.activity is None and "no longer recorded (nova events)" in caplog.text
+    w._note("lost", "the stream ended")                    # nothing to hand it to: nothing happens

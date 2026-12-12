@@ -44,6 +44,8 @@ CONTROL_STALE_S = 60.0      # a control socket nobody listens on is removed when
 LOG_ROTATE = 50 * 1024 * 1024   # a log above this size moves to ID.log.1 when the camera starts
 LOOK_ANSWER_S = 60.0        # a still is waited for this long (a long stretch between key pictures on a small board)
 LOOK_KEPT_S = 3600.0        # stills in the launcher's own folder are removed when they are older than this
+EVENTS_POLL_S = 0.5         # --follow and --wait look at the event files this often
+EVENTS_BACK_S = 3600.0      # nova events without --from: this far back
 CAMERA_KEYS = ("name", "url", "opts", "enabled")
 DEFAULT_KEYS = ("opts", "python", "stagger", "camera")
 
@@ -61,6 +63,11 @@ nova - start and stop the Nova cameras listed in cameras.ini (template: cameras.
               [--zoom rx,ry,rw,rh] [--width W]        stills, each with its time.  WHEN: -10s, -2m, 14:03:20,
               [-o FILE | --dir DIR] [--json]          "2026-12-12 02:13:20".  --zoom cuts a region out of the
                                            camera's own pixels.  The past needs --recent TIME on the camera
+  nova events [ID ...] [--from WHEN] [--to WHEN]  what happened: motion, sound, lost/back records (the last
+              [--kind motion,sound,lost]          hour unless --from says), from the files of a camera with
+              [--follow | --wait [S]] [--json]    --events, else from a running camera's memory.  --follow prints
+                                           records as they come, --wait the first new one (exit 1 after S s)
+  nova samples ID --from WHEN [--to WHEN] [--json]  one line a second: pictures, their bytes, sound level
   nova list                                cameras, enabled state and options (passwords masked)
   nova find [NETWORK | ADDRESS ...]        look for cameras on the network (ONVIF, RTSP), ask for the user name and
                                            password of the ones you pick, and add them to cameras.ini
@@ -1184,6 +1191,10 @@ def live_state(st):
     held = st.get("recent") or {}
     if held.get("from") and held.get("to"):
         parts.append(f"last {fmt_uptime(held['to'] - held['from'])} in memory ({held.get('bytes', 0) / 1048576:.0f} MB)")
+    act = st.get("activity")
+    if act:
+        counts = " ".join(f"{k} {act.get(k, 0)}" for k in ("motion", "sound", "lost"))
+        parts.append(f"events of the last hour: {counts}" + (" (on disk)" if act.get("dir") else ""))
     if st.get("status"):
         parts.append(" ".join(str(st["status"]).split()))
     return ", ".join(parts)
@@ -1306,6 +1317,267 @@ def cmd_look(defaults, env, cams, args):
         else:
             print(look_line(cid, w, reply, "at" not in req and "from" not in req))
     return 0 if all(r and r.get("ok") for r in replies.values()) else 1
+
+
+# ------------------------------------------------------------------ nova events, nova samples
+
+def option_value(tokens, name):
+    """The last value of `name V` / `name=V` in a command line; None without one."""
+    value = None
+    for i, t in enumerate(tokens):
+        if t == name and i + 1 < len(tokens):
+            value = tokens[i + 1]
+        elif t.startswith(name + "="):
+            value = t.split("=", 1)[1]
+    return value
+
+
+def events_folder(cam, defaults, st=None):
+    """The folder of a camera's event files: what the running camera says it writes to, else what its options
+    in cameras.ini say (nova.py: --events-dir, or events/ under --output-dir or Nova's folder), else the
+    default folder where one is there from an earlier run; None where there is none."""
+    from activity import folder_name
+    act = (st or {}).get("activity") or {}
+    if act.get("dir"):
+        return act["dir"]
+    tokens = camera_args(cam, defaults)
+    base = option_value(tokens, "--events-dir")
+    if base is None and "--events" in tokens:
+        base = os.path.join(option_value(tokens, "--output-dir") or ".", "events")
+    folder = os.path.join(HERE, base or "events", folder_name(cam.name))       # (HERE: where cameras run)
+    return folder if base or os.path.isdir(folder) else None
+
+
+def events_options(extra, now=None):
+    """`nova events`' options -> {"from", "to", "kinds", "follow", "wait" (seconds, 0: no end, None: not
+    asked), "json"}."""
+    extra = list(extra)
+    o = {"from": None, "to": None, "kinds": None, "follow": "--follow" in extra, "wait": None,
+         "json": "--json" in extra}
+    extra = [t for t in extra if t not in ("--follow", "--json")]
+    for name in ("--from", "--to"):
+        v, _ = take_option(extra, name)
+        if v is not None:
+            try:
+                o[name[2:]] = parse_when(v, now)
+            except ValueError as e:
+                sys.exit(f"{name}: {e}")
+    if o["to"] is not None and o["from"] is None:
+        sys.exit("--to ends a stretch that --from begins")
+    v, _ = take_option(extra, "--kind")
+    if v is not None:
+        import activity
+        kinds = [k.strip() for k in v.split(",") if k.strip()]
+        if not kinds or not set(kinds) <= set(activity.KINDS):
+            sys.exit(f"--kind takes some of motion,sound,lost (back comes with lost), not {v!r}")
+        o["kinds"] = kinds
+    if "--wait" in extra:
+        i = extra.index("--wait")
+        extra.pop(i)
+        o["wait"] = 0.0
+        if i < len(extra) and not extra[i].startswith("-"):
+            try:
+                o["wait"] = float(extra.pop(i))
+            except ValueError:
+                sys.exit("--wait takes seconds, or nothing to wait as long as it takes")
+            if o["wait"] <= 0:
+                sys.exit("--wait takes seconds above 0, or nothing to wait as long as it takes")
+    if o["follow"] and o["wait"] is not None:
+        sys.exit("--follow prints every new record, --wait the first one: give one of them")
+    if extra:
+        sys.exit(f"nova events does not know {extra[0]!r} (nova -h lists its options)")
+    return o
+
+
+def event_line(cid, w, rec, today=None):
+    """What `nova events` prints for one record."""
+    today = today or time.strftime("%Y-%m-%d")
+    when = str(rec.get("time") or "")
+    when = when[11:] if when.startswith(today) else when
+    kind, state = rec.get("kind"), rec.get("state")
+    if kind == "lost":
+        what = f"lost: {rec.get('reason')}"
+    elif kind == "back":
+        what = f"back after {rec.get('after', 0):.0f} s"
+    elif state == "begin":
+        what = f"{kind} begins"
+    elif kind == "motion":
+        from activity import stamp
+        begun = stamp(rec.get("begin", 0))
+        when = begun[11:] if begun.startswith(today) else begun
+        what = (f"motion {rec.get('seconds', 0):.1f} s, {rec.get('pictures')} pictures up to {rec.get('peak')} times "
+                f"the usual {rec.get('base')} bytes")
+    else:
+        from activity import stamp
+        begun = stamp(rec.get("begin", 0))
+        when = begun[11:] if begun.startswith(today) else begun
+        what = f"sound {rec.get('seconds', 0):.1f} s, up to {rec.get('peak')} dBFS (usual {rec.get('base')})"
+    if rec.get("more"):
+        what += ", goes on (cut at its longest)"
+    if rec.get("note"):
+        what += f" ({rec['note']})"
+    return f"{cid:<{w}}  {when}  {what}"
+
+
+def _camera_states(cams, ids):
+    """[(camera, its status reply or None)] for the ids (all cameras without), unknown ids refused."""
+    chosen = select(cams, ids, only_enabled=False) if ids else list(cams)
+    pids = read_pids()
+    out = []
+    for cam in chosen:
+        e = pids.get(cam.id)
+        st = control(e.get("control"), {"cmd": "status"}) if e and alive(e["pid"]) else None
+        out.append((cam, st if st and st.get("ok") else None, e))
+    return out
+
+
+def cmd_events(defaults, env, cams, args):
+    o = events_options(args.extra)
+    import activity
+    states = _camera_states(cams, args.ids)
+    folders = {cam.id: events_folder(cam, defaults, st) for cam, st, _ in states}
+    w = max([len(c.id) for c, _, _ in states] or [1])
+
+    def show(cid, rec):
+        print(json.dumps({"camera": cid, **rec}) if o["json"] else event_line(cid, w, rec), flush=True)
+
+    tail = o["follow"] or o["wait"] is not None
+    if tail:
+        have = {cid: f for cid, f in folders.items() if f}
+        if args.ids and len(have) < len(folders):
+            sys.exit("; ".join(f"{cid} writes no events to disk" for cid in folders if not folders[cid])
+                     + ": --follow and --wait read the files, which a camera writes with --events")
+        if not have:
+            sys.exit("no camera writes events to disk: --follow and --wait read the files, which a camera writes "
+                     "with --events (in its opts in cameras.ini)")
+        folders = have
+    rc = 0
+    if not tail or o["from"] is not None:
+        start = o["from"] if o["from"] is not None else time.time() - EVENTS_BACK_S
+        found, quiet = [], []
+        for cam, st, e in states:
+            folder = folders.get(cam.id)
+            if folder and activity.day_files(folder, activity.EVENTS):
+                recs = activity.read_events(folder, start, o["to"], o["kinds"])
+            elif st is not None:
+                reply = control(e.get("control"), {"cmd": "events", "from": start, "to": o["to"], "kinds": o["kinds"]})
+                if not reply or not reply.get("ok"):
+                    why = (reply or {}).get("error") or "the camera does not answer"
+                    if why.startswith("unknown command"):
+                        why = "started by a Nova without events: restart it"
+                    quiet.append(f"{cam.id}: {why}")
+                    continue
+                recs = reply.get("events") or []
+            else:
+                if args.ids:
+                    quiet.append(f"{cam.id}: not running, and no event files (a camera writes them with --events)")
+                continue
+            found += [(r["t"], cam.id, r) for r in recs]
+        for _, cid, rec in sorted(found, key=lambda x: (x[0], x[1])):
+            show(cid, rec)
+        for q in quiet:
+            print(q, file=sys.stderr)
+        rc = 1 if quiet and not found else 0
+        if not tail:
+            return rc
+    try:
+        return tail_events(folders, o["kinds"], o["wait"], show)
+    except KeyboardInterrupt:
+        return 0
+
+
+def tail_events(folders, kinds, wait, show, clock=time.time, sleep=time.sleep):
+    """Print the records appended to the camera's event files from now on.  `wait`: None to go on until
+    Ctrl-C (--follow); else return 0 after the first record, 1 when `wait` seconds (0: no end) have gone
+    by without one.  The files of today and of an hour ago are watched: a record is filed under the day of
+    its own time, and the end of an event is written seconds after it (activity.QUIET_S)."""
+    import activity
+    want = set(kinds or activity.KINDS) | ({"back"} if not kinds or "lost" in kinds else set())
+
+    def paths(now):
+        return {(cid, os.path.join(f, f"{activity.day_of(t)}.{activity.EVENTS}"))
+                for cid, f in folders.items() for t in (now - 3600, now)}
+
+    t0 = clock()
+    pos = {}
+    for key in paths(t0):
+        try:
+            pos[key] = os.path.getsize(key[1])
+        except OSError:
+            pos[key] = 0
+    while True:
+        for key in sorted(paths(clock())):
+            cid, path = key
+            off = pos.setdefault(key, 0)
+            try:
+                with open(path, "rb") as f:
+                    f.seek(off)
+                    data = f.read()
+            except OSError:
+                continue
+            done = data.rfind(b"\n") + 1           # a line still being written is read next time
+            pos[key] = off + done
+            for line in data[:done].splitlines():
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict) and rec.get("kind") in want:
+                    show(cid, rec)
+                    if wait is not None:
+                        return 0
+        if wait and clock() - t0 >= wait:
+            return 1
+        sleep(EVENTS_POLL_S)
+
+
+def cmd_samples(defaults, env, cams, args):
+    extra = list(args.extra)
+    as_json = "--json" in extra
+    extra = [t for t in extra if t != "--json"]
+    span = {}
+    for name in ("--from", "--to"):
+        v, _ = take_option(extra, name)
+        if v is not None:
+            try:
+                span[name[2:]] = parse_when(v)
+            except ValueError as e:
+                sys.exit(f"{name}: {e}")
+    if extra:
+        sys.exit(f"nova samples does not know {extra[0]!r} (nova -h lists its options)")
+    if len(args.ids) != 1:
+        sys.exit("nova samples takes one camera id")
+    if span.get("from") is None:
+        sys.exit("nova samples needs --from WHEN (-10m, 14:03:20, \"2026-12-12 02:13:20\")")
+    import activity
+    (cam, st, e), = _camera_states(cams, args.ids)
+    folder = events_folder(cam, defaults, st)
+    on_disk = bool(folder and activity.day_files(folder, activity.SAMPLES))
+    if not on_disk and st is None:
+        sys.exit(f"{cam.id}: not running, and no sample files (a camera writes them with --events)")
+    rows = activity.read_samples(folder, span["from"], span.get("to")) if on_disk else []
+    if st is not None:
+        # a running camera's memory: the minute it is counting is in no file yet (one line a minute)
+        reply = control(e.get("control"), {"cmd": "samples", "from": span["from"], "to": span.get("to")})
+        if reply and reply.get("ok"):
+            got = {r["t"]: r for r in rows}
+            got.update({r["t"]: r for r in reply.get("samples") or []})
+            rows = [got[t] for t in sorted(got)]
+        elif not on_disk:
+            sys.exit(f"{cam.id}: {(reply or {}).get('error') or 'the camera does not answer'}")
+    if as_json:
+        for r in rows:
+            print(json.dumps({"camera": cam.id, **r}))
+        return 0
+    if not rows:
+        print(f"{cam.id}: no samples from that time")
+        return 1
+    print(f"{cam.id}  {rows[0]['time']} to {rows[-1]['time'][11:]}  {len(rows)} s\n"
+          f"{'time':<8}  {'pictures':>8}  {'bytes':>9}  {'key bytes':>9}  {'dBFS':>6}")
+    for r in rows:
+        a = "" if r.get("a") is None else f"{r['a']:.1f}"
+        print(f"{r['time'][11:]:<8}  {r['n']:>8}  {r['b']:>9}  {r['k']:>9}  {a:>6}")
+    return 0
 
 
 def cmd_run(defaults, env, cams, args):
@@ -1506,7 +1778,8 @@ def layout_apply(layout, name):
 
 
 COMMANDS = {"list": cmd_list, "start": cmd_start, "record": cmd_record, "stop": cmd_stop, "restart": cmd_restart,
-            "status": cmd_status, "look": cmd_look, "run": cmd_run, "layout": cmd_layout}
+            "status": cmd_status, "look": cmd_look, "run": cmd_run, "layout": cmd_layout, "events": cmd_events,
+            "samples": cmd_samples}
 
 
 def take_option(extra, name):

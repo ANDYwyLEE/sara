@@ -125,6 +125,9 @@ if __name__ == "__main__":
     output_dir = args.output_dir
     snapshot_dir = args.snapshot_dir or output_dir or "./snapshots"
     recording_dir = args.recording_dir or output_dir or "./videos"
+    # absolute: `nova status` and `nova events` find the files from any folder
+    events_dir = (os.path.abspath(args.events_dir or os.path.join(output_dir or ".", "events"))
+                  if args.events or args.events_dir else None)
     args.accel = None if not args.accel or args.accel.lower() == "none" else args.accel.lower()
 
     logging.basicConfig(
@@ -222,6 +225,7 @@ if __name__ == "__main__":
         ffmpeg=args.ffmpeg,
         target_url=args.target,
         recent=recent,
+        events_dir=events_dir,
     )
 
     nova = None

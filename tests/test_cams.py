@@ -471,3 +471,142 @@ def test_old_stills_leave_the_launcher_s_folder(tmp_path, monkeypatch):
     assert cams.look_dir() == folder and sorted(os.listdir(folder)) == ["a-2.jpg", "notes.txt"]
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "not" / "there"))     # another user's, kept by su: not used
     assert cams.look_dir().startswith(tempfile.gettempdir())
+
+
+# ---------------------------------------------------------------- nova events, nova samples
+
+def test_events_s_options():
+    now = 1_797_000_000.0
+    o = cams.events_options([], now)
+    assert (o["from"], o["to"], o["kinds"], o["follow"], o["wait"], o["json"]) == (None, None, None, False, None, False)
+    o = cams.events_options(["--from", "-10m", "--to", "-5m", "--kind", "motion,lost", "--json"], now)
+    assert (o["from"], o["to"], o["kinds"], o["json"]) == (now - 600, now - 300, ["motion", "lost"], True)
+    assert cams.events_options(["--wait"], now)["wait"] == 0.0                 # as long as it takes
+    assert cams.events_options(["--wait", "30", "--json"], now)["wait"] == 30.0
+    assert cams.events_options(["--wait", "--json"], now)["wait"] == 0.0 and cams.events_options(["--follow"], now)["follow"]
+    for bad, word in ((["--kind", "fox"], "some of motion,sound,lost"), (["--to", "-1m"], "--from begins"),
+                      (["--follow", "--wait"], "give one of them"), (["--wait", "soon"], "takes seconds"),
+                      (["--wait", "0"], "above 0"), (["--from", "noon"], "not a moment"), (["--all"], "does not know")):
+        with pytest.raises(SystemExit) as e:
+            cams.events_options(bad, now)
+        assert word in str(e.value), bad
+
+
+def test_events_s_line_for_each_kind_of_record():
+    from activity import stamp
+    t = 1_797_000_000.0
+    today = stamp(t)[:10]
+    motion = {"kind": "motion", "state": "end", "t": t + 9.4, "time": stamp(t + 9.4), "begin": t, "seconds": 9.4,
+              "peak": 8.2, "pictures": 61, "bytes": 140000, "base": 131, "more": False}
+    line = cams.event_line("gate", 5, motion, today)
+    assert line == f"gate   {stamp(t)[11:]}  motion 9.4 s, 61 pictures up to 8.2 times the usual 131 bytes"
+    assert cams.event_line("gate", 4, dict(motion, more=True), today).endswith(", goes on (cut at its longest)")
+    assert stamp(t)[:10] in cams.event_line("gate", 4, motion, "2027-01-01")          # another day: with its date
+    sound = {"kind": "sound", "state": "end", "t": t + 2, "begin": t, "seconds": 2.0, "peak": -12.0, "base": -52.4}
+    assert cams.event_line("gate", 4, sound, today).endswith("sound 2.0 s, up to -12.0 dBFS (usual -52.4)")
+    assert cams.event_line("gate", 4, {"kind": "motion", "state": "begin", "t": t, "time": stamp(t)}, today).endswith(
+        "motion begins")
+    assert cams.event_line("gate", 4, {"kind": "lost", "t": t, "time": stamp(t), "reason": "the stream ended"},
+                           today).endswith("lost: the stream ended")
+    assert cams.event_line("gate", 4, {"kind": "back", "t": t, "time": stamp(t), "after": 58.0}, today).endswith(
+        "back after 58 s")
+
+
+def test_a_camera_s_event_folder_comes_from_what_it_runs_with(tmp_path, monkeypatch):
+    monkeypatch.setattr(cams, "HERE", str(tmp_path))
+    cam = lambda opts, name="Front door": cams.Camera("gate", {"url": "rtsp://x/1", "name": name, "opts": opts})  # noqa: E731
+    assert cams.events_folder(cam(""), {}) is None                                  # no --events, no files
+    assert cams.events_folder(cam("--events"), {}) == os.path.join(str(tmp_path), ".", "events", "Front_door")
+    assert cams.events_folder(cam("--events --output-dir /data/cams"), {}) == "/data/cams/events/Front_door"
+    assert cams.events_folder(cam("--events-dir=/data/ev"), {}) == "/data/ev/Front_door"
+    assert cams.events_folder(cam(""), {"opts": "--events-dir /data/ev"}) == "/data/ev/Front_door"     # [defaults]
+    st = {"ok": True, "activity": {"dir": "/run/it/says"}}
+    assert cams.events_folder(cam(""), {}, st) == "/run/it/says"
+    os.makedirs(tmp_path / "events" / "Front_door")                                 # an earlier `nova start gate --events`
+    assert cams.events_folder(cam(""), {}) == os.path.join(str(tmp_path), "events", "Front_door")
+
+
+def events_setup(tmp_path, monkeypatch):
+    """Two cameras: gate wrote event files and is not running, yard runs without --events."""
+    import activity
+    from test_activity import fresh, still_scene, moving
+    monkeypatch.setattr(cams, "HERE", str(tmp_path))
+    folder = tmp_path / "events" / "gate"
+    gate = fresh(str(folder))
+    t = moving(gate, still_scene(gate, 60), 2.0)
+    still_scene(gate, 10, start=t)
+    gate.close()                                            # (it was stopped: the minute it counted is written)
+    yard = fresh()
+    yard.lost("unreachable: 192.0.2.7:554 does not answer", t + 30)
+
+    def control(address, request, timeout=3.0):
+        if request["cmd"] == "status":
+            return {"ok": True, "activity": yard.summary()}
+        return activity.answer(yard, request)
+
+    monkeypatch.setattr(cams, "read_pids", lambda: {"yard": {"pid": 12, "control": "sock-y"}})
+    monkeypatch.setattr(cams, "alive", lambda pid: pid == 12)
+    monkeypatch.setattr(cams, "control", control)
+    listed = [cams.Camera(i, {"url": "rtsp://x/1"}) for i in ("gate", "yard", "porch")]
+    return listed, folder
+
+
+def test_events_come_from_the_files_and_from_a_running_camera_s_memory(tmp_path, monkeypatch, capsys):
+    from test_activity import T0
+    listed, folder = events_setup(tmp_path, monkeypatch)
+    ev = lambda *tokens: cams.cmd_events({}, {}, listed, cams.Args(*cams.split_ids(list(tokens))))    # noqa: E731
+    assert ev("--from", str(T0), "--json") == 0
+    out = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    assert [(r["camera"], r["kind"], r.get("state")) for r in out] == [("gate", "motion", "end"), ("yard", "lost", None)]
+    assert ev("gate", "--from", str(T0), "--kind", "lost") == 0 and capsys.readouterr().out == ""
+    assert ev("porch", "--from", str(T0)) == 1
+    assert "porch: not running, and no event files" in capsys.readouterr().err
+    with pytest.raises(SystemExit, match="yard writes no events to disk"):
+        ev("yard", "--follow")
+    with pytest.raises(SystemExit, match="unknown camera id"):
+        ev("nobody")
+
+
+def test_wait_prints_the_first_new_record_and_follow_every_one(tmp_path, monkeypatch, capsys):
+    import activity
+    from test_activity import T0
+    folder = str(tmp_path)
+    path = os.path.join(folder, f"{activity.day_of(time.time())}.events.jsonl")
+    with open(path, "w") as f:
+        f.write(json.dumps({"kind": "lost", "t": T0, "reason": "old"}) + "\n")      # before: not new
+    shown, naps = [], []
+
+    def nap(s):                                             # the camera writes while the follower sleeps
+        naps.append(s)
+        with open(path, "a") as f:
+            if len(naps) == 1:
+                f.write(json.dumps({"kind": "sound", "state": "begin", "t": T0 + 1}) + "\n")
+                f.write('{"kind": "motion", "sta')                                 # half a line
+            elif len(naps) == 2:
+                f.write('te": "begin", "t": 5}\n')
+    rc = cams.tail_events({"gate": folder}, ["motion"], 10.0, lambda cid, r: shown.append((cid, r)), sleep=nap)
+    assert rc == 0 and shown == [("gate", {"kind": "motion", "state": "begin", "t": 5})] and len(naps) == 2
+    t = [0.0]
+    clock = lambda: time.time() + t[0]                      # noqa: E731
+    rc = cams.tail_events({"gate": folder}, None, 2.0, lambda cid, r: shown.append(r), clock=clock,
+                          sleep=lambda s: t.__setitem__(0, t[0] + s))
+    assert rc == 1                                          # nothing new in 2 s
+
+
+def test_samples_one_line_a_second(tmp_path, monkeypatch, capsys):
+    from test_activity import T0
+    listed, folder = events_setup(tmp_path, monkeypatch)
+    sm = lambda *tokens: cams.cmd_samples({}, {}, listed, cams.Args(*cams.split_ids(list(tokens))))    # noqa: E731
+    assert sm("gate", "--from", str(T0 + 59), "--to", str(T0 + 61)) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("gate  ") and lines[0].endswith("3 s") and len(lines) == 5
+    assert [line.split()[1] for line in lines[2:]] == ["10", "10", "10"]
+    assert sm("gate", "--from", str(T0 + 60), "--to", str(T0 + 60), "--json") == 0
+    row = json.loads(capsys.readouterr().out)
+    assert (row["camera"], row["t"], row["n"], row["b"], row["k"], row["a"]) == ("gate", T0 + 60, 10, 30000, 0, None)
+    assert sm("yard", "--from", str(T0)) == 0                       # running, no files: from its memory
+    for tokens, word in ((("gate",), "needs --from"), (("gate", "yard", "--from", "-1m"), "one camera id"),
+                         (("porch", "--from", "-1m"), "no sample files"), (("gate", "--from", "-1m", "--x"), "does not know")):
+        with pytest.raises(SystemExit) as e:
+            sm(*tokens)
+        assert word in str(e.value), tokens

@@ -10,7 +10,10 @@ a named pipe, both accessible to this user only. One JSON line in, one JSON line
   {"cmd": "place", "geometry": "x,y,w,h", "zoom": "rx,ry,rw,rh"} -> moves the window
   {"cmd": "look", "path": FILE, "at": T | "from": T, "to": T, "tiles": N, "zoom": ..., "width": W}
                      -> a still (or a sheet of stills) of the camera's last pictures written to FILE (recent.py);
-                        the reply says what it shows.  Made on a thread of its own: the window goes on meanwhile"""
+                        the reply says what it shows.  Made on a thread of its own: the window goes on meanwhile
+  {"cmd": "events", "from": T, "to": T, "kinds": [...]}  -> {"ok": true, "events": [...]}: the records of the last
+                        hour in memory (activity.py); `nova events` reads the files where the camera has --events
+  {"cmd": "samples", "from": T, "to": T}  -> {"ok": true, "samples": [...]}: one record a second, as above"""
 import os
 import json
 import time
@@ -29,6 +32,11 @@ def _player_state(p):
     if hasattr(p, "state"):
         return p.state()
     return "on" if p.is_on() else "off"
+
+
+def _activity(core):
+    """The camera's record of what happened (activity.py); None where it has none."""
+    return getattr(getattr(core, "vid_worker", None), "activity", None)
 
 
 def _recent(core):
@@ -145,6 +153,12 @@ class ControlServer(QObject):
                 return {"ok": False, "error": "this camera keeps no pictures in memory (its log says why)"}
             from recent import answer
             return answer(recent, req)
+        if cmd in ("events", "samples"):
+            act = _activity(self.core)
+            if act is None:
+                return {"ok": False, "error": "this camera keeps no record of what happens (its log says why)"}
+            import activity
+            return activity.answer(act, req)
         return {"ok": False, "error": f"unknown command {cmd!r}"}
 
     def status(self):
@@ -173,6 +187,9 @@ class ControlServer(QObject):
         recent = _recent(core)
         if recent is not None and recent.seconds:
             st["recent"] = recent.held()                 # --recent: what `nova look` can go back to
+        act = _activity(core)
+        if act is not None:
+            st["activity"] = act.summary()               # the last hour's events, and where they are written
         if self.view is not None:
             g = self.view.geometry()
             st["geometry"] = f"{g.x()},{g.y()},{g.width()},{g.height()}"

@@ -146,6 +146,20 @@ def build_parser():
              "the still of now. NOVA_RECENT_MB (512) limits the memory of one camera."
     )
     parser.add_argument(
+        "--events",
+        action="store_true",
+        help="Write what happens at the camera to disk: numbers for every second (picture bytes, sound level) and "
+             "motion, sound and connection events by Nova's simple rule, in events/NAME/ (under --output-dir), for "
+             "`nova events` and `nova samples`. Without it the last hour is kept in memory. NOVA_EVENTS_DAYS (30) "
+             "days are kept."
+    )
+    parser.add_argument(
+        "--events-dir",
+        type=str,
+        metavar="DIR",
+        help="Directory for the event files (implies --events; overrides --output-dir for them)."
+    )
+    parser.add_argument(
         '--ffmpeg',
         type=str,
         default='',

@@ -228,3 +228,30 @@ def test_a_camera_without_that_memory_says_so(app, address, tmp_path):
 def test_whoever_asked_and_left_gets_no_reply(app, address):
     srv = ControlServer(address, "cam1", Core(), None, lambda: None)
     srv._reply(object(), {"ok": True})                      # a connection that is no longer on record: nothing is written
+
+
+# ---------------------------------------------------------------- nova events, nova samples
+
+def test_events_and_samples_are_answered_from_the_camera_s_memory(app, address):
+    from activity import Activity, Rule
+    from test_activity import T0, still_scene, moving
+    act = Activity(rule=Rule(ratio=3.0, floor=400, quiet=5.0, max_s=300.0, margin=12.0), clock=lambda: 0.0)
+    t = moving(act, still_scene(act, 60), 2.0)
+    act.lost("the stream ended", t + 7)
+
+    class Core2(Core):
+        vid_worker = type("W", (), {"last_frame_time": 0.0, "activity": act})()
+
+    srv = ControlServer(address, "cam1", Core2(), None, lambda: None)
+    assert srv.listen()
+    try:
+        events, samples, status = ask_all(app, srv, [{"cmd": "events", "from": T0}, {"cmd": "samples", "from": T0 + 5,
+                                                                                    "to": T0 + 6}, {"cmd": "status"}])
+    finally:
+        srv.close()
+    assert [(r["kind"], r.get("state")) for r in events["events"]] == [("motion", "end"), ("lost", None)]
+    assert [s["n"] for s in samples["samples"]] == [10, 10]
+    assert status["activity"] == {"motion": 1, "sound": 0, "lost": 1, "last": round(t + 7, 3), "dir": None}
+    assert "events of the last hour: motion 1 sound 0 lost 1" in cams.live_state(dict(status, ok=True))
+    reply = ControlServer(address, "cam1", Core(), None, lambda: None).handle({"cmd": "events"})
+    assert not reply["ok"] and "keeps no record of what happens" in reply["error"]     # an older worker

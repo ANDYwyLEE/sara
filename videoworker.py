@@ -30,6 +30,7 @@ from ffparser import FFmpegParser, for_codec
 from dispframe import DisplayFrame, GL_DIRECT_FORMATS, rgba_lines
 from campacket import CamStream, CamPacket, FRAME, PACKET
 from recent import Recent
+from activity import Activity
 
 import av
 from av.codec.hwaccel import HWAccel, hwdevices_available
@@ -967,6 +968,9 @@ class VideoWorker(QThread):
         # --headless --recent with neither a recording nor a stream: nothing takes this camera's pictures until
         # a still is asked for, which is made of the packets kept; they are not decoded as they come (NovaCore)
         self.kept_only = False
+        # what happened, written down as it happens: sizes of the packets, sound levels, the connection
+        # (activity.py); on disk where NovaCore gives it a folder (--events).  None once it failed
+        self.activity = Activity()
 
     def width(self): return self._size[0]
     def height(self): return self._size[1]
@@ -1030,6 +1034,7 @@ class VideoWorker(QThread):
             if not self.run_flag: break
             if src is None:
                 self.stat_sig.emit(f"Failed:\n{self._resolve_reason or 'URI resolve'}\n{display_url(self.url)}")
+                self._note("lost", f"the camera's address could not be found ({self._resolve_reason or 'URI resolve'})")
                 self.clock.sleep(10000)
                 continue
 
@@ -1050,6 +1055,7 @@ class VideoWorker(QThread):
                 errstr = _short_err(e)
                 self.stat_sig.emit(f"Stream error:\n{errstr}")
                 self._log_fail(errstr, f"[VideoWorker] Stream exception: {_mask(str(e))}", logging.ERROR)
+                self._note("lost", _mask(errstr))
                 logging.trace(f"[VideoWorker] Exception Traceback: {traceback.format_exc()}")
             finally:
                 try: container.close()
@@ -1060,6 +1066,7 @@ class VideoWorker(QThread):
             if self.run_flag:
                 self.clock.sleep(1000)
 
+        self._note("close")
         logging.debug("[VideoWorker] loop finished")
 
     def stop(self) -> bool:
@@ -1180,6 +1187,7 @@ class VideoWorker(QThread):
             if not self.run_flag:
                 return None
             if reason is not None:
+                self._note("lost", f"unreachable: {_mask(reason)}")
                 shown, said = self._mac_refusal(reason)
                 self.stat_sig.emit(f"Unreachable:\n{reason}{shown}")
                 if reason != self._unreachable:
@@ -1205,6 +1213,7 @@ class VideoWorker(QThread):
             self.stat_sig.emit(f"Failed:\n{errstr}{self._url_hint}")
             level = logging.WARNING if isinstance(e, (av.error.TimeoutError, av.error.OSError)) else logging.ERROR
             self._log_fail(errstr, f"[VideoWorker] open failed, retrying every 10 s: {_mask(str(e))}", level)
+            self._note("lost", f"open failed: {_mask(errstr)}")
             logging.trace(f"[VideoWorker] Exception Traceback: {traceback.format_exc()}")
             self.clock.sleep(10000)
         return None
@@ -1642,6 +1651,7 @@ class VideoWorker(QThread):
         if video_stream is None:
             self.stat_sig.emit("No video stream")
             self._log_fail("novideo", f"[VideoWorker] no video stream in {u_disp}; retrying every 10 s")
+            self._note("lost", "no video stream")
             self.clock.sleep(10000)
             return
 
@@ -1721,6 +1731,7 @@ class VideoWorker(QThread):
                         t_key = now
                     early.take(packet, now)
                     self._keep(packet)
+                    self._note("take", packet)
 
                     if self.copy_asked["recorder"] or self.copy_asked["streamer"]:
                         # before it is decoded: what the decoder makes of a packet is not the file's business
@@ -1843,6 +1854,7 @@ class VideoWorker(QThread):
                             if pcm_bytes:
                                 _queue_nowait_put(self.audio_q, (pcm_bytes, sr, ch))
 
+                        self._note("sound_frame", frame)
                         self._dispatch_av(2, frame)
 
                 else:
@@ -1876,13 +1888,16 @@ class VideoWorker(QThread):
                     raise _Reconnect(f"no audio for {now - t_apkt:.0f} s{after} while video keeps flowing")
             if self.run_flag:                # the demuxer hit the end of the stream (EOF)
                 logging.info(f"[VideoWorker] stream ended after {time.monotonic() - t_start:.0f} s; reconnecting [{u_disp}]")
+                self._note("lost", "the stream ended")
         except _NoDecoder as r:
             wait_ms = 10000
             self.stat_sig.emit(f"No decoder:\n{r}")
             self._log_fail(str(r), f"[VideoWorker] ❌ {r}; retrying every 10 s [{u_disp}]", logging.ERROR)
+            self._note("lost", str(r))
         except _Reconnect as r:
             self.stat_sig.emit(f"Reconnecting:\n{r}")
             self._log_fail(re.sub(r"\d+", "#", str(r)), f"[VideoWorker] {r}; reconnecting. [{u_disp}]")
+            self._note("lost", str(r))
         finally:
             dec.release()
             more = self._slow(load.end(time.monotonic()), fps_cap, dec, load.conv, load.row, load.short)
@@ -1954,6 +1969,19 @@ class VideoWorker(QThread):
         except Exception as e:
             self.recent = None
             logging.warning(f"[VideoWorker] the last pictures are no longer kept in memory (nova look): "
+                            f"{type(e).__name__}: {_short_err(e)}")
+
+    def _note(self, what, *args):
+        """Hand this to the record of what happened (activity.py): a packet, a sound frame, a loss.  As with
+        _keep, whatever goes wrong there is not the camera's trouble."""
+        act = getattr(self, "activity", None)
+        if act is None:
+            return
+        try:
+            getattr(act, what)(*args)
+        except Exception as e:
+            self.activity = None
+            logging.warning(f"[VideoWorker] what happens at this camera is no longer recorded (nova events): "
                             f"{type(e).__name__}: {_short_err(e)}")
 
     def _put(self, q, item, name):
