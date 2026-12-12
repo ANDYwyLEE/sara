@@ -28,7 +28,9 @@ NOW = time.time()
 def own_settings(tmp_path, monkeypatch):
     """Rules, their lock and keep.log in this test's own settings folder; a home folder of its own."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "config"))      # (Windows)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # (Windows' home for expanduser)
     (tmp_path / "home").mkdir()
     keep._said.clear()
     keep._refused_said.clear()

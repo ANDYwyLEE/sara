@@ -400,7 +400,7 @@ def test_the_server_listens_on_this_computer_alone_unless_told_and_warns_beyond_
     says plainly that token and pictures cross the network unencrypted."""
     ini = tmp_path / "cameras.ini"
     ini.write_text("[gate]\nurl = rtsp://192.0.2.1/\n")
-    env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path / "cfg"))
+    env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path / "cfg"), APPDATA=str(tmp_path / "cfg"))
     tokens = []
     for _ in range(2):
         p = subprocess.Popen([sys.executable, os.path.join(ROOT, "cams.py"), "-c", str(ini), "serve", "--port", "0"],
@@ -543,7 +543,8 @@ def test_the_server_imports_neither_qt_nor_pyav(tmp_path):
         s.stop()
         print("HEAVY", [m for m in ("PySide6", "av", "numpy") if m in sys.modules], file=sys.stderr)
     """)
-    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path / "run"), XDG_CACHE_HOME=str(tmp_path / "cache"))
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path / "run"), XDG_CACHE_HOME=str(tmp_path / "cache"),
+               LOCALAPPDATA=str(tmp_path / "cache"), HOME=str(tmp_path))      # (a Mac's clips: ~/Library/Caches)
     r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, cwd=str(tmp_path))
     assert "HEAVY []" in r.stderr, r.stderr[-2000:]
 

@@ -30,6 +30,7 @@ TOKEN = "the-world-s-token-0123456789"      # of the world's `nova serve`
 FPS, GOP = 10, 20
 SIZE = (640, 360)
 HELD_S = 120.0
+ENV_KEYS = ("TZ", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "LOCALAPPDATA", "APPDATA")
 
 
 def _gop_packets():
@@ -307,21 +308,24 @@ class World:
     def patched(self):
         import cams
         import relay
-        saved = (cams.read_pids, cams.alive, cams.control, time.time, os.environ.get("TZ"),
-                 os.environ.get("XDG_RUNTIME_DIR"), os.environ.get("XDG_CACHE_HOME"), os.environ.get("XDG_CONFIG_HOME"))
-        saved_stream, saved_wait = cams.control_stream, relay.WAIT_KEY_S
+        saved = (cams.read_pids, cams.alive, cams.control, time.time,
+                 *(os.environ.get(k) for k in ENV_KEYS))
+        saved_stream, saved_wait, saved_cache = cams.control_stream, relay.WAIT_KEY_S, cams.cache_dir
+        # (the clips' folder as on Linux everywhere: a Mac's is ~/Library/Caches/nova whatever XDG says, the user's own)
+        cams.cache_dir = lambda: os.path.join(self.cache, "nova")
         cams.read_pids, cams.alive, cams.control = (lambda: dict(self.pids)), (lambda pid: True), self.control
         cams.control_stream, relay.WAIT_KEY_S = self.control_stream, 0.3      # (door has no key picture: not 10 s)
-        os.environ.update(XDG_RUNTIME_DIR=self.run_dir, XDG_CACHE_HOME=self.cache,
-                          XDG_CONFIG_HOME=os.path.join(self.folder, "config"))   # (nova keep's rules)
+        os.environ.update(XDG_RUNTIME_DIR=self.run_dir, XDG_CACHE_HOME=self.cache, LOCALAPPDATA=self.cache,
+                          XDG_CONFIG_HOME=os.path.join(self.folder, "config"),  # (nova keep's rules)
+                          APPDATA=os.path.join(self.folder, "config"))          # (the same on Windows)
         os.makedirs(self.run_dir, mode=0o700, exist_ok=True)
         time.time = lambda: NOW
         try:
             yield
         finally:
             cams.read_pids, cams.alive, cams.control, time.time = saved[:4]
-            cams.control_stream, relay.WAIT_KEY_S = saved_stream, saved_wait
-            for k, v in zip(("TZ", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"), saved[4:]):
+            cams.control_stream, relay.WAIT_KEY_S, cams.cache_dir = saved_stream, saved_wait, saved_cache
+            for k, v in zip(ENV_KEYS, saved[4:]):
                 if k != "TZ":
                     if v is None:
                         os.environ.pop(k, None)
