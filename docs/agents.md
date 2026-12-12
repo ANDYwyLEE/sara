@@ -126,7 +126,7 @@ HTTP this core is `GET /v1/manual`, a page `GET /v1/manual/CMD`, everything `GET
 ## Limits
 
 - Nova does not know what a picture shows; its events measure sizes, changed cells and levels. Wind in a tree,
-  rain, headlights and the change from day to night (an event cut at 5 min, `"more": true`) are motion to it.
+  rain, headlights and a lamp that goes on are motion to it; the hour of dusk or dawn can add short events.
 - A clip is one connection or one recording's file, 15 min at most.
 
 ## Version

@@ -140,7 +140,11 @@ def test_the_rules_between_options_are_kept_and_said_in_the_manual_s_words():
                              ("keep", ["--yes"], ("needs_any", "yes", "days", "gb")),
                              ("keep", ["--days", "3", "--none"], ("one_of", "none", "days"))):
         values, bad = api.parse_cli(cmd, words, now)
-        assert bad["message"] == api.rule_text(cmd, rule).replace("`", "`"), (cmd, words)
+        sentence = api.rule_text(cmd, rule)
+        if rule[0] == "order":          # the manual's sentence, then how the two moments were read
+            assert bad["message"].startswith(sentence + " They were read as "), (cmd, words)
+        else:
+            assert bad["message"] == sentence, (cmd, words)
     for words, word in ((["--at", "noon"], "not a moment"), (["--tiles", "1", "--from", "-9"], "from 2 to 36"),
                         (["--width", "wide"], "from 16 to 8192"), (["--zoom", "2,2,1,1"], "rx,ry,rw,rh"),
                         (["--at"], "needs a value"), (["-o", "x.png"], ".jpg")):

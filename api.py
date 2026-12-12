@@ -971,7 +971,7 @@ def parse(cmd, pairs, now=None, door="cli"):
     refused at the other)."""
     now = time.time() if now is None else now
     spec = COMMANDS[cmd]
-    given, ids = {}, []
+    given, ids, texts = {}, [], {}
     for name, text in pairs:
         p = param(cmd, name)
         if p is None:
@@ -994,6 +994,7 @@ def parse(cmd, pairs, now=None, door="cli"):
         if bad:
             return None, bad
         given[name] = v
+        texts[name] = str(text).strip()
     idp = param(cmd, "camera")
     if idp is not None:
         if idp.required and len(ids) != 1:
@@ -1020,7 +1021,15 @@ def parse(cmd, pairs, now=None, door="cli"):
         elif kind == "needs_any":
             broken = a is not None and all(given.get(n) is None for n in names[1:])
         if broken:
-            return None, _bad(cmd, rule_text(cmd, rule))
+            text = rule_text(cmd, rule)
+            if kind == "order":
+                # how the two were read: a time of day that is still to come is yesterday's (`--to 18:05` at 18:03)
+                text = f"{text} They were read as {moment(a)['time']} and {moment(b)['time']}."
+                if (re.fullmatch(r"\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?", texts.get(names[1], ""))
+                        and time.localtime(b)[:3] != time.localtime(now)[:3]):
+                    text += (f" A time of day that is still to come is yesterday's: leave "
+                             f"`{flag_text(param(cmd, names[1]))}` out for now.")
+            return None, _bad(cmd, text)
     values = Values(given)
     values.given = frozenset(given) - {"camera"}
     for p in spec["params"]:
@@ -1489,7 +1498,7 @@ LIMITS = """\
 ## Limits
 
 - Nova does not know what a picture shows; its events measure sizes, changed cells and levels. Wind in a tree,
-  rain, headlights and the change from day to night (an event cut at 5 min, `"more": true`) are motion to it.
+  rain, headlights and a lamp that goes on are motion to it; the hour of dusk or dawn can add short events.
 - A clip is one connection or one recording's file, 15 min at most."""
 
 WOKEN = """\

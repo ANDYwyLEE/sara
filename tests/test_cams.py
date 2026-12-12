@@ -503,6 +503,15 @@ def test_events_s_options():
                       (["--wait", "0"], "number from 1"), (["--wait"], "needs a value"), (["--from", "noon"], "not a moment"),
                       (["--all"], "does not know")):
         assert word in api.parse_cli("events", bad, now)[1]["message"], bad
+    # the reply says how the two were read; a time of day that is still to come was yesterday's, and it says so
+    from datetime import datetime
+    at = datetime(2026, 12, 12, 18, 3, 29).timestamp()
+    said = api.parse_cli("events", ["gate", "--from", "17:40", "--to", "18:05"], at)[1]["message"]
+    assert "2026-12-12 17:40:00.0 and 2026-12-11 18:05:00.0" in said and "yesterday's" in said
+    for args in (["--from", "-1m", "--to", "-2m"], ["--from", "18:00", "--to", "17:00"]):
+        said = api.parse_cli("events", ["gate"] + args, at)[1]["message"]
+        assert "They were read as 2026-12-12" in said and "yesterday" not in said
+    assert api.parse_cli("events", ["gate", "--from", "17:40", "--to", "18:04"], at)[1] is None     # within a minute: now
 
 
 def test_events_s_line_for_each_kind_of_record():
