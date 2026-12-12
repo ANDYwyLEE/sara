@@ -19,6 +19,7 @@ import time
 import shlex
 import signal
 import stat
+import shutil
 import subprocess
 import configparser
 
@@ -44,6 +45,11 @@ CONTROL_STALE_S = 60.0      # a control socket nobody listens on is removed when
 LOG_ROTATE = 50 * 1024 * 1024   # a log above this size moves to ID.log.1 when the camera starts
 LOOK_ANSWER_S = 60.0        # a still is waited for this long (a long stretch between key pictures on a small board)
 LOOK_KEPT_S = 3600.0        # stills in the launcher's own folder are removed when they are older than this
+CLIP_ANSWER_S = 60.0        # a clip is waited for this long and CLIP_PER_S times the stretch asked for
+CLIP_PER_S = 2.0            # (2160p HEVC --as video took 0.08 of real time on a 24-core PC, 0.3 on one core)
+CLIPS_KEPT_S = 86400.0      # clips in the launcher's own folder are removed when they are older than this
+CLIPS_MAX_MB = 2048         # ... and the oldest of them while together they are larger than this
+CLIP_FREE_MB = 1024         # no clip into that folder while its disk has less than this free
 EVENTS_POLL_S = 0.5         # --follow and --wait look at the event files this often
 EVENTS_BACK_S = 3600.0      # nova events without --from: this far back
 CAMERA_KEYS = ("name", "url", "opts", "enabled")
@@ -63,6 +69,11 @@ nova - start and stop the Nova cameras listed in cameras.ini (template: cameras.
               [--zoom rx,ry,rw,rh] [--width W]        stills, each with its time.  WHEN: -10s, -2m, 14:03:20,
               [-o FILE | --dir DIR] [--json]          "2026-12-12 02:13:20".  --zoom cuts a region out of the
                                            camera's own pixels.  The past needs --recent TIME on the camera
+  nova clip   ID --from WHEN [--to WHEN]   a video file of what the camera holds in memory: the camera's packets
+              [--as copy|keys|video]       as they came (copy), its key pictures (keys), or every picture
+              [--width W] [--fps F]        decoded, at most F a second (video); keys and video are scaled to
+              [--speed N]                  W (640) and encoded, --speed N plays them N times as fast.  One
+              [-o FILE | --dir DIR] [--json]  connection, 15 min at most, no sound yet
   nova events [ID ...] [--from WHEN] [--to WHEN]  what happened: motion, sound, lost/back records (the last
               [--kind motion,sound,lost]          hour unless --from says), from the files of a camera with
               [--follow | --wait [S]] [--json]    --events, else from a running camera's memory.  --follow prints
@@ -1319,6 +1330,150 @@ def cmd_look(defaults, env, cams, args):
     return 0 if all(r and r.get("ok") for r in replies.values()) else 1
 
 
+# ------------------------------------------------------------------ nova clip
+
+def cache_dir():
+    """This user's folder for what can be made again: on disk, not in memory (a clip is hundreds of MB)."""
+    if WINDOWS:
+        base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+    elif sys.platform == "darwin":
+        base = os.path.expanduser(os.path.join("~", "Library", "Caches"))
+    else:
+        base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser(os.path.join("~", ".cache"))
+    return os.path.join(base, "nova")
+
+
+def clip_dir(now=None):
+    """Where `nova clip` writes when no place is named: the user's cache folder on disk ($XDG_RUNTIME_DIR,
+    where stills go, is memory on Linux, and a five-minute copy of an 8 Mbit/s camera is 300 MB).  Clips
+    older than CLIPS_KEPT_S are removed there, then the oldest while the others take more than CLIPS_MAX_MB,
+    and no clip is made while the disk has less than CLIP_FREE_MB free: a program that asks for clips all
+    day does not fill the machine."""
+    d = os.path.join(cache_dir(), "clips")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    now = time.time() if now is None else now
+    files = []
+    with contextlib.suppress(OSError):
+        for name in os.listdir(d):
+            p = os.path.join(d, name)
+            if not name.endswith((".mp4", ".mkv", ".mov", ".part")):
+                continue
+            with contextlib.suppress(OSError):
+                st = os.stat(p)
+                if now - st.st_mtime > CLIPS_KEPT_S:
+                    os.remove(p)
+                else:
+                    files.append((st.st_mtime, st.st_size, p))
+    total = sum(f[1] for f in files)
+    for _, size, p in sorted(files):
+        if total <= CLIPS_MAX_MB << 20:
+            break
+        with contextlib.suppress(OSError):
+            os.remove(p)
+            total -= size
+    with contextlib.suppress(OSError):
+        free = shutil.disk_usage(d).free
+        if free < CLIP_FREE_MB << 20:
+            sys.exit(f"{d} has {free >> 20} MB free: no clip is written there below {CLIP_FREE_MB} MB "
+                     f"(-o FILE or --dir DIR names another place)")
+    return d
+
+
+def clip_options(extra, now=None):
+    """`nova clip`'s options -> (the request for the camera, the file, the folder, JSON output)."""
+    extra = list(extra)
+    req = {"cmd": "clip"}
+    for name, key in (("--from", "from"), ("--to", "to")):
+        v, _ = take_option(extra, name)
+        if v is not None:
+            try:
+                req[key] = parse_when(v, now)
+            except ValueError as e:
+                sys.exit(f"{name}: {e}")
+    if req.get("from") is None:
+        sys.exit("nova clip needs --from WHEN (-5m, 14:03:20, \"2026-12-12 02:13:20\")")
+    v, _ = take_option(extra, "--as")
+    if v is not None:
+        if v not in ("copy", "keys", "video"):
+            sys.exit(f"--as is copy, keys or video, not {v!r}")
+        req["as"] = v
+    for name, key, low, high, kind in (("--width", "width", 16, 8192, int), ("--fps", "fps", 0.1, 120, float),
+                                       ("--speed", "speed", 1, 1000, float)):
+        v, _ = take_option(extra, name)
+        if v is not None:
+            try:
+                n = kind(v)
+                if not low <= n <= high:
+                    raise ValueError
+            except ValueError:
+                sys.exit(f"{name} needs a number from {low:g} to {high:g}, not {v!r}")
+            req[key] = n
+    if req.get("as", "copy") == "copy" and any(k in req for k in ("width", "fps", "speed")):
+        sys.exit("--width, --fps and --speed are for --as keys and --as video: a copy is the camera's packets "
+                 "as they came")
+    if "fps" in req and req.get("as") != "video":
+        sys.exit("--fps is for --as video (--as keys has one picture per key picture)")
+    out, _ = take_option(extra, "-o")
+    folder, _ = take_option(extra, "--dir")
+    if out and folder:
+        sys.exit("-o names the file, --dir a folder: give one of them")
+    if out and os.path.splitext(out)[1].lower() not in (".mp4", ".mkv", ".mov"):
+        sys.exit(f"a clip is an .mp4, .mkv or .mov file, not {out!r}")
+    as_json = "--json" in extra
+    extra = [t for t in extra if t != "--json"]
+    if extra:
+        sys.exit(f"nova clip does not know {extra[0]!r} (nova -h lists its options)")
+    return {k: v for k, v in req.items() if v is not None}, out, folder, as_json
+
+
+def clip_wait(req, now=None):
+    """Seconds the launcher waits for a clip: more for a longer stretch."""
+    now = time.time() if now is None else now
+    span = (req.get("to") or now) - req["from"]
+    return CLIP_ANSWER_S + CLIP_PER_S * min(max(0.0, span), 900.0)
+
+
+def clip_line(cid, reply):
+    """What `nova clip` prints."""
+    if not reply:
+        return f"{cid}  no clip: the camera does not answer (was it started before `nova clip` existed?)"
+    if not reply.get("ok"):
+        return f"{cid}  no clip: {reply.get('error')}"
+    a, b = reply["from"]["time"][11:], reply["to"]["time"][11:]
+    lines = [f"{cid}  {reply.get('as')}  {a} to {b}  {reply.get('seconds', 0):.1f} s  {reply.get('pictures')} pictures  "
+             f"{reply.get('width')}x{reply.get('height')} {reply.get('codec')}  "
+             f"{reply.get('bytes', 0) / 1048576:.1f} MB  {reply.get('ms', 0) / 1000:.1f} s to make  {reply.get('path')}"]
+    lines += [f"{'':<{len(cid)}}  ! {note}" for note in reply.get("notes") or []]
+    return "\n".join(lines)
+
+
+def cmd_clip(defaults, env, cams, args):
+    req, out, folder, as_json = clip_options(args.extra)
+    if len(args.ids) != 1:
+        sys.exit("nova clip takes one camera id")
+    cid = args.ids[0]
+    pids = read_pids()
+    entry = pids.get(cid)
+    if not entry or not alive(entry["pid"]):
+        sys.exit(f"{cid}: not running" if entry or any(c.id == cid for c in cams)
+                 else f"unknown camera id '{cid}' (have: {', '.join(c.id for c in cams) or 'none'})")
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    elif not out:
+        folder = clip_dir()
+    t = time.time()
+    name = time.strftime("%Y%m%d-%H%M%S", time.localtime(t)) + f"-{int(t * 1000) % 1000:03d}"
+    path = os.path.abspath(out or os.path.join(folder, f"{cid}-{name}-{req.get('as', 'copy')}.mp4"))
+    reply = control(entry.get("control"), dict(req, path=path), timeout=clip_wait(req, t))
+    if reply and not reply.get("ok") and str(reply.get("error", "")).startswith("unknown command"):
+        reply = dict(reply, error="started by a Nova without clips: restart it")
+    if as_json:
+        print(json.dumps({"camera": cid, **(reply or {"ok": False, "error": "the camera does not answer"})}))
+    else:
+        print(clip_line(cid, reply))
+    return 0 if reply and reply.get("ok") else 1
+
+
 # ------------------------------------------------------------------ nova events, nova samples
 
 def option_value(tokens, name):
@@ -1778,7 +1933,7 @@ def layout_apply(layout, name):
 
 
 COMMANDS = {"list": cmd_list, "start": cmd_start, "record": cmd_record, "stop": cmd_stop, "restart": cmd_restart,
-            "status": cmd_status, "look": cmd_look, "run": cmd_run, "layout": cmd_layout, "events": cmd_events,
+            "status": cmd_status, "look": cmd_look, "clip": cmd_clip, "run": cmd_run, "layout": cmd_layout, "events": cmd_events,
             "samples": cmd_samples}
 
 

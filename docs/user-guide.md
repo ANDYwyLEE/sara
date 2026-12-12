@@ -136,6 +136,7 @@ nova stop   [ID ...] [--timeout S]   stop cameras started by start/record (saves
 nova restart [ID ...] [options]      stop, then start again as launched (record stays record, layout stays)
 nova status                          launched cameras: running or exited, uptime, and what each is doing now
 nova look   [ID ...] [options]       a still of each running camera, or of a moment its memory holds, as a JPEG
+nova clip   ID --from WHEN [options] a video file of a stretch its memory holds: as it came, or made small
 nova events [ID ...] [options]       what happened: motion, sound, a lost connection, with their times
 nova samples ID --from WHEN          one line a second: pictures, their bytes, the sound level
 nova list                            cameras, enabled state and options (passwords masked)
@@ -218,7 +219,7 @@ nova layout export NAME FORMAT   window rules that place the layout on a Wayland
 | `--output-dir` | Base directory for snapshots and recordings. |
 | `--snapshot-dir` | Directory for snapshots (overrides --output-dir for snapshots). |
 | `--recording-dir` | Directory for recorded videos (overrides --output-dir for recordings). |
-| `--recent` | Keep the camera's last TIME of video in memory (e.g. 90s, 5m, 1h), as it came: `nova look` makes stills of any moment in it. Without it the pictures since the last key picture are kept, enough for the still of now. NOVA_RECENT_MB (512) limits the memory of one camera. |
+| `--recent` | Keep the camera's last TIME of video in memory (e.g. 90s, 5m, 1h), as it came: `nova look` makes stills of any moment in it, `nova clip` video files of any stretch. Without it the pictures since the last key picture are kept, enough for the still of now. NOVA_RECENT_MB (512) limits the memory of one camera. |
 | `--events` | Write what happens at the camera to disk: numbers for every second (picture bytes, sound level) and motion, sound and connection events by Nova's simple rule, in events/NAME/ (under --output-dir), for `nova events` and `nova samples`. Without it the last hour is kept in memory. NOVA_EVENTS_DAYS (30) days are kept. |
 | `--events-dir` | Directory for the event files (implies --events; overrides --output-dir for them). |
 | `--ffmpeg` | FFmpeg options as on an ffmpeg command line, e.g. "-rtsp_transport udp -b:v 4M -g 60 -movflags +faststart"; an -i may separate input from output options (docs/ffmpeg-options.md). |
@@ -347,6 +348,45 @@ yard  02:13:20.3  1280x720  61 kB  /run/user/1000/nova/look/yard-20261212-021320
 - **`--json`** prints one line per camera: `ok`, `path`, `width`, `height`, `pictures` (the time of each still, in the sheet's order, as text and as seconds since 1970), `columns`, `source` (the camera's picture size), `region` (the pixels shown), `age` (seconds since the newest still's picture arrived), `notes`, and `error` with `held` (what memory holds) where there is no still. The exit code is 1 when a camera gave none.
 - **The newest picture is old** (`! its newest picture is 41 s old: the camera is not sending`): the camera's stream has stopped or is reconnecting; the still is the last picture that came.
 - An AV1 camera on an FFmpeg build that decodes AV1 only through a GPU (the custom build's, [docs/custom-ffmpeg.md](custom-ffmpeg.md)) has no stills yet, and neither has a capture device that sends uncompressed pictures; the reply says so.
+
+## Clips from memory: nova clip
+
+`nova clip` writes a stretch of what a camera holds in memory to a video file: for a person who wants the minute in which something happened, a script, or an AI agent that has found a moment with `nova events` and `nova look` and now wants to see what went on. Like `nova look` it asks the camera's process, which writes the file; nothing connects to the camera a second time. A copy of five minutes is made in a fraction of a second; whoever cannot read the camera's own video, or has no time to, asks for it made small.
+
+```
+nova clip gate --from -5m               the last five minutes as the camera sent them (--as copy)
+nova clip gate --from 02:13:10 --to 02:15:00
+nova clip gate --from -5m --as keys     its key pictures alone, each shown until the next, 640 wide
+nova clip gate --from -5m --as keys --speed 10   the same in a tenth of the time
+nova clip gate --from -5m --as video    every picture decoded, at most 10 a second kept, 640 wide
+nova clip gate --from -1m --as video --fps 25 --width 1280
+nova clip gate --from -5m -o gate.mp4   into this file (.mp4, .mkv, .mov); --dir DIR for a folder; --json for a program
+```
+
+```
+$ nova clip gate --from -5m --as keys
+gate  keys  02:08:20.2 to 02:13:21.2  301.1 s  152 pictures  640x360 h264  2.0 MB  0.2 s to make  /home/me/.cache/nova/clips/gate-20261212-021320-417-keys.mp4
+      ! video only: a clip has no sound yet
+```
+
+- **`--as copy`** (the default): the camera's packets as they came, from the key picture before `--from` on, written the way `-e copy` records ([docs/recording.md](recording.md#recording-without-an-encoder)). Nothing is decoded or encoded: the file is as sharp as the camera, as large as its stream, and made at the speed of the disk. Every player begins it with a picture.
+- **`--as keys`**: the key pictures alone, each decoded, made `--width` wide (640 unless given; never wider than the camera's pictures) and encoded as H.264, each shown for as long as it was the camera's last key picture. A camera that sends one every two seconds gives 150 pictures for five minutes, whatever its resolution and rate: the cheapest way to see a stretch. `--speed N` plays it N times as fast.
+- **`--as video`**: every picture decoded, at most `--fps` of them a second kept (10 unless given), made `--width` wide and encoded: full motion in a small file, for the cost of a decoder and an encoder over the stretch. `--speed` works here too.
+- **What they cost**: five minutes of the day's test cameras (an RTSP server on the same machine, a key picture every 2 s) on a 24-core PC, the time from asking to the file, its size, and how much more memory the camera's process held afterwards:
+
+  | camera | `--as copy` | `--as keys` | `--as video` (10 a second, 640x360) |
+  |---|---|---|---|
+  | H.264 1080p, 10 a second | 0.06 s, 18 MB | 0.2 s, 2.0 MB | 2.2 s, 10 MB |
+  | H.264 1080p, 25 a second | 0.15 s, 144 MB | 0.2 s, 2.2 MB | 4.8 s, 11 MB |
+  | HEVC 2160p, 25 a second, 8 Mbit/s | 0.23 s, 288 MB | 0.8 s, 2.1 MB | 24 s, 8.8 MB |
+
+  A copy costs the disk. A clip that is encoded is decoded on four threads (a quarter of the cores at most) and takes most of its time there: the 2160p camera's five minutes took 90 s on one. The 1080p cameras' processes held 3 and 6 MB more after three clips, the 2160p camera's 31 MB more after five; while a 2160p clip is made the process holds 130 to 280 MB more for its decoder.
+- **A clip's times** are the camera's own, as in a recording of the same packets: a camera whose clock steps makes no holes, packets that came in bursts are not bunched. Its first picture is at 0; `from` and `to` in the reply say when that picture and the last came, by this computer's clock, the moments `nova look` and `nova events` speak of.
+- **A clip is one connection**: a stretch over a reconnect ends where the connection ended, and says so (`! the camera's connection ended at 02:11:04.2: the clip ends there`); ask again from the next one. A stretch before what memory holds begins where memory begins, and says that too. A clip is 15 minutes at most. It has no sound yet.
+- **One clip at a time per camera.** A second one asked for while one is made is refused at once with what runs (`a clip of this camera is being made (--as video from 02:08:20.2, begun 12 s ago)`); stills are made beside it. The camera's window and recording go on: the clip is written on a thread of its own. The 1080p camera at 25 a second recorded with `-e copy` while each kind of clip of it was made, `--as video` with one thread and with four: its recording had every picture, one every 40 ms without a gap.
+- **The files** go to `~/.cache/nova/clips` (`$XDG_CACHE_HOME`; `~/Library/Caches/nova/clips` on a Mac, `%LOCALAPPDATA%\nova\clips` on Windows), on disk: the folder of the stills is memory on Linux, and five minutes of an 8 Mbit/s camera are 300 MB. At every `nova clip` that writes there, clips older than a day are removed, then the oldest while the others take more than 2 GB, and no clip is written there while the disk has less than 1 GB free. Files named with `-o` or `--dir` are yours to keep.
+- **`--json`** prints one line: `ok`, `path`, `bytes`, `as`, `from` and `to` (`t` in seconds since 1970 and `time` as text), `seconds` (the file's length), `pictures` (in the file), `decoded`, `codec`, `encoder`, `width`, `height`, `source` (the camera's picture size), `ms`, `notes`, and `error` with `held` where there is no clip. The exit code is 1 without one. The launcher waits a minute and two seconds for every second asked for.
+- **How far back** is what `--recent` keeps (see `nova look`); a copy of a camera that keeps only its last key picture interval is a clip of a second or two.
 
 ## What happened: nova events and nova samples
 

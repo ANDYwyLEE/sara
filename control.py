@@ -11,6 +11,9 @@ a named pipe, both accessible to this user only. One JSON line in, one JSON line
   {"cmd": "look", "path": FILE, "at": T | "from": T, "to": T, "tiles": N, "zoom": ..., "width": W}
                      -> a still (or a sheet of stills) of the camera's last pictures written to FILE (recent.py);
                         the reply says what it shows.  Made on a thread of its own: the window goes on meanwhile
+  {"cmd": "clip", "path": FILE, "from": T, "to": T, "as": "copy" | "keys" | "video", "width": W, "fps": F,
+   "speed": N}       -> a clip of what the camera holds in memory written to FILE (clip.py), on a thread of its
+                        own like a still; one at a time per camera, a second is refused at once
   {"cmd": "events", "from": T, "to": T, "kinds": [...]}  -> {"ok": true, "events": [...]}: the records of the last
                         hour in memory (activity.py); `nova events` reads the files where the camera has --events
   {"cmd": "samples", "from": T, "to": T}  -> {"ok": true, "samples": [...]}: one record a second, as above"""
@@ -108,9 +111,9 @@ class ControlServer(QObject):
         line = buf.split(b"\n", 1)[0]
         try:
             req = json.loads(line.decode("utf-8"))
-            if isinstance(req, dict) and req.get("cmd") == "look" and _recent(self.core) is not None:
-                threading.Thread(target=self._work, args=(s, req), name="look", daemon=True).start()
-                return                                   # answered when the still is written
+            if isinstance(req, dict) and req.get("cmd") in ("look", "clip") and _recent(self.core) is not None:
+                threading.Thread(target=self._work, args=(s, req), name=req["cmd"], daemon=True).start()
+                return                                   # answered when the still or the clip is written
             reply = self.handle(req)
         except Exception as e:
             reply = {"ok": False, "error": str(e)}
@@ -153,6 +156,12 @@ class ControlServer(QObject):
                 return {"ok": False, "error": "this camera keeps no pictures in memory (its log says why)"}
             from recent import answer
             return answer(recent, req)
+        if cmd == "clip":
+            recent = _recent(self.core)
+            if recent is None:
+                return {"ok": False, "error": "this camera keeps no pictures in memory (its log says why)"}
+            import clip
+            return clip.answer(recent, req)
         if cmd in ("events", "samples"):
             act = _activity(self.core)
             if act is None:

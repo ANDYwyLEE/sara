@@ -142,7 +142,7 @@ def build_parser():
         type=str,
         metavar="TIME",
         help="Keep the camera's last TIME of video in memory (e.g. 90s, 5m, 1h), as it came: `nova look` makes "
-             "stills of any moment in it. Without it the pictures since the last key picture are kept, enough for "
+             "stills of any moment in it, `nova clip` video files of any stretch. Without it the pictures since the last key picture are kept, enough for "
              "the still of now. NOVA_RECENT_MB (512) limits the memory of one camera."
     )
     parser.add_argument(

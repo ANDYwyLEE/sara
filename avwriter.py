@@ -572,8 +572,9 @@ class _Timeline:
     MAX_JUMP = 5.0
     QUIET_S = 2.0       # a step back after this long without a packet is a new connection
 
-    def __init__(self, origin, max_lead=None, watch=None):
+    def __init__(self, origin, max_lead=None, watch=None, clock=None):
         self.origin = origin
+        self.clock = clock              # the time a packet arrived at (a clip from memory: the time it did); None: now
         self.max_lead = max_lead        # live output: never more than this many seconds ahead of the clock
         self.src0 = None
         self.out0 = 0.0
@@ -625,7 +626,7 @@ class _Timeline:
 
     def map(self, src_t, dur=None):
         """The output time of a frame. `dur`: its length, where that says when the next one starts (audio)."""
-        now = time.monotonic() - self.origin
+        now = (self.clock or time.monotonic)() - self.origin
         self.held = False
         if src_t is None:
             self.src0 = None
@@ -733,7 +734,10 @@ class AVWriter:
     camera has no audio, because YouTube and most ingest servers reject video-only streams.
 
     first (a CamPacket: -e copy): no video encoder.  The camera's packets are written as they come
-    (write_packet), beginning with this one, a key picture; the sound is encoded as ever."""
+    (write_packet), beginning with this one, a key picture; the sound is encoded as ever.
+
+    clock: when a packet arrives, in seconds (time.monotonic where not given).  A clip of packets kept in
+    memory (clip.py) gives the time each of them did arrive, and its file is what a recording was."""
     _refused = None     # (the encoder asked for with -e, why the container does not take what it writes)
     V_TB = Fraction(1, 90000)
     copy, cam = False, None         # (a writer that encodes)
@@ -755,6 +759,7 @@ class AVWriter:
             audio_wait=None,
             timestamps=None,
             first=None,
+            clock=None,
         ):
         self.cam = first.cam if first is not None else None     # -e copy: the stream whose packets are written
         self.copy = self.cam is not None
@@ -887,10 +892,10 @@ class AVWriter:
             except Exception: pass
             raise
 
-        self.origin = time.monotonic()
+        self.origin = (clock or time.monotonic)()
         lead = LIVE_MAX_LEAD if live else None
-        self.v_tl = _Timeline(self.origin, lead, self.watch)
-        self.a_tl = _Timeline(self.origin, lead, self.watch)
+        self.v_tl = _Timeline(self.origin, lead, self.watch, clock)
+        self.a_tl = _Timeline(self.origin, lead, self.watch, clock)
         self.v_tl.peer, self.a_tl.peer = self.a_tl, self.v_tl
         self._held_v = 0                # video frames dropped to stay real time (live), for the log
         what = f"copy ({self.cam.codec} as the camera sends it)" if self.copy else self.v_encoder

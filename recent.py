@@ -10,6 +10,8 @@ for five minutes (December 2026).
 Nothing is decoded for it.  A still is made when one is asked for: from the key picture before its moment
 on, by a software decoder of its own, on the thread that asks.  So it is there whatever decodes the camera
 for its window, and where nothing does (--headless -e copy), and a camera nobody asks about costs nothing.
+The packets keep their times as the camera gave them, and each connection what a file of them needs: a
+clip (`nova clip`, clip.py) is made of the same memory.
 
 A moment is the time a packet arrived at this computer, not the camera's own clock: cameras' clocks step
 and start again (docs/recording.md), and what is asked for is "what was there at 02:13:20", by the clock of
@@ -77,22 +79,27 @@ class LookError(Exception):
 
 
 class _Conn:
-    """What a decoder has to know of the stream of one connection, taken while the connection is open."""
-    __slots__ = ("codec", "width", "height", "extradata")
+    """What a decoder has to know of the stream of one connection, taken while the connection is open, and
+    what a file of its packets has to (`cam`, a campacket.CamStream: `nova clip --as copy`)."""
+    __slots__ = ("codec", "width", "height", "extradata", "cam")
 
     def __init__(self, stream):
         ctx = stream.codec_context
         self.codec = ctx.codec.name
         self.width, self.height = int(ctx.width or 0), int(ctx.height or 0)
         self.extradata = bytes(ctx.extradata or b"")
+        self.cam = None
 
 
 class _Kept:
-    """One packet: when it came (time.time()), whether it begins a key picture, its bytes, its connection."""
-    __slots__ = ("t", "key", "data", "conn")
+    """One packet: when it came (time.time()), whether it begins a key picture, its bytes, its connection,
+    and its times as the camera gave them (pts, dts, duration in time_base `tb`; None where unknown), which a
+    clip writes as a recording would."""
+    __slots__ = ("t", "key", "data", "conn", "pts", "dts", "dur", "tb")
 
-    def __init__(self, t, key, data, conn):
+    def __init__(self, t, key, data, conn, pts=None, dts=None, dur=0, tb=None):
         self.t, self.key, self.data, self.conn = t, key, data, conn
+        self.pts, self.dts, self.dur, self.tb = pts, dts, dur or 0, tb
 
 
 def clock_text(t, tenths=True):
@@ -126,6 +133,8 @@ class Recent:
         self._short_told = False
         self._lock = threading.Lock()   # the decoder's thread writes, whoever asks reads
         self._asked = threading.Lock()  # one still at a time: a wall asked about all at once decodes on few cores
+        self._clipping = threading.Lock()   # one clip at a time (stills go on beside it)
+        self._clip_what = None              # (what is being made, when it was begun) while a clip is
 
     # ------------------------------------------------------------------ the decoder's thread
     def begin(self, stream):
@@ -135,20 +144,27 @@ class Recent:
         except Exception as e:          # a stream without a codec the build knows
             logging.debug(f"[Recent] this connection's packets are not kept: {short_err(e)}")
             conn = None
+        if conn is not None and conn.codec not in NOT_KEPT:
+            from campacket import CamStream
+            try:
+                conn.cam = CamStream(stream)    # (a template stream: made while the connection is open)
+            except Exception as e:
+                logging.debug(f"[Recent] no copy of this connection's packets can be written: {short_err(e)}")
         self._conn = None if conn is None or conn.codec in NOT_KEPT else conn
 
     def take(self, packet):
         """A video packet of the open connection, as it came."""
         if self._conn is not None and packet.size:
-            self.add(bytes(packet), packet.is_keyframe)
+            self.add(bytes(packet), packet.is_keyframe, pts=packet.pts, dts=packet.dts, dur=packet.duration,
+                     tb=packet.time_base)
 
-    def add(self, data, key, t=None):
+    def add(self, data, key, t=None, pts=None, dts=None, dur=0, tb=None):
         conn = self._conn
         if conn is None:
             return
         t = max(self._clock() if t is None else t, self._last_t)       # a clock that is set back does not reorder them
         self._last_t = t
-        kept = _Kept(t, bool(key), data, conn)
+        kept = _Kept(t, bool(key), data, conn, pts, dts, dur, tb)
         with self._lock:
             q = self._kept
             q.append(kept)
@@ -253,6 +269,29 @@ class Recent:
         info["ms"] = round((time.monotonic() - t0) * 1000)
         return data, info
 
+    def clip(self, path, start, end=None, **kw):
+        """A clip of what memory holds from `start` to `end` (None: the newest packet) written to `path`
+        (clip.make, which says what the options are); its reply without "ok".  One at a time: a clip asked
+        for while one is made is refused at once (LookError), with what runs."""
+        import clip
+        if not self._clipping.acquire(blocking=False):
+            what, since = self._clip_what or ("a clip", time.monotonic())
+            raise LookError(f"a clip of this camera is being made ({what}, begun {time.monotonic() - since:.0f} s "
+                            f"ago): one at a time, ask again when it is done")
+        try:
+            how = kw.get("as_") or "copy"
+            self._clip_what = (f"--as {how} from {clock_text(start)}", time.monotonic())
+            with self._lock:
+                kept = list(self._kept)
+            try:
+                return clip.make(kept, path, start, end, held_s=self.seconds, **kw)
+            finally:
+                del kept
+                give_back()
+        finally:
+            self._clip_what = None
+            self._clipping.release()
+
     # ------------------------------------------------------------------ which packets
     @staticmethod
     def _index(kept, times, keys, t):
@@ -285,18 +324,7 @@ class Recent:
         `stills` under the index of the packet each came out of.  A wanted packet that gave no picture of
         its own (it carried none, or the decoder refused it) is answered with the picture before it."""
         conn = kept[k].conn
-        if conn.codec in NO_SOFTWARE:
-            raise LookError(f"this FFmpeg build decodes {conn.codec} only through a GPU, and a still is made on the CPU")
-        try:
-            ctx = av.CodecContext.create(av.Codec(conn.codec, "r"))
-            if conn.width and conn.height:
-                ctx.width, ctx.height = conn.width, conn.height
-            if conn.extradata:
-                ctx.extradata = conn.extradata
-            ctx.thread_count = THREADS
-            ctx.open()
-        except Exception as e:
-            raise LookError(f"no decoder for the camera's {conn.codec}: {short_err(e)}")
+        ctx = decoder(conn)
         todo, prev = list(wanted), [None]
 
         def out(frames):
@@ -330,6 +358,27 @@ class Recent:
             i = prev[0].pts if prev[0].pts is not None else k
             stills.setdefault(i, _Still(prev[0], zoom, tile_w))
         return n
+
+
+def decoder(conn, threads=THREADS, what="a still"):
+    """An open software decoder for the packets of this connection (_Conn); LookError where there is none.
+    More than one thread: frame and slice threads, as FFmpeg's own default (PyAV's is slices alone, which
+    only a stream cut into slices or rows gains from)."""
+    if conn.codec in NO_SOFTWARE:
+        raise LookError(f"this FFmpeg build decodes {conn.codec} only through a GPU, and {what} is made on the CPU")
+    try:
+        ctx = av.CodecContext.create(av.Codec(conn.codec, "r"))
+        if conn.width and conn.height:
+            ctx.width, ctx.height = conn.width, conn.height
+        if conn.extradata:
+            ctx.extradata = conn.extradata
+        ctx.thread_count = threads
+        if threads > 1:
+            ctx.thread_type = "AUTO"
+        ctx.open()
+    except Exception as e:
+        raise LookError(f"no decoder for the camera's {conn.codec}: {short_err(e)}")
+    return ctx
 
 
 _trim = None
