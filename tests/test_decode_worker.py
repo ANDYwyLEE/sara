@@ -871,7 +871,10 @@ def test_amd_s_runtime_is_held_before_an_amf_decoder_is_opened(monkeypatch):
     for no other decoder, and a library that is not there is FFmpeg's to report."""
     import ctypes
     order = []
-    def load(name): order.append(name); return object()
+    def load(name):
+        if name is not None:                # (None: the process's own C library, which a Mac's VideoWorker asks)
+            order.append(name)
+        return object()
     monkeypatch.setattr(ctypes, "CDLL", load)
     monkeypatch.setattr(ctypes, "WinDLL", load, raising=False)
     monkeypatch.setattr(videoworker, "_amf_runtime", None)

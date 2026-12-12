@@ -49,6 +49,9 @@ class Stream:
 
     def __init__(self, r, start=None, read=True):
         self.mine, self.theirs = socket.socketpair()
+        for end in (self.mine, self.theirs):     # what memory holds fits before anything is read, as on Linux (a
+            for opt in (socket.SO_SNDBUF, socket.SO_RCVBUF):        # Mac's socket pair holds 8 KB: the writer waited)
+                end.setsockopt(socket.SOL_SOCKET, opt, 1 << 21)
         self.r = r
         self.thread = threading.Thread(target=self._run, args=(start,), daemon=True)
         self.thread.start()

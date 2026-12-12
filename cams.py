@@ -2156,8 +2156,11 @@ class _Stopper:
     def watch(self, fd, f):
         """(A thread of its own) a reader that closes its end of the pipe ends the stream at once, also while the
         camera sends nothing (a reconnect): it would hold one of the camera's few streams until the next picture.
-        poll() reports it on Linux; where it does not, the next write does."""
+        poll() reports it on Linux; macOS' poll() does not (its kqueue does: EV_EOF); where neither is, the next write
+        does."""
         import select
+        if hasattr(select, "kqueue"):
+            return self._watch_kqueue(fd, f)
         if not hasattr(select, "poll"):
             return
         p = select.poll()
@@ -2169,6 +2172,25 @@ class _Stopper:
                 return
             if any(ev & (select.POLLERR | select.POLLHUP | select.POLLNVAL) for _, ev in ready):
                 return self.leave(f, CLOSED)
+
+    def _watch_kqueue(self, fd, f):
+        import select
+        try:
+            kq = select.kqueue()
+            # (EV_CLEAR: told when the pipe's state changes, not all the time it can be written)
+            changes = [select.kevent(fd, filter=select.KQ_FILTER_WRITE, flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR)]
+        except (OSError, ValueError):
+            return
+        try:
+            while not self.done:
+                try:
+                    events, changes = kq.control(changes, 4, 0.25), None
+                except (OSError, ValueError):
+                    return
+                if any(e.flags & (select.KQ_EV_EOF | select.KQ_EV_ERROR) for e in events):
+                    return self.leave(f, CLOSED)
+        finally:
+            kq.close()
 
     def install(self):
         if WINDOWS or threading.current_thread() is not threading.main_thread():
