@@ -76,7 +76,12 @@ def _fit(prev, cur, use):
 
 
 def changed(prev, cur, level=None):
-    """Two key pictures made small (small()) -> the cells that changed: GY rows of GX booleans.
+    """Two key pictures made small (small()) -> the cells that changed: GY rows of GX booleans."""
+    return changed_level(prev, cur, level)[0]
+
+
+def changed_level(prev, cur, level=None):
+    """changed(), and the level a cell had to pass (Looks compares a cell's remembered looks at the same level).
 
     A cell changed where what the tone curve (_fit) leaves differs from it by more than the highest of: `level`
     (api.PICTURE_CELL_LEVEL), NOISE times the median cell (a dark room's noise and its compression leave every cell
@@ -93,7 +98,7 @@ def changed(prev, cur, level=None):
         keep = ~np.repeat(np.repeat(mask, CH, axis=0), CW, axis=1)
         if keep.sum() >= 64:
             mask = _cells(_fit(prev, cur, keep)) > level
-    return mask
+    return mask, level
 
 
 def region_of(mask):
@@ -104,6 +109,75 @@ def region_of(mask):
     ys, xs = np.nonzero(mask)
     x0, x1, y0, y1 = int(xs.min()), int(xs.max()) + 1, int(ys.min()), int(ys.max()) + 1
     return n, (x0 / GX, y0 / GY, (x1 - x0) / GX, (y1 - y0) / GY)
+
+
+def pad_region(region, cells=1):
+    """A region widened by `cells` cells on every side, clipped to the picture: a zoom on it shows the thing and
+    what is around it (one cell is 120x120 of a 1080p picture: at a gate it showed half a car)."""
+    if region is None or cells <= 0:
+        return region
+    x0, y0 = round(region[0] * GX) - cells, round(region[1] * GY) - cells
+    x1, y1 = round((region[0] + region[2]) * GX) + cells, round((region[1] + region[3]) * GY) + cells
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(GX, x1), min(GY, y1)
+    return (x0 / GX, y0 / GY, (x1 - x0) / GX, (y1 - y0) / GY)
+
+
+def looks_wanted():
+    try:
+        v = int(os.environ.get(api.LOOKS_ENV) or api.PICTURE_LOOKS)
+    except ValueError:
+        return api.PICTURE_LOOKS
+    return max(0, min(v, 64))
+
+
+class Looks:
+    """Each cell's last few looks (its 4 x 4 pixels of a key picture made small), each with when it was last seen.
+    A cell that changed from the key picture before (changed()) counts only where its new look is unlike every look
+    it remembers: lights that blink, a screen that alternates, a door that stands open or shut are silent once each
+    of their looks was seen; something new in the cell is found.  A look seen again is kept as it is now (so it
+    follows a slow change of the light); one not seen for forget_s is forgotten, and where the cell remembers as
+    many as it can, the one seen longest ago makes room.  Memory: 10 kB a look a cell keeps (pixels and times; 40 kB
+    for 4); time: comparing a key picture took 0.86 ms in place of 0.78 (1080p, a 24-core PC, December 2026),
+    beside 6 to 44 ms to decode it."""
+    def __init__(self, n, forget_s, alike=None):
+        self.n, self.forget = int(n), float(forget_s)
+        self.alike = api.PICTURE_ALIKE if alike is None else float(alike)
+        self.pix = self.seen = self.cur = None
+
+    def empty(self):
+        return self.pix is None
+
+    @staticmethod
+    def _blocks(pic):
+        return pic.reshape(GY, CH, GX, CW).transpose(0, 2, 1, 3).reshape(GY, GX, CH * CW)
+
+    def start(self, pic, t):
+        self.pix = np.zeros((GY, GX, self.n, CH * CW), np.float32)
+        self.seen = np.full((GY, GX, self.n), -np.inf)
+        self.cur = np.zeros((GY, GX), np.intp)
+        self.pix[:, :, 0] = self._blocks(pic)
+        self.seen[:, :, 0] = t
+
+    def take(self, pic, mask, level, t):
+        """The key picture of moment t, the cells that changed (mask) at `level` -> the changed cells whose look is
+        new; the looks are brought up to date."""
+        b = self._blocks(pic)
+        self.seen[self.seen < t - self.forget] = -np.inf
+        diff = np.abs(self.pix - b[:, :, None, :]).mean(axis=3)
+        diff[np.isinf(self.seen)] = np.inf
+        # the look before is unlike this one where it changed (the comparison with the tone curve says so)
+        np.put_along_axis(diff, self.cur[:, :, None], np.inf, axis=2)
+        best = diff.argmin(axis=2)
+        known = mask & (np.take_along_axis(diff, best[:, :, None], axis=2)[:, :, 0] <= self.alike * level)
+        new = mask & ~known
+        slot = np.where(known, best, self.cur)
+        lru = self.seen.argmin(axis=2)          # an empty one first (-inf), else the one seen longest ago
+        slot = np.where(new, lru, slot)
+        ys, xs = np.indices((GY, GX))
+        self.pix[ys, xs, slot] = b
+        self.seen[ys, xs, slot] = t
+        self.cur = slot
+        return new
 
 
 def compare(prev, cur, level=None):
@@ -123,8 +197,17 @@ def active(cells):
 class KeyPictures:
     """The thread that makes a camera's key pictures small and compares them.  `found(t, cells, region)` is called
     on that thread for every key picture compared with one before it (activity.Activity.pictures)."""
-    def __init__(self, found):
+    def __init__(self, found, looks=None, forget_s=None, pad=None, mute_later=False, alike=None):
+        """looks: how many looks each cell remembers (api.PICTURE_LOOKS, NOVA_MOTION_LOOKS; 0: none), forget_s: how
+        long one unseen is kept, pad: cells the region is widened by, mute_later: a cell that begins to change at
+        most key pictures later is muted too (the rule of December 2026 before the looks; tools/picture_replay.py
+        --old)."""
         self._found = found
+        n = looks_wanted() if looks is None else int(looks)
+        self.looks = Looks(n, api.PICTURE_FORGET_S if forget_s is None else forget_s, alike) if n > 0 else None
+        self.pad = api.PICTURE_PAD if pad is None else int(pad)
+        self.mute_later = mute_later
+        self._muted = None              # the cells left out as a clock (judge)
         self._cv = threading.Condition()
         self._item = None               # the key picture waiting: ("packet" | "frame", what, conn, t)
         self._busy = False
@@ -213,16 +296,29 @@ class KeyPictures:
                 self._often = np.full((GY, GX), OFTEN_START)
             return                          # the first of a connection: nothing to compare with
         self.compared += 1
-        self._found(t, *self.judge(prev[1], pic))
+        self._found(t, *self.judge(prev[1], pic, t))
 
-    def judge(self, prev, pic):
+    def judge(self, prev, pic, t=None):
         """A key picture against the one before -> (cells, region): the changed cells that count and the rectangle
-        around them, which holds where the thing was and where it is now."""
-        mask = changed(prev, pic)
-        # a cell that changes at most key pictures (a clock written into the picture, a screen, leaves in the
-        # wind) is left out until it is still again: else it is one event without end
+        around them (which holds where the thing was and where it is now), one cell wider on every side."""
+        t = time.time() if t is None else t
+        mask, level = changed_level(prev, pic)
+        if self._often is None:
+            self._often = np.full((GY, GX), OFTEN_START)
+        # a cell that changes at most key pictures from the start on (a clock written into the picture) is left out
+        # until it is still; one that begins to change later (a person at a desk) is not: rate alone does not mute
         self._often = self._often * (1 - OFTEN_ALPHA) + mask * OFTEN_ALPHA
-        return region_of(mask & (self._often <= OFTEN_MUTE))
+        often = self._often > OFTEN_MUTE
+        if self._muted is None:
+            self._muted = often
+        self._muted = often if self.mute_later else self._muted & often
+        count = mask & ~self._muted
+        if self.looks is not None:
+            if self.looks.empty():
+                self.looks.start(prev, t)
+            count &= self.looks.take(pic, mask, level, t)
+        n, region = region_of(count)
+        return n, pad_region(region, self.pad)
 
     def _decode(self, data, conn):
         """A key picture's packet -> its picture made small, by a decoder of its own opened for it and closed after:

@@ -230,7 +230,18 @@ PICTURE_NOISE = 8.0             # ... by this many times the median cell (a nois
 PICTURE_JUMP = 0.1              # ... and by this much of the change of the whole picture's mean level
 PICTURE_CELLS_MIN = 1           # changed cells a key picture needs to be active ...
 PICTURE_CELLS_WHOLE = 72        # ... and at most this many (half the picture): more is the light, not motion
+# A cell's looks (keypictures.Looks), chosen on 27-minute captures of three cameras (December 2026, replayed with
+# tools/picture_replay.py): a room's string of blinking lights, 28 events by the rule without looks, is 2 with them;
+# a room with pets and a gate camera keep every event at the same moments.  The lights' looks came back within 0.08
+# to 0.22 of a cell's level of a remembered one, or 1.04 to 1.24 (more than two looks, barely over the level): ALIKE
+# 1 left 10 events, 1.5 leaves 2.  8 looks found what 4 found; a look forgotten after 10 min left 3.
+PICTURE_LOOKS = 4               # NOVA_MOTION_LOOKS: a cell remembers this many of its looks; a changed cell counts
+                                # only where its look is unlike all of them (0: it remembers none)
+PICTURE_ALIKE = 1.5             # a look that differs from a remembered one by at most this many times a cell's level is it
+PICTURE_FORGET_S = 1800         # a look not seen for this long is forgotten
+PICTURE_PAD = 1                 # an event's region is this many cells wider on every side than its changed cells
 PICTURES_ENV = "NOVA_MOTION_PICTURES"   # =0: no key picture is decoded for motion
+LOOKS_ENV = "NOVA_MOTION_LOOKS"
 # Both:
 MOTION_QUIET_S = 5.0            # NOVA_QUIET_S: an event ends this long after its last active second or key picture
 MOTION_MAX_S = 300.0            # NOVA_EVENT_MAX_S: an event this long is cut ("more": true), the baseline learned anew
@@ -260,16 +271,26 @@ def motion_rule_text():
         f"{PICTURE_CELLS_WHOLE} changed cells are active; more than {PICTURE_CELLS_WHOLE} (half the picture) are "
         f"the light or the camera's switch to night, not motion. An event begins at the first active second or "
         f"key picture and ends {_g(MOTION_QUIET_S)} s after the last (by pictures: 1.5 key picture intervals "
-        f"when that is longer); `found_by` says which signal found it, `region` where it was (around the changed "
-        f"cells, at the key picture of `region_at`). A cell "
-        f"that changes at most key pictures (a clock written into the picture, a screen, leaves in the wind) is "
-        f"left out until it is still again.",
+        f"when that is longer); `found_by` says which signal found it, `region` where it was (the rectangle "
+        f"around the changed cells at the key picture of `region_at`, {PICTURE_PAD} cell wider on every side). "
+        f"**A cell remembers its looks**: the last {PICTURE_LOOKS} it showed, each forgotten "
+        f"{PICTURE_FORGET_S // 60} min after it was last seen; a changed cell counts only where its new look is "
+        f"unlike every look it remembers (alike: within {_g(PICTURE_ALIKE)} times the level a change needs). So a "
+        f"thing that alternates between looks it showed before (lights that blink, a screen that alternates, a "
+        f"door that stands open or shut) is found the first time each look is seen and is silent after that, "
+        f"until a look has not been seen for {PICTURE_FORGET_S // 60} min. A cell that changes at most key "
+        f"pictures from the camera's start on (a clock written into the picture) is left out until it is still; "
+        f"one that begins to change later is not left out for that (a person at a desk is motion however long).",
         "What each can see: **sizes** see anything that changes many pictures in a row, also something that passes "
         "between two key pictures, but nothing at a camera that sends a constant bit rate (a flat `other_bytes`), "
         "and they say not where. **Pictures** see where (`region`, for `look --zoom`) also at a constant bit rate, "
         "but only what differs from one key picture to the next (one every 1 to 4 s: something that comes and goes "
         "between two is missed, and something that stops moving is no longer seen), not a thing smaller than about "
-        "a cell, and not what moves over more than half the picture. An event with `found_by` `sizes` and no "
+        "a cell, not what moves over more than half the picture, and not a thing that shows a cell a look it "
+        f"showed in the last {PICTURE_FORGET_S // 60} min (one that comes back to where it stood, looking as it did "
+        "then, can be silent; one that leaves a cell is found where it goes, not where it was). Something that "
+        "moves at most key pictures from the camera's start on in the same cells is left out there until it "
+        "rests; leaves in the wind that begin later are motion. An event with `found_by` `sizes` and no "
         "`region`: look at the whole picture. Where `changed_cells` is null in every second, key pictures are "
         f"not compared (the owner set {PICTURES_ENV}=0, or no decoder on the CPU takes the camera's codec): motion "
         "is then found by sizes alone.",
@@ -328,12 +349,14 @@ EVENT = [
     F("reason", "string", "Why the connection went, as the camera's log says it.", kinds="lost"),
     F("region", "string", "Where in the picture, rx,ry,rw,rh, as `look --zoom` takes it. Of motion: the rectangle "
                           "around the cells that changed from the key picture before to the key picture of "
-                          "`region_at`: it holds the thing as that key picture shows it, and where it was 1 to 4 s "
-                          "before, in cells of a sixteenth of the picture's width and a ninth of its height, so the "
-                          "thing fills only part of it. In an end record the smallest of the event's: `look --at` "
-                          "its `region_at` `--zoom` it, then zoom into the part of that still where the thing is "
-                          "for less around it. null where the sizes alone found it. Of a "
-                          "note: as its writer said; null where it said none.", kinds="motion, notes", null=True),
+                          "`region_at` (cells of a sixteenth of the picture's width and a ninth of its height), "
+                          f"made {PICTURE_PAD} cell wider on every side and cut at the picture's edges: it holds "
+                          "the thing as that key picture shows it, where it was 1 to 4 s before, and what is "
+                          "around it, so the thing fills only part of it (3x3 cells at the least away from the "
+                          "edges). In an end record the smallest of the event's: `look --at` its `region_at` "
+                          "`--zoom` it to see the thing whole, then zoom into the part of that still where it is "
+                          "for less around it. null where the sizes alone found it. Of a note: as its writer said "
+                          "(never widened); null where it said none.", kinds="motion, notes", null=True),
     F("region_at", "moment", "The moment of the key picture `region` was found in; null with no region.",
       kinds="motion", null=True),
     F("text", "string", "Its writer's text (a plate, a label), as written; null without.", kinds="notes",
@@ -1689,7 +1712,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                      '"2026-12-12 07:59:58.0"}], "columns": 2, '
                                                                      '"source_width": 640, "source_height": 360, '
                                                                      '"region": "0,0,1,1", "age_seconds": 2.0, '
-                                                                     '"decoded": 4, "ms": 11, "notes": []}\n',
+                                                                     '"decoded": 4, "ms": 7, "notes": []}\n',
                                                            'type': 'application/x-ndjson'},
  'GET /v1/cameras/gate/stream?from=-10s': {'status': 200, 'stdout': '', 'type': 'video/x-matroska'},
  'GET /v1/cameras/yard/clip?from=02:13:20&to=02:13:26': {'status': 404,
@@ -1725,7 +1748,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                               '"2026-12-12 02:13:26.0"}, "seconds": 6.0, "more": '
                                                               'false, "notes": [], "found_by": "both", '
                                                               '"base_bytes": 222, "region": '
-                                                              '"0.0625,0.6667,0.25,0.1111", "region_at": {"t": '
+                                                              '"0,0.5556,0.375,0.3333", "region_at": {"t": '
                                                               '1797041600.044, "time": "2026-12-12 02:13:20.0"}, '
                                                               '"peak_ratio": 11.6, "pictures": 60, "bytes": '
                                                               '145170, "key_pictures": 3}], "found": 2, "notes": '
@@ -1803,7 +1826,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                       '07:59:59.9"}, "seconds": 62.0, "pictures": 32, "decoded": '
                                                       '31, "codec": "h264", "encoder": "libx264", "width": 640, '
                                                       '"height": 360, "source_width": 640, "source_height": 360, '
-                                                      '"ms": 18, "notes": ["video only: a clip of memory has no '
+                                                      '"ms": 17, "notes": ["video only: a clip of memory has no '
                                                       'sound"], "hint": null}\n'},
  'clip gate --from 1797041600.04 --to 1797041605.94 --json': {'exit': 0,
                                                               'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -1835,12 +1858,11 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                           '"2026-12-12 02:13:20.0"}, "to": {"t": 1797041606.0, '
                                                           '"time": "2026-12-12 02:13:26.0"}, "seconds": 6.0, '
                                                           '"more": false, "notes": [], "found_by": "both", '
-                                                          '"base_bytes": 222, "region": '
-                                                          '"0.0625,0.6667,0.25,0.1111", "region_at": {"t": '
-                                                          '1797041600.044, "time": "2026-12-12 02:13:20.0"}, '
-                                                          '"peak_ratio": 11.6, "pictures": 60, "bytes": 145170, '
-                                                          '"key_pictures": 3}], "found": 2, "notes": [], "hint": '
-                                                          'null}\n'},
+                                                          '"base_bytes": 222, "region": "0,0.5556,0.375,0.3333", '
+                                                          '"region_at": {"t": 1797041600.044, "time": "2026-12-12 '
+                                                          '02:13:20.0"}, "peak_ratio": 11.6, "pictures": 60, '
+                                                          '"bytes": 145170, "key_pictures": 3}], "found": 2, '
+                                                          '"notes": [], "hint": null}\n'},
  'events yard --json': {'exit': 0,
                         'stdout': '{"ok": true, "camera": "yard", "from": {"t": 1797058800.0, "time": "2026-12-12 '
                                   '07:00:00.0"}, "to": {"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}, '
@@ -1883,7 +1905,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                   '1797062398.04, "time": "2026-12-12 '
                                                                   '07:59:58.0"}], "columns": 2, "source_width": '
                                                                   '640, "source_height": 360, "region": "0,0,1,1", '
-                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 8, '
+                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 10, '
                                                                   '"notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -1891,7 +1913,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                 '"bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, '
                                 '"time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, '
                                 '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, '
-                                '"ms": 8, "notes": []}\n'},
+                                '"ms": 7, "notes": []}\n'},
  'look porch --json': {'exit': 1,
                        'stdout': '{"ok": false, "camera": "porch", "error": "not_running", "message": "porch is '
                                  'not running (its owner starts it).", "hint": "nova cameras"}\n'},

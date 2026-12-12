@@ -159,14 +159,15 @@ def _still(a, start, seconds, seed=1):
 
 def _moving(a, start, seconds):
     """Something crosses the lower part of the picture from left to right: large pictures, and the key pictures
-    find the cells it passed (keypictures.py's verdict, 4 ms after each)."""
+    find the cells it passed (keypictures.py's verdict, 4 ms after each: the region one cell wider than the cells)."""
+    import keypictures
     for i in range(int(seconds * FPS)):
         key = i % GOP == 0
         t = start + i / FPS + 0.04
         a.video(9000 if key else 2400 + (i * 37) % 300, key, t)
         if key:
             x = 1 + 4 * (i // GOP)
-            a.pictures(t + 0.004, 3, (x / 16, 6 / 9, 4 / 16, 1 / 9))
+            a.pictures(t + 0.004, 3, keypictures.pad_region((x / 16, 6 / 9, 4 / 16, 1 / 9)))
     return start + seconds
 
 
@@ -249,7 +250,7 @@ class World:
                                   playing=False, status=f"Connecting...\nrtsp://***:***@192.0.2.13/{SECRET}")
         self.servers = {cid: ControlServer(cid, cid, core, None, lambda: None) for cid, core in cores.items()}
         for s in self.servers.values():
-            s.started = time.time() - 7200                                        # up for two hours
+            s.started = NOW - 7200      # up for two hours (of the world's clock: the real one passed NOW on its day)
         self.pids = {cid: {"pid": 1000 + i, "control": cid} for i, cid in enumerate(list(cores) + ["lane"] * extra)}
         self.stop_streams = True        # a stream ends once it has sent what memory holds (control_stream)
 

@@ -50,7 +50,7 @@ from api import stamp, moment       # a moment in a record: api.py's words (stam
 #
 # By pictures (keypictures.py).  Each key picture compared with the one before gives a number of changed cells;
 # 1 to half of them are active, at the key picture's moment.  Its region is the rectangle around the changed
-# cells, over the event.
+# cells, one cell wider on every side (keypictures.pad_region), over the event.
 #
 # An event is open while either signal is active and ends QUIET_S after the last active second or key picture
 # (pictures: 1.5 key picture intervals where that is longer, else one key picture interval that shows nothing

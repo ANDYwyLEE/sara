@@ -338,3 +338,125 @@ def test_a_cell_that_changes_at_every_key_picture_is_left_out_until_it_is_still(
     assert found == [0] * 29
     cells, region = k.judge(small(with_block(clock(29), 100)), small(with_block(clock(30), 400)))
     assert kp.active(cells) and inside(region, 400, 180) and region[0] + region[2] < 0.9
+
+
+# ---------------------------------------------------------------- a cell remembers its looks
+
+KEY_S = 2.0                                     # a key picture every 2 s, as the cameras send them
+T0 = 1_797_000_000.0
+LIGHTS = [(400 + 9 * i, 90 + 7 * (i % 3)) for i in range(4)]       # a string of four small lights, in one cell
+
+
+def lights(scene, on):
+    """The scene with the lights of `on` (indexes into LIGHTS) lit."""
+    s = scene.copy()
+    for i in on:
+        x, y = LIGHTS[i]
+        s[y:y + 6, x:x + 6] = 250
+    return s
+
+
+def run(k, scenes, seed=0):
+    """Key pictures of `scenes` 2 s apart, each with a sensor's grain, judged one after the other -> [(cells,
+    region)] of every key picture after the first."""
+    pics = [small(grain(s, 3, seed + i)) for i, s in enumerate(scenes)]
+    return [k.judge(a, b, T0 + KEY_S * (i + 1)) for i, (a, b) in enumerate(zip(pics, pics[1:]))]
+
+
+def counted(results):
+    return [i for i, (cells, _) in enumerate(results) if cells]
+
+
+def blinking(patterns, n, seed):
+    """n key pictures of the lights, each showing one of `patterns` at random (as a string of lights that blinks
+    showed one key picture in ten: most key pictures the same look, some the other)."""
+    rng = np.random.default_rng(seed)
+    return [lights(SCENE, patterns[0] if rng.random() < 0.6 else patterns[rng.integers(len(patterns))])
+            for _ in range(n)]
+
+
+@pytest.mark.parametrize("patterns", [[(), (0, 1, 2, 3)], [(), (0, 2), (1, 3)]], ids=["two looks", "three looks"])
+def test_lights_that_blink_between_looks_they_showed_before_are_silent_once_seen(patterns):
+    """A string of lights on a shelf made 88 of a room's 93 events in 30 min (December 2026), each one key
+    picture long, in one cell: a thing that alternates between a few looks is not motion.  Each look's first
+    showing is (the cell has not seen it), none after; the rule before the looks found it every time."""
+    scenes = [SCENE] * 3 + blinking(patterns, 150, 7)
+    new = counted(run(kp.KeyPictures(lambda *a: None), scenes))
+    assert len(new) <= len(patterns) - 1
+    old = counted(run(kp.KeyPictures(lambda *a: None, looks=0, pad=0, mute_later=True), scenes))
+    assert len(old) >= 20
+
+
+def test_a_door_that_stays_open_for_minutes_is_silent_when_it_shuts_and_opens_again():
+    door = SCENE.copy()
+    door[120:300, 80:200] = 40                                  # open: dark behind it
+    scenes = [SCENE] * 5 + [door] * 150 + [SCENE] * 10 + [door] * 60 + [SCENE] * 5     # open 5 min, then 2 min
+    new = counted(run(kp.KeyPictures(lambda *a: None), scenes))
+    assert new == [4]                                           # it opened the first time: once
+
+
+def test_a_look_not_seen_for_longer_than_it_is_kept_is_new_again():
+    door = SCENE.copy()
+    door[120:300, 80:200] = 40
+    k = kp.KeyPictures(lambda *a: None, forget_s=60)
+    new = counted(run(k, [SCENE] * 5 + [door] * 40 + [SCENE] * 5))     # 80 s open: the shut look forgotten
+    assert new == [4, 44]
+
+
+def test_a_block_that_moves_through_the_blinking_cell_is_found_where_it_is():
+    k = kp.KeyPictures(lambda *a: None)
+    run(k, [SCENE] * 3 + blinking([(), (0, 1, 2, 3)], 60, 3))  # the lights learned
+    xs = list(range(250, 560, 30))                              # through the lights' cell (x 400 to 440)
+    rng = np.random.default_rng(5)
+    scenes = [with_block(lights(SCENE, (0, 1, 2, 3) if rng.random() < 0.5 else ()), x, y=80) for x in xs]
+    pics = [small(grain(s, 3, 100 + i)) for i, s in enumerate(scenes)]
+    for i, (a, b) in enumerate(zip(pics, pics[1:])):
+        cells, region = k.judge(a, b, T0 + 1000 + KEY_S * i)
+        assert kp.active(cells) and inside(region, xs[i + 1], 80), (i, xs[i + 1], cells, region)
+
+
+def test_something_new_in_a_cell_that_learned_two_looks_is_found():
+    k = kp.KeyPictures(lambda *a: None)
+    learned = run(k, [SCENE] * 3 + blinking([(), (0, 1, 2, 3)], 60, 4))
+    assert len(counted(learned)) <= 1
+    cat = lights(SCENE, ())
+    cat[86:126, 396:446] = 30                                   # something dark sits down where the lights are
+    cells, region = k.judge(small(grain(lights(SCENE, (0, 1, 2, 3)), 3, 1)), small(grain(cat, 3, 2)), T0 + 1000)
+    assert kp.active(cells) and inside(region, 396, 86, 50, 40)
+
+
+def test_a_person_who_keeps_moving_in_one_place_for_ten_minutes_is_motion_to_the_end():
+    """Rate alone does not mute: a person at a desk changes the same cells at most key pictures, and is motion."""
+    rng = np.random.default_rng(11)
+
+    def person(x, y, arm):
+        s = SCENE.copy()
+        s[y:y + 60, x:x + 36] = 60                              # a body ...
+        s[y + 8:y + 20, x + 8:x + 28] = 200                     # ... a face ...
+        s[y + 24 + arm:y + 30 + arm, x + 36:x + 56] = 90        # ... an arm that moves
+        return s
+    scenes = [SCENE] * 5 + [person(300 + int(rng.integers(-12, 13)), 160 + int(rng.integers(-8, 9)),
+                                   int(rng.integers(0, 24))) for _ in range(300)]       # 10 min
+    new = counted(run(kp.KeyPictures(lambda *a: None), scenes))
+    last_minute = [i for i in new if i >= len(scenes) - 1 - 30]
+    assert len(last_minute) >= 20
+
+
+def test_a_cell_remembers_no_looks_where_the_environment_says_so(monkeypatch):
+    monkeypatch.setenv(api.LOOKS_ENV, "0")
+    assert kp.KeyPictures(lambda *a: None).looks is None
+    monkeypatch.setenv(api.LOOKS_ENV, "2")
+    assert kp.KeyPictures(lambda *a: None).looks.n == 2
+    monkeypatch.delenv(api.LOOKS_ENV)
+    assert kp.KeyPictures(lambda *a: None).looks.n == api.PICTURE_LOOKS
+
+
+def test_an_event_s_region_is_one_cell_wider_on_every_side_and_clipped_to_the_picture():
+    cw, ch = 1 / kp.GX, 1 / kp.GY
+    assert kp.pad_region((5 * cw, 3 * ch, cw, ch)) == pytest.approx((4 * cw, 2 * ch, 3 * cw, 3 * ch))
+    assert kp.pad_region((0.0, 0.0, cw, 2 * ch)) == pytest.approx((0.0, 0.0, 2 * cw, 3 * ch))
+    assert kp.pad_region((15 * cw, 8 * ch, cw, ch)) == pytest.approx((14 * cw, 7 * ch, 2 * cw, 2 * ch))
+    assert kp.pad_region(None) is None
+    k = kp.KeyPictures(lambda *a: None)
+    cells, region = run(k, [SCENE] * 5 + [with_block(SCENE, 400)])[-1]
+    assert inside(region, 400 - W / kp.GX, 180 - H / kp.GY, BLOCK + 2 * W / kp.GX, BLOCK + 2 * H / kp.GY)
