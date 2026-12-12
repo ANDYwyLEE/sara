@@ -920,6 +920,17 @@ def window_title(name):
     return f"Nova - {name}" if name else "Nova"
 
 
+def config_dir():
+    """Nova's configuration folder of this user, where its window settings are too (settings_dir, which asks Qt;
+    the launcher and the server do not load Qt): ~/.config/nova on Linux and macOS (XDG_CONFIG_HOME),
+    %APPDATA%\\nova on Windows.  nova serve's token and nova keep's rules live here."""
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser(os.path.join("~", ".config"))
+    return os.path.join(base, "nova")
+
+
 def settings_dir():
     """Where Nova keeps its per-window files: the folder Qt gives user settings (~/.config/nova on Linux
     and macOS, %APPDATA%\\nova on Windows); None without PySide6."""

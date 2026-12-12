@@ -104,6 +104,14 @@ def test_every_command_over_http_answers_what_the_command_line_answers(world):
                     got = world.get(path, form=b"" if method == "POST" else None)
                 asked += 1
                 body = lines(got)
+                values, bad = api.parse_cli(cmd, words)
+                if cmd == "keep" and not bad and serve.sets_rule(values):
+                    # a rule is set on the computer itself: over HTTP the same request is refused, and deletes nothing
+                    assert got["status"] == 403 and [r["error"] for r in body] == ["forbidden"], request
+                    assert body[0]["hint"].startswith("GET /v1/keep?"), body
+                    assert ("dry=1" in body[0]["hint"]) == (not values.get("none")), body   # (a read for --none)
+                    assert api.check_reply(cmd, body[0], http=True) == []
+                    continue
                 assert masked(cmd, body) == [as_over_http(cmd, r) for r in cli], request
                 for r in body:
                     assert api.check_reply(cmd, r, searched=" --wait" not in line, http=True) == [], (request, r)
@@ -206,7 +214,8 @@ def _valid(value, schema, doc, where="body"):
     return problems
 
 
-CONTEXT = {"clip": {"from": "from=-20s", "width": "from=-20s&as=keys", "speed": "from=-20s&as=keys",
+CONTEXT = {"keep": {"yes": "days=30"},
+           "clip": {"from": "from=-20s", "width": "from=-20s&as=keys", "speed": "from=-20s&as=keys",
                     "fps": "from=-20s&as=video", "to": "from=-30m"},
            "look": {"to": "from=-30m", "tiles": "from=-60s"},
            "events": {"to": "from=-30m"}, "samples": {"to": "from=-30m"}, "note": {"to": "from=-30m"}}
@@ -299,6 +308,35 @@ def test_the_openapi_document_is_what_the_server_takes_and_answers(world):
 
 
 # ---------------------------------------------------------------- safe by default
+
+def test_keep_only_reads_over_http_and_the_server_enforces_rules_of_cameras_that_do_not_run(world, tmp_path):
+    """A request that would set a rule (days, gb, none, yes) is `forbidden` and changes nothing; `dry=1` reads what
+    it would delete.  The server's hourly run (serve.keep_rules) enforces a rule of a camera that does not run."""
+    import keep
+    drive = os.path.join(world.folder, "videos", "drive")
+    with world.serving():                       # (the world's clock and its own settings folder, while it serves)
+        before, rules = sorted(os.listdir(drive)), keep.read_rules()
+        for q in ("camera=drive&days=1", "camera=drive&gb=1", "camera=drive&none=1", "camera=drive&days=1&yes=1",
+                  "days=1&yes=true"):
+            got = world.get("/v1/keep?" + q)
+            assert got["status"] == 403 and lines(got)[0]["error"] == "forbidden", q
+        got = world.get("/v1/keep?camera=drive&days=1&dry=1")
+        r = lines(got)[0]
+        assert got["status"] == 200 and r["step"] == "dry" and r["recordings_deleted"]["files"] > 0
+        assert sorted(os.listdir(drive)) == before and keep.read_rules() == rules
+        # the hourly run itself, as nova serve starts it, every 50 ms here
+        keep.write_rules(world.ini, {"drive": {"days": 30, "gb": None}})
+        server = type("S", (), {"stopping": threading.Event()})()
+        th = threading.Thread(target=serve.keep_rules, args=(server, world.ini, 0.05), daemon=True)
+        th.start()
+        deadline = REAL_TIME() + 10
+        while len(os.listdir(drive)) > 30 and REAL_TIME() < deadline:
+            threading.Event().wait(0.05)
+        server.stopping.set()
+        th.join(5)
+        keep.write_rules(world.ini, {"drive": None})
+    assert len(os.listdir(drive)) == 30                             # the 30 days before its newest file
+
 
 def test_a_request_without_the_server_s_token_is_refused_and_the_token_is_never_logged(world, tmp_path):
     from api_world import TOKEN

@@ -269,6 +269,7 @@ class Activity:
         # on disk
         self.folder = folder
         self._days = int(_env_float("NOVA_EVENTS_DAYS", DAYS, 1))
+        self.rule_days = None           # a `nova keep` rule's days: its keeper (keep.py) removes the old files then
         self._cleaned = None            # the day old files were last removed on
         self._write_failed = False
         if folder:
@@ -541,7 +542,8 @@ class Activity:
             return
         if self._cleaned != day:
             self._cleaned = day
-            remove_old(self.folder, self._days, t)
+            if self.rule_days is None:
+                remove_old(self.folder, self._days, t)
 
     # ------------------------------------------------------------------ whoever asks
     def samples(self, start=None, end=None):
@@ -815,10 +817,11 @@ def _finite(text):
     return v
 
 
-def make_note(kind, by, start, end, now, region=None, text=None, data=None):
+def make_note(kind, by, start, end, now, region=None, text=None, data=None, days=None):
     """The record of a note -> (record, None), or (None, why not: a sentence).  start/end: its stretch (seconds
-    since 1970; the same for a moment).  `data`: a JSON object as text, or None."""
-    days = int(_env_float("NOVA_EVENTS_DAYS", DAYS, 1))
+    since 1970; the same for a moment).  `data`: a JSON object as text, or None.  `days`: the event files' days
+    (a `nova keep` rule's; else NOVA_EVENTS_DAYS)."""
+    days = days or int(_env_float("NOVA_EVENTS_DAYS", DAYS, 1))
     if not isinstance(kind, str) or not NOTE_KIND.match(kind):
         return None, f"a note's kind is one word of lower-case letters a-z, digits and _, beginning with a letter, " \
                      f"32 characters at most, not {str(kind)[:40]!r}"

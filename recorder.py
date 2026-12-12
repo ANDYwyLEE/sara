@@ -581,6 +581,9 @@ class AVRecorder(Player):
                           f"it keeps its name, the next segment is written next to it")
             return False
         logging.info(f"[AVRecorder] saved: {dst}" + (f" ({frames} frames)" if frames is not None else ""))
+        keeper = getattr(self, "keeper", None)
+        if keeper is not None:
+            keeper.poke()                   # a `nova keep` rule is enforced now, on its own thread (keep.py)
         return True
 
     def _retry_unsaved(self):

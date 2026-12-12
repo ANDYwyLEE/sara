@@ -1,5 +1,5 @@
 """The contract of the commands a program or an AI agent uses: `nova cameras`, `nova events`, `nova samples`,
-`nova look`, `nova clip`, `nova stream` and `nova note`.  One table, and everything that reads it is made from it: the
+`nova look`, `nova clip`, `nova stream`, `nova note` and `nova keep`.  One table, and everything that reads it is made from it: the
 launcher's parsing of these commands (and the HTTP server's reading of a query: the same function), `nova api` (the manual,
 docs/agents.md), `nova api COMMAND` and `nova COMMAND --help`, `nova api --json` (the table itself) and
 `nova api --openapi`.  Nothing about these commands is written a second time by hand: a new option, reply
@@ -174,8 +174,12 @@ ERRORS = {
                              "token."),
     "not_found": (2, 404, "Over HTTP: no such path, or a file the server no longer keeps (stills an hour, clips a "
                           "day)."),
-    "forbidden": (2, 403, "Over HTTP: the server takes no notes; its owner allows them by starting it with "
-                          "`nova serve --notes`."),
+    "forbidden": (2, 403, "Over HTTP: the server takes no notes (its owner allows them by starting it with "
+                          "`nova serve --notes`), or the request would set a `keep` rule, which is set on the "
+                          "computer itself."),
+    "refused": (1, 409, "Nova will not delete this camera's files: its folder is shared with another camera's (the "
+                        "same folder, or one inside the other), or is a folder such as the home folder; the message "
+                        "says which. Its owner gives the camera a folder of its own in cameras.ini."),
 }
 HTTP_ONLY = ("unauthorized", "not_found", "forbidden")     # codes of the server alone: a command line never gets them
 HTTP_ERRORS = ("unauthorized", "not_found", "busy", "failed")   # any request over HTTP can get these
@@ -356,8 +360,13 @@ RECORDED_FIELDS = [F("from", "moment", "When the oldest recording's first pictur
                                      "seconds ago."),
                    F("seconds", "number", "From `from` to `to`, gaps and all."),
                    F("bytes", "integer", "The files' size."), F("files", "integer", "How many files.")]
+STORED_FIELDS = [F("from", "moment", "The oldest moment the files hold (a recording's first minute, a day file's "
+                                    "midnight)."),
+                 F("to", "moment", "When the newest of them was last written to."),
+                 F("bytes", "integer", "Their size."), F("files", "integer", "How many files.")]
 SOURCE = F("source", "string", "memory or files (the recordings): where the pictures came from.")
-OBJECTS = {"moment": MOMENT, "held": HELD_FIELDS, "recorded": RECORDED_FIELDS, "event": EVENT, "sample": SAMPLE}
+OBJECTS = {"moment": MOMENT, "held": HELD_FIELDS, "recorded": RECORDED_FIELDS, "event": EVENT, "sample": SAMPLE,
+           "stored": STORED_FIELDS}
 
 
 # ---------------------------------------------------------------------- the five commands
@@ -711,9 +720,86 @@ COMMANDS = {
             ("yard --kind cat --by assistant --at -5m --json", "A camera that writes no event files."),
         ],
     },
+    "keep": {
+        "summary": "How long recordings and event files stay: what each camera's files hold (from, to, bytes) and "
+                   "its rule, which deletes older ones; it sets the rule. The one command that deletes, and only "
+                   "after a confirmation.",
+        "http": ("GET", "/keep"),
+        "params": [
+            ID_MANY.but(meaning="Camera ids; without one, every camera (a rule given is set for each)."),
+            P("days", "int", "Keep this many days of recordings and event files; older ones are deleted, now and "
+                             "from then on. A week is 7, a month 30, three months 90, a year 365.", low=1, high=3650),
+            P("gb", "float", "Keep at most this many gigabytes (2^30 bytes, as Nova counts them everywhere) of "
+                             "recordings; the oldest go first.", low=1, high=100000),
+            P("none", "flag", "Take the rule away: nothing more is deleted (event files: 30 days, as without one)."),
+            P("yes", "flag", "Set a rule that deletes files now. Without it such a call sets and deletes nothing "
+                             "and says what would go."),
+            P("dry", "flag", "Say what the rule (this call's, else the one set) would delete now; set and delete "
+                             "nothing."),
+            JSON,
+        ],
+        "rules": [("one_of", "none", "days"), ("one_of", "none", "gb"), ("one_of", "yes", "dry"),
+                  ("needs_any", "yes", "days", "gb")],
+        "reply": "One line per camera.",
+        "fields": [
+            OK, CAMERA,
+            F("step", "string", "read: nothing was asked to change. set: the rule is set (or taken away), and what "
+                                "it deleted now is in the two fields `..._deleted`. confirm: NOTHING is set or "
+                                "deleted: the rule would delete what those two fields say, and `hint` is the call "
+                                "that does it. dry: nothing is set or deleted (`--dry`)."),
+            F("days", "integer", "The rule's days: this call's (with step confirm or dry: not set yet), else the one "
+                                 "in force; null: none by days.", null=True),
+            F("gb", "number", "The rule's gigabytes, the same way; null: none.", null=True),
+            F("recorded", "recorded", "What its recordings hold now (after this call); null without any.", null=True),
+            F("event_files", "stored", "What its event files hold now: `{\"from\", \"to\", \"bytes\", "
+                                       "\"files\"}`; null without any.", null=True),
+            F("recordings_deleted", "stored", "Recordings the rule deleted now (step set) or would delete (confirm, "
+                                              "dry), in the same form; null with step read or where there are "
+                                              "none.", null=True),
+            F("event_files_deleted", "stored", "Event files, the same way.", null=True),
+            F("refused", "string", "Why Nova will not delete this camera's files (`refused` above): its rule is not "
+                                   "enforced; null where nothing is in the way.", null=True),
+            F("hint", "string", "With step confirm: the same call with `--yes`; null otherwise.", null=True),
+            NOTES,
+        ],
+        "errors": ["unknown_camera", "bad_parameter", "refused", "failed", "forbidden"],
+        "notes": [
+            "**A rule**: `--days N` deletes recordings and event files whose last moment is more than N days old, "
+            "counted back from the camera's newest file of that kind, or from now where that is earlier (a camera "
+            "that stopped recording keeps its last N days; a clock set forward deletes nothing more). `--gb N` "
+            "deletes the oldest recordings while they take more than N GB (a GB is 2^30 bytes, as in every text "
+            "line of Nova). Both together: a file goes when it is past either. Without a rule recordings stay for "
+            "ever and event files 30 days (removed by the running camera: event files of a camera that has not run "
+            "can be older).",
+            "**A person's words**: \"keep three months\" is `--days 90` (a week 7, a month 30, a year 365), \"keep "
+            "500 GB\" `--gb 500`; without an id for every camera, with ids for those. \"How far back can I see, and "
+            "how much disk is that?\": `nova keep --json` (`recorded`, `event_files`).",
+            "**Confirm first**: a call whose rule would delete files now sets nothing and deletes nothing: `step` is "
+            "confirm, `recordings_deleted` and `event_files_deleted` say what would go, and `hint` is the same call "
+            "with `--yes`. Tell your person what would go and run the hint only after their yes; a yes given with "
+            "the request (\"then do it\") counts when what would go is what they asked for, else ask. A rule that "
+            "deletes nothing now is set at once. With several cameras nothing is set while one of them would lose "
+            "a file. The `--yes` call counts again (a file may have aged past the line meanwhile) and says what "
+            "went.",
+            "**Who deletes, when**: Nova itself, with no scheduler: each running camera when it finishes a "
+            "recording file and every hour, `nova serve` every hour for cameras that do not run, and `nova keep "
+            "--yes`; never a read. When nothing of Nova runs nothing is deleted; the next start does it. Each "
+            "deleted file is a line in the camera's log and in `keep.log` beside the rules.",
+            "**Never deleted**: the file being written, a file written to in the last hour, a file whose name is not "
+            "one the recorder gives (snapshots, clips written with `-o`, anything put there by hand), anything in "
+            "a sub-folder or behind a link; nothing of a camera whose folder is shared with another camera's or is "
+            "a folder such as the home folder (`refused`). A camera whose process saw the clock step waits a day.",
+            "Over HTTP `keep` only reads (`dry` too); a rule is set on the computer itself: a request that would "
+            "set one is `forbidden`.",
+        ],
+        "examples": [("drive --json", "What a camera's files hold, and its rule (none yet)."),
+                     ("drive --days 90 --json", "Its person said \"keep three months\": nothing is set or deleted "
+                                                "yet, the reply says what would go."),
+                     ("drive --days 90 --yes", "After their yes (for a person).")],
+    },
 }
 
-ORDER = ("cameras", "events", "samples", "look", "clip", "stream", "note")
+ORDER = ("cameras", "events", "samples", "look", "clip", "stream", "note", "keep")
 
 
 # ---------------------------------------------------------------------- reading a request
@@ -743,6 +829,8 @@ def rule_text(cmd, rule):
         return f"{f(names[0])} takes one camera id."
     if kind == "only_as":
         return f"{f(names[0])} is for " + " and ".join(f"`--as {v}`" for v in names[1:]) + "."
+    if kind == "needs_any":
+        return f"{f(names[0])} needs " + " or ".join(f(n) for n in names[1:]) + "."
     raise ValueError(kind)
 
 
@@ -885,6 +973,8 @@ def parse(cmd, pairs, now=None, door="cli"):
             broken = a is not None and len(ids) != 1
         elif kind == "only_as":
             broken = a is not None and given.get("as", param(cmd, "as").default) not in names[1:]
+        elif kind == "needs_any":
+            broken = a is not None and all(given.get(n) is None for n in names[1:])
         if broken:
             return None, _bad(cmd, rule_text(cmd, rule))
     values = Values(given)
@@ -1235,8 +1325,9 @@ INTRO = """\
 Nova shows, records and remembers IP cameras on this computer. Each running camera keeps its last minutes of video
 in memory and writes down, as it happens, what moved, what was loud and when its connection went. Five commands
 read that (`cameras`, `events`, `samples`, `look`, `clip`), `stream` reads the video live, and `note` writes: it
-adds a finding of yours to a camera's event record, where `events` gives it back. None starts, stops or changes a
-camera:
+adds a finding of yours to a camera's event record, where `events` gives it back. `keep` says how long recordings
+and event files stay and sets that rule: the one command that deletes (old files, by the rule, after a
+confirmation). None starts, stops or changes a camera:
 
 | command | what it gives |
 |---|---|
@@ -1294,7 +1385,8 @@ LIMITS = """\
 - One clip at a time per camera; a clip is one connection or one recording's file, 15 min at most; only a copy of
   the recordings has sound.
 - These commands never start, stop or change a camera, and no reply carries a camera's address or password. `note`
-  only adds a record: it cannot change or remove one, Nova's or a note.
+  only adds a record: it cannot change or remove one, Nova's or a note. Only a `keep` rule removes anything: whole
+  files older than it, confirmed first.
 - `stream` is live from memory on: it begins at most as far back as memory holds, four at a time per camera, video
   alone; not yet on Windows.
 - Files Nova writes without `-o`/`--dir` are removed by it: stills after an hour, clips after a day.
@@ -1313,6 +1405,7 @@ owner gave (`http://127.0.0.1:{port}` on the computer itself) and `$TOKEN` the t
 
 - Every request has the header `Authorization: Bearer $TOKEN`. Every one is a GET but `note`, a POST, which the
   server takes only where its owner started it with `nova serve --notes` (otherwise `forbidden`, HTTP 403).
+  `keep` only reads over HTTP: a rule is set on the computer itself.
 - A query parameter is the option's name without its dashes (`from=-10m&width=640`), a flag `follow=1`, several
   cameras `camera=gate&camera=yard`; options marked (command line alone) are refused. Quote the URL for the shell;
   a space in a WHEN is `%20`. A POST takes the same names as form fields (`curl --data-urlencode "text=..."`).
@@ -1400,6 +1493,8 @@ HTTP_EXAMPLES = [
     ("/v1/cameras/gate/note", "A note, from a detector on another machine (`nova note gate --kind plate ...`).", "",
      [("kind", "plate"), ("by", "detector"), ("at", "1797062352.04"), ("region", "0.41,0.55,0.12,0.06"),
       ("text", "AB-123-CD"), ("data", '{"confidence": 0.94, "direction": "in"}')]),
+    ("/v1/keep?camera=drive&days=90&dry=1", "What a rule of 90 days would delete (without `dry` it would set one: "
+                                             "`forbidden` over HTTP).", ""),
     ("/v1/cameras/gate/stream?from=-10s", "The stream: the video itself (here the camera was stopped after ten "
                                           "seconds of it); its first line came in the header `X-Nova-Reply`.",
      "-o gate.mkv"),
@@ -1594,7 +1689,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                      '"2026-12-12 07:59:58.0"}], "columns": 2, '
                                                                      '"source_width": 640, "source_height": 360, '
                                                                      '"region": "0,0,1,1", "age_seconds": 2.0, '
-                                                                     '"decoded": 4, "ms": 12, "notes": []}\n',
+                                                                     '"decoded": 4, "ms": 11, "notes": []}\n',
                                                            'type': 'application/x-ndjson'},
  'GET /v1/cameras/gate/stream?from=-10s': {'status': 200, 'stdout': '', 'type': 'video/x-matroska'},
  'GET /v1/cameras/yard/clip?from=02:13:20&to=02:13:26': {'status': 404,
@@ -1642,6 +1737,19 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                  '/v1/events?camera=gate&wait=1"}\n',
                                        'type': 'application/x-ndjson'},
  'GET /v1/files/gate-20261212-080000-000.jpg': {'status': 200, 'stdout': '', 'type': 'image/jpeg'},
+ 'GET /v1/keep?camera=drive&days=90&dry=1': {'status': 200,
+                                             'stdout': '{"ok": true, "camera": "drive", "step": "dry", "days": 90, '
+                                                       '"gb": null, "recorded": {"from": {"t": 1781481600.0, '
+                                                       '"time": "2026-06-15 00:00:00.0"}, "to": {"t": '
+                                                       '1797033600.0, "time": "2026-12-12 00:00:00.0"}, "seconds": '
+                                                       '15552000.0, "bytes": 342000000000, "files": 180}, '
+                                                       '"event_files": null, "recordings_deleted": {"from": {"t": '
+                                                       '1781481600.0, "time": "2026-06-15 00:00:00.0"}, "to": '
+                                                       '{"t": 1789257600.0, "time": "2026-09-13 00:00:00.0"}, '
+                                                       '"bytes": 171000000000, "files": 90}, '
+                                                       '"event_files_deleted": null, "refused": null, "hint": '
+                                                       'null, "notes": []}\n',
+                                             'type': 'application/x-ndjson'},
  'POST /v1/cameras/gate/note': {'status': 200,
                                 'stdout': '{"ok": true, "camera": "gate", "note": {"kind": "plate", "t": '
                                           '1797062352.04, "time": "2026-12-12 07:59:12.0", "from": {"t": '
@@ -1657,7 +1765,9 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                        '02:12  (Front gate)\n'
                        'yard   running  640x360 h264 10 fps + aac  memory 07:58:00.0 to 07:59:59.9 (0:01:59, 240 '
                        'kB)\n'
-                       'porch  not running\n'},
+                       'porch  not running\n'
+                       'drive  not running  recordings 2026-06-15 00:00 to 2026-12-12 00:00 (180 files, 318.5 '
+                       'GB)\n'},
  'cameras --json': {'exit': 0,
                     'stdout': '{"ok": true, "camera": "gate", "name": "Front gate", "running": true, "playing": '
                               'true, "width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", '
@@ -1677,7 +1787,13 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                               '{"ok": true, "camera": "porch", "name": "porch", "running": false, "playing": null, '
                               '"width": null, "height": null, "fps": null, "video_codec": null, "audio_codec": '
                               'null, "held": null, "recorded": null, "events_on_disk": false, "events_since": '
-                              'null, "overlay": null}\n'},
+                              'null, "overlay": null}\n'
+                              '{"ok": true, "camera": "drive", "name": "drive", "running": false, "playing": null, '
+                              '"width": null, "height": null, "fps": null, "video_codec": null, "audio_codec": '
+                              'null, "held": null, "recorded": {"from": {"t": 1781481600.0, "time": "2026-06-15 '
+                              '00:00:00.0"}, "to": {"t": 1797033600.0, "time": "2026-12-12 00:00:00.0"}, '
+                              '"seconds": 15552000.0, "bytes": 342000000000, "files": 180}, "events_on_disk": '
+                              'false, "events_since": null, "overlay": null}\n'},
  'clip gate --from -60s --as keys --json': {'exit': 0,
                                             'stdout': '{"ok": true, "camera": "gate", "path": '
                                                       '"/home/me/.cache/nova/clips/gate-20261212-080000-000-keys.mp4", '
@@ -1734,6 +1850,27 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                   '"2026-12-12 07:19:41.9"}, "seconds": 2.0, "more": false, "notes": [], '
                                   '"base_dbfs": -50.1, "peak_dbfs": -20.3, "sound_frames": 50}], "found": 1, '
                                   '"notes": [], "hint": null}\n'},
+ 'keep drive --days 90 --json': {'exit': 0,
+                                 'stdout': '{"ok": true, "camera": "drive", "step": "confirm", "days": 90, "gb": '
+                                           'null, "recorded": {"from": {"t": 1781481600.0, "time": "2026-06-15 '
+                                           '00:00:00.0"}, "to": {"t": 1797033600.0, "time": "2026-12-12 '
+                                           '00:00:00.0"}, "seconds": 15552000.0, "bytes": 342000000000, "files": '
+                                           '180}, "event_files": null, "recordings_deleted": {"from": {"t": '
+                                           '1781481600.0, "time": "2026-06-15 00:00:00.0"}, "to": {"t": '
+                                           '1789257600.0, "time": "2026-09-13 00:00:00.0"}, "bytes": 171000000000, '
+                                           '"files": 90}, "event_files_deleted": null, "refused": null, "hint": '
+                                           '"nova keep drive --days 90 --yes", "notes": []}\n'},
+ 'keep drive --days 90 --yes': {'exit': 0,
+                                'stdout': 'drive  keeps 90 days (set now): deleted recordings 2026-06-15 00:00 to '
+                                          '2026-09-13 00:00 (90 files, 159.3 GB)  recordings 2026-09-13 00:00 to '
+                                          '2026-12-12 00:00 (90 files, 159.3 GB)\n'},
+ 'keep drive --json': {'exit': 0,
+                       'stdout': '{"ok": true, "camera": "drive", "step": "read", "days": null, "gb": null, '
+                                 '"recorded": {"from": {"t": 1781481600.0, "time": "2026-06-15 00:00:00.0"}, "to": '
+                                 '{"t": 1797033600.0, "time": "2026-12-12 00:00:00.0"}, "seconds": 15552000.0, '
+                                 '"bytes": 342000000000, "files": 180}, "event_files": null, "recordings_deleted": '
+                                 'null, "event_files_deleted": null, "refused": null, "hint": null, "notes": '
+                                 '[]}\n'},
  'look gate --from -60s --tiles 4 --width 640 --json': {'exit': 0,
                                                         'stdout': '{"ok": true, "camera": "gate", "path": '
                                                                   '"/run/user/1000/nova/look/gate-20261212-080000-000.jpg", '
@@ -1746,7 +1883,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                   '1797062398.04, "time": "2026-12-12 '
                                                                   '07:59:58.0"}], "columns": 2, "source_width": '
                                                                   '640, "source_height": 360, "region": "0,0,1,1", '
-                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 9, '
+                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 8, '
                                                                   '"notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -1754,7 +1891,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                 '"bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, '
                                 '"time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, '
                                 '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, '
-                                '"ms": 7, "notes": []}\n'},
+                                '"ms": 8, "notes": []}\n'},
  'look porch --json': {'exit': 1,
                        'stdout': '{"ok": false, "camera": "porch", "error": "not_running", "message": "porch is '
                                  'not running (its owner starts it).", "hint": "nova cameras"}\n'},

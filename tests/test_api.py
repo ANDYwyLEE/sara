@@ -1,5 +1,5 @@
-"""api.py: the one table of `nova cameras`, `nova events`, `nova samples`, `nova look`, `nova clip`, `nova stream`
-and `nova note`, and that
+"""api.py: the one table of `nova cameras`, `nova events`, `nova samples`, `nova look`, `nova clip`, `nova stream`,
+`nova note` and `nova keep`, and that
 everything an agent reads agrees with it: the parsing, the replies, the examples, docs/agents.md, the speed."""
 import ast
 import glob
@@ -17,7 +17,7 @@ import api
 import cams
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FIVE = ("cameras", "events", "samples", "look", "clip", "stream", "note")   # (the five that read, stream, note)
+FIVE = ("cameras", "events", "samples", "look", "clip", "stream", "note", "keep")  # (the five that read, and the rest)
 
 
 @pytest.fixture(autouse=True)
@@ -44,7 +44,7 @@ def test_the_five_commands_read_no_option_outside_the_table():
     have: the launcher's code of these commands names no option, it asks api.parse_cli."""
     tree = ast.parse(open(os.path.join(ROOT, "cams.py"), encoding="utf-8").read())
     funcs = {"cmd_cameras", "cmd_events", "cmd_samples", "cmd_look", "cmd_clip", "cmd_stream", "cmd_note",
-             "api_command", "look_request", "clip_request"}
+             "cmd_keep", "keep_hint", "api_command", "look_request", "clip_request"}
     found = []
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name in funcs:
@@ -79,6 +79,8 @@ def test_every_option_of_the_table_is_taken_and_any_other_refused():
             if cmd == "note":
                 words += [x for n, x in (("kind", ["--kind", "fox"]), ("by", ["--by", "me"])) if p.name != n
                           for x in x] + (["--from", "-1m"] if p.name == "to" else [])
+            if cmd == "keep" and p.name == "yes":
+                words += ["--days", "30"]
             values, bad = api.parse_cli(cmd, words, now)
             assert bad is None, (cmd, words, bad)
             assert values[p.name] is not None and values["camera"] == ["gate"]
@@ -109,7 +111,9 @@ def test_a_query_string_is_read_by_the_same_rules_as_a_command_line():
                "AB-123-CD", "--data", "{}"]),
              ("note", "gate", "kind=motion&by=x", ["--kind", "motion", "--by", "x"]),
              ("note", "gate", "kind=fox,cat&by=x", ["--kind", "fox,cat", "--by", "x"]),
-             ("samples", "gate", "from=noon", ["--from", "noon"])]
+             ("samples", "gate", "from=noon", ["--from", "noon"]),
+             ("keep", None, "camera=gate&days=90&dry=1", ["gate", "--days", "90", "--dry"]),
+             ("keep", None, "gb=0.5", ["--gb", "0.5"])]
     for cmd, cid, query, words in cases:
         q = api.parse_query(cmd, query, cid, now)
         c = api.parse_cli(cmd, ([cid] if cid else []) + words, now)
@@ -130,7 +134,9 @@ def test_the_rules_between_options_are_kept_and_said_in_the_manual_s_words():
                              ("look", ["a", "b", "-o", "x.jpg"], ("one_camera", "o")),
                              ("clip", ["gate", "--from", "-1m", "--width", "320"], ("only_as", "width", "keys", "video")),
                              ("clip", ["gate", "--from", "-1m", "--as", "keys", "--fps", "5"], ("only_as", "fps", "video")),
-                             ("events", ["--wait", "5", "--follow"], ("one_of", "wait", "follow"))):
+                             ("events", ["--wait", "5", "--follow"], ("one_of", "wait", "follow")),
+                             ("keep", ["--yes"], ("needs_any", "yes", "days", "gb")),
+                             ("keep", ["--days", "3", "--none"], ("one_of", "none", "days"))):
         values, bad = api.parse_cli(cmd, words, now)
         assert bad["message"] == api.rule_text(cmd, rule).replace("`", "`"), (cmd, words)
     for words, word in ((["--at", "noon"], "not a moment"), (["--tiles", "1", "--from", "-9"], "from 2 to 36"),
@@ -185,6 +191,8 @@ ERROR_CASES = {
              "note gate --kind fox --by me --text " + "x" * 201, "note yard --kind fox --by me",
              "note porch --kind fox --by me", "note gate --kind fox --by me --busy",
              "note gate --kind fox --by me --failed"],
+    "keep": ["keep nobody", "keep --days 0", "keep gate --gb 0.5", "keep door --days 30", "keep gate --yes",
+             "keep gate --days 365 --failed"],
 }
 SUCCESS_CASES = {
     "cameras": ["cameras", "cameras gate porch"],
@@ -195,6 +203,8 @@ SUCCESS_CASES = {
     "stream": ["stream gate > x.mkv", "stream yard --from -30s > x.mkv", "stream gate --from 01:00 > x.mkv"],
     "note": ["note gate --kind fox --by me", "note gate --kind plate --by detector --at -30s --region 0.1,0.2,0.3,0.4 "
              "--text AB-123-CD --data {}", "note gate --kind fox --by me --from 02:13 --to 02:14"],
+    "keep": ["keep", "keep gate drive", "keep drive --days 90", "keep drive --gb 100 --dry", "keep gate --days 365",
+             "keep gate yard --none", "keep drive --days 120 --yes", "keep drive"],
 }
 
 
@@ -208,14 +218,16 @@ def _run(world, line):
     """`line --json` in the world; --failed and --busy are this test's: the camera fails or is making a clip (or
     has all the streams it gives)."""
     import activity
+    import keep
     import relay
     gate = world.servers["gate"].core.vid_worker.recent
     failing, busy = " --failed" in line, " --busy" in line
     line = line.replace(" --failed", "").replace(" --busy", "")
-    saved = gate.look, gate.clip, relay.header, activity._rate_ok, activity.append_line
+    saved = gate.look, gate.clip, relay.header, activity._rate_ok, activity.append_line, keep.write_rules
     if failing:
         gate.look = gate.clip = relay.header = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("the disk caught fire"))
         activity.append_line = lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left on device"))
+        keep.write_rules = lambda *a, **k: (_ for _ in ()).throw(OSError(30, "Read-only file system"))
     if busy:
         gate._clipping.acquire()
         gate.relay.readers += [relay._Reader(gate.relay, None, 1.0) for _ in range(relay.READERS)]
@@ -223,7 +235,7 @@ def _run(world, line):
     try:
         return world.run(with_json(line))
     finally:
-        gate.look, gate.clip, relay.header, activity._rate_ok, activity.append_line = saved
+        gate.look, gate.clip, relay.header, activity._rate_ok, activity.append_line, keep.write_rules = saved
         if busy:
             gate._clipping.release()
             gate.relay.readers.clear()
@@ -386,7 +398,7 @@ def test_docs_agents_md_is_what_nova_api_prints():
     r = subprocess.run([sys.executable, os.path.join(ROOT, "docs", "gen_api.py"), "--check"], capture_output=True,
                        text=True)
     assert r.returncode == 0, r.stderr
-    assert len(page.splitlines()) < 760                     # read whole by a model that starts from nothing
+    assert len(page.splitlines()) < 820                     # read whole by a model that starts from nothing
 
 
 def test_the_user_guide_points_to_the_contract_and_lists_no_reply_fields_of_its_own():

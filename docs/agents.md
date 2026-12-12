@@ -5,8 +5,9 @@ API version 1. This page is printed by `nova api` and is the exact contract of t
 Nova shows, records and remembers IP cameras on this computer. Each running camera keeps its last minutes of video
 in memory and writes down, as it happens, what moved, what was loud and when its connection went. Five commands
 read that (`cameras`, `events`, `samples`, `look`, `clip`), `stream` reads the video live, and `note` writes: it
-adds a finding of yours to a camera's event record, where `events` gives it back. None starts, stops or changes a
-camera:
+adds a finding of yours to a camera's event record, where `events` gives it back. `keep` says how long recordings
+and event files stay and sets that rule: the one command that deletes (old files, by the rule, after a
+confirmation). None starts, stops or changes a camera:
 
 | command | what it gives |
 |---|---|
@@ -17,6 +18,7 @@ camera:
 | `nova clip` | Video as MP4: a stretch of memory or of the recordings as it is, or made small to be read. |
 | `nova stream` | The camera's video live, its packets as they came, as a Matroska stream on standard output: for a program with its own decoder that watches every picture. |
 | `nova note` | Writes a finding into a camera's event record: a plate a detector read, what an agent saw. |
+| `nova keep` | How long recordings and event files stay: what each camera's files hold (from, to, bytes) and its rule, which deletes older ones; it sets the rule. |
 
 Nova records what happened and serves it. What a picture shows (a person, a fox, the light) is for the caller to
 judge: Nova's own rule only measures sizes and levels; a caller that has judged can leave its finding as a note.
@@ -63,7 +65,8 @@ With `--json` every line a command prints is one JSON object (more lines come wh
 | `failed` | 1 | 500 | Something went wrong inside Nova; the message says what, the camera's log says more. |
 | `unauthorized` |  | 401 | Over HTTP: the request has no header `Authorization: Bearer TOKEN` with the server's token. |
 | `not_found` |  | 404 | Over HTTP: no such path, or a file the server no longer keeps (stills an hour, clips a day). |
-| `forbidden` |  | 403 | Over HTTP: the server takes no notes; its owner allows them by starting it with `nova serve --notes`. |
+| `forbidden` |  | 403 | Over HTTP: the server takes no notes (its owner allows them by starting it with `nova serve --notes`), or the request would set a `keep` rule, which is set on the computer itself. |
+| `refused` | 1 | 409 | Nova will not delete this camera's files: its folder is shared with another camera's (the same folder, or one inside the other), or is a folder such as the home folder; the message says which. Its owner gives the camera a folder of its own in cameras.ini. |
 
 The exit code is 0 when every reply is ok, 2 when the request itself is wrong, else 1. Every reply goes to standard output. Over HTTP the status says the same (below).
 
@@ -190,6 +193,7 @@ $ nova cameras --json
 {"ok": true, "camera": "gate", "name": "Front gate", "running": true, "playing": true, "width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", "audio_codec": null, "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 07:58:00.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 119.9, "bytes": 245340}, "recorded": {"from": {"t": 1797041520.04, "time": "2026-12-12 02:12:00.0"}, "to": {"t": 1797041700.04, "time": "2026-12-12 02:15:00.0"}, "seconds": 180.0, "bytes": 388762, "files": 1}, "events_on_disk": true, "events_since": {"t": 1797041520.0, "time": "2026-12-12 02:12:00.0"}, "overlay": null}
 {"ok": true, "camera": "yard", "name": "yard", "running": true, "playing": true, "width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", "audio_codec": "aac", "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 07:58:00.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 119.9, "bytes": 245340}, "recorded": null, "events_on_disk": false, "events_since": null, "overlay": null}
 {"ok": true, "camera": "porch", "name": "porch", "running": false, "playing": null, "width": null, "height": null, "fps": null, "video_codec": null, "audio_codec": null, "held": null, "recorded": null, "events_on_disk": false, "events_since": null, "overlay": null}
+{"ok": true, "camera": "drive", "name": "drive", "running": false, "playing": null, "width": null, "height": null, "fps": null, "video_codec": null, "audio_codec": null, "held": null, "recorded": {"from": {"t": 1781481600.0, "time": "2026-06-15 00:00:00.0"}, "to": {"t": 1797033600.0, "time": "2026-12-12 00:00:00.0"}, "seconds": 15552000.0, "bytes": 342000000000, "files": 180}, "events_on_disk": false, "events_since": null, "overlay": null}
 ```
 
 The same for a person.
@@ -199,6 +203,7 @@ $ nova cameras
 gate   running  640x360 h264 10 fps  memory 07:58:00.0 to 07:59:59.9 (0:01:59, 240 kB)  recordings 2026-12-12 02:12 to 02:15 (1 files, 1 MB)  events on disk since 2026-12-12 02:12  (Front gate)
 yard   running  640x360 h264 10 fps + aac  memory 07:58:00.0 to 07:59:59.9 (0:01:59, 240 kB)
 porch  not running
+drive  not running  recordings 2026-06-15 00:00 to 2026-12-12 00:00 (180 files, 318.5 GB)
 ```
 
 ## nova events
@@ -369,14 +374,14 @@ A still of now.
 
 ```
 $ nova look gate --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 7, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 8, "notes": []}
 ```
 
 A sheet of the last minute.
 
 ```
 $ nova look gate --from -60s --tiles 4 --width 640 --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 9, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 8, "notes": []}
 ```
 
 A camera that does not run.
@@ -563,6 +568,73 @@ $ nova note yard --kind cat --by assistant --at -5m --json
 (exit 1)
 ```
 
+## nova keep
+
+How long recordings and event files stay: what each camera's files hold (from, to, bytes) and its rule, which deletes older ones; it sets the rule. The one command that deletes, and only after a confirmation.
+
+```
+nova keep [ID ...] [--days DAYS] [--gb GB] [--none] [--yes] [--dry] [--json]
+```
+
+Over HTTP: `GET /v1/keep`, the options as query parameters.
+
+| option | values | default | meaning |
+|---|---|---|---|
+| ID ... | ids |  | Camera ids; without one, every camera (a rule given is set for each). |
+| `--days` | 1 to 3650 |  | Keep this many days of recordings and event files; older ones are deleted, now and from then on. A week is 7, a month 30, three months 90, a year 365. |
+| `--gb` | 1 to 100000 |  | Keep at most this many gigabytes (2^30 bytes, as Nova counts them everywhere) of recordings; the oldest go first. |
+| `--none` |  |  | Take the rule away: nothing more is deleted (event files: 30 days, as without one). |
+| `--yes` |  |  | Set a rule that deletes files now. Without it such a call sets and deletes nothing and says what would go. |
+| `--dry` |  |  | Say what the rule (this call's, else the one set) would delete now; set and delete nothing. |
+| `--json` |  |  | One JSON object a line, as the reply tables say; without it short lines for a person. (command line alone) |
+
+Give `--none` or `--days`, not both. Give `--none` or `--gb`, not both. Give `--yes` or `--dry`, not both. `--yes` needs `--days` or `--gb`.
+
+**Reply.** One line per camera. Besides `ok` and `camera`:
+
+| field | type | meaning |
+|---|---|---|
+| `step` | string | read: nothing was asked to change. set: the rule is set (or taken away), and what it deleted now is in the two fields `..._deleted`. confirm: NOTHING is set or deleted: the rule would delete what those two fields say, and `hint` is the call that does it. dry: nothing is set or deleted (`--dry`). |
+| `days` | integer or null | The rule's days: this call's (with step confirm or dry: not set yet), else the one in force; null: none by days. |
+| `gb` | number or null | The rule's gigabytes, the same way; null: none. |
+| `recorded` | recorded or null | What its recordings hold now (after this call); null without any. |
+| `event_files` | stored or null | What its event files hold now: `{"from", "to", "bytes", "files"}`; null without any. |
+| `recordings_deleted` | stored or null | Recordings the rule deleted now (step set) or would delete (confirm, dry), in the same form; null with step read or where there are none. |
+| `event_files_deleted` | stored or null | Event files, the same way. |
+| `refused` | string or null | Why Nova will not delete this camera's files (`refused` above): its rule is not enforced; null where nothing is in the way. |
+| `hint` | string or null | With step confirm: the same call with `--yes`; null otherwise. |
+| `notes` | list of string | What was done in place of what was asked for, and why; usually empty. |
+
+**Errors:** `unknown_camera`, `bad_parameter`, `refused`, `failed`, `forbidden`.
+
+- **A rule**: `--days N` deletes recordings and event files whose last moment is more than N days old, counted back from the camera's newest file of that kind, or from now where that is earlier (a camera that stopped recording keeps its last N days; a clock set forward deletes nothing more). `--gb N` deletes the oldest recordings while they take more than N GB (a GB is 2^30 bytes, as in every text line of Nova). Both together: a file goes when it is past either. Without a rule recordings stay for ever and event files 30 days (removed by the running camera: event files of a camera that has not run can be older).
+- **A person's words**: "keep three months" is `--days 90` (a week 7, a month 30, a year 365), "keep 500 GB" `--gb 500`; without an id for every camera, with ids for those. "How far back can I see, and how much disk is that?": `nova keep --json` (`recorded`, `event_files`).
+- **Confirm first**: a call whose rule would delete files now sets nothing and deletes nothing: `step` is confirm, `recordings_deleted` and `event_files_deleted` say what would go, and `hint` is the same call with `--yes`. Tell your person what would go and run the hint only after their yes; a yes given with the request ("then do it") counts when what would go is what they asked for, else ask. A rule that deletes nothing now is set at once. With several cameras nothing is set while one of them would lose a file. The `--yes` call counts again (a file may have aged past the line meanwhile) and says what went.
+- **Who deletes, when**: Nova itself, with no scheduler: each running camera when it finishes a recording file and every hour, `nova serve` every hour for cameras that do not run, and `nova keep --yes`; never a read. When nothing of Nova runs nothing is deleted; the next start does it. Each deleted file is a line in the camera's log and in `keep.log` beside the rules.
+- **Never deleted**: the file being written, a file written to in the last hour, a file whose name is not one the recorder gives (snapshots, clips written with `-o`, anything put there by hand), anything in a sub-folder or behind a link; nothing of a camera whose folder is shared with another camera's or is a folder such as the home folder (`refused`). A camera whose process saw the clock step waits a day.
+- Over HTTP `keep` only reads (`dry` too); a rule is set on the computer itself: a request that would set one is `forbidden`.
+
+What a camera's files hold, and its rule (none yet).
+
+```
+$ nova keep drive --json
+{"ok": true, "camera": "drive", "step": "read", "days": null, "gb": null, "recorded": {"from": {"t": 1781481600.0, "time": "2026-06-15 00:00:00.0"}, "to": {"t": 1797033600.0, "time": "2026-12-12 00:00:00.0"}, "seconds": 15552000.0, "bytes": 342000000000, "files": 180}, "event_files": null, "recordings_deleted": null, "event_files_deleted": null, "refused": null, "hint": null, "notes": []}
+```
+
+Its person said "keep three months": nothing is set or deleted yet, the reply says what would go.
+
+```
+$ nova keep drive --days 90 --json
+{"ok": true, "camera": "drive", "step": "confirm", "days": 90, "gb": null, "recorded": {"from": {"t": 1781481600.0, "time": "2026-06-15 00:00:00.0"}, "to": {"t": 1797033600.0, "time": "2026-12-12 00:00:00.0"}, "seconds": 15552000.0, "bytes": 342000000000, "files": 180}, "event_files": null, "recordings_deleted": {"from": {"t": 1781481600.0, "time": "2026-06-15 00:00:00.0"}, "to": {"t": 1789257600.0, "time": "2026-09-13 00:00:00.0"}, "bytes": 171000000000, "files": 90}, "event_files_deleted": null, "refused": null, "hint": "nova keep drive --days 90 --yes", "notes": []}
+```
+
+After their yes (for a person).
+
+```
+$ nova keep drive --days 90 --yes
+drive  keeps 90 days (set now): deleted recordings 2026-06-15 00:00 to 2026-09-13 00:00 (90 files, 159.3 GB)  recordings 2026-09-13 00:00 to 2026-12-12 00:00 (90 files, 159.3 GB)
+```
+
 ## Reading a stream
 
 A program reads `nova stream` as it would read a camera, here with PyAV (FFmpeg for Python); `t` is when each
@@ -610,6 +682,7 @@ owner gave (`http://127.0.0.1:8600` on the computer itself) and `$TOKEN` the tok
 | `GET /v1/cameras/{camera}/clip` | `nova clip` |
 | `GET /v1/cameras/{camera}/stream` | `nova stream` |
 | `POST /v1/cameras/{camera}/note` | `nova note` |
+| `GET /v1/keep` | `nova keep` |
 | `GET /v1/files/NAME` | the JPEG or MP4 a reply's `url` names |
 | `GET /v1` | `nova api --json`: the table this page is made from |
 | `GET /v1/manual` | this page |
@@ -617,6 +690,7 @@ owner gave (`http://127.0.0.1:8600` on the computer itself) and `$TOKEN` the tok
 
 - Every request has the header `Authorization: Bearer $TOKEN`. Every one is a GET but `note`, a POST, which the
   server takes only where its owner started it with `nova serve --notes` (otherwise `forbidden`, HTTP 403).
+  `keep` only reads over HTTP: a rule is set on the computer itself.
 - A query parameter is the option's name without its dashes (`from=-10m&width=640`), a flag `follow=1`, several
   cameras `camera=gate&camera=yard`; options marked (command line alone) are refused. Quote the URL for the shell;
   a space in a WHEN is `%20`. A POST takes the same names as form fields (`curl --data-urlencode "text=..."`).
@@ -644,7 +718,7 @@ A sheet of the last minute: its `url` is the JPEG.
 
 ```
 $ curl -s -H "Authorization: Bearer $TOKEN" "$NOVA/v1/cameras/gate/look?from=-60s&tiles=4&width=640"
-{"ok": true, "camera": "gate", "url": "/v1/files/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 12, "notes": []}
+{"ok": true, "camera": "gate", "url": "/v1/files/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 11, "notes": []}
 ```
 
 The JPEG itself, with the same token.
@@ -683,6 +757,13 @@ $ curl -s -H "Authorization: Bearer $TOKEN" "$NOVA/v1/cameras/gate/note" \
 {"ok": true, "camera": "gate", "note": {"kind": "plate", "t": 1797062352.04, "time": "2026-12-12 07:59:12.0", "from": {"t": 1797062352.04, "time": "2026-12-12 07:59:12.0"}, "to": {"t": 1797062352.04, "time": "2026-12-12 07:59:12.0"}, "region": "0.41,0.55,0.12,0.06", "text": "AB-123-CD", "data": {"confidence": 0.94, "direction": "in"}, "by": "detector", "written": {"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}}}
 ```
 
+What a rule of 90 days would delete (without `dry` it would set one: `forbidden` over HTTP).
+
+```
+$ curl -s -H "Authorization: Bearer $TOKEN" "$NOVA/v1/keep?camera=drive&days=90&dry=1"
+{"ok": true, "camera": "drive", "step": "dry", "days": 90, "gb": null, "recorded": {"from": {"t": 1781481600.0, "time": "2026-06-15 00:00:00.0"}, "to": {"t": 1797033600.0, "time": "2026-12-12 00:00:00.0"}, "seconds": 15552000.0, "bytes": 342000000000, "files": 180}, "event_files": null, "recordings_deleted": {"from": {"t": 1781481600.0, "time": "2026-06-15 00:00:00.0"}, "to": {"t": 1789257600.0, "time": "2026-09-13 00:00:00.0"}, "bytes": 171000000000, "files": 90}, "event_files_deleted": null, "refused": null, "hint": null, "notes": []}
+```
+
 The stream: the video itself (here the camera was stopped after ten seconds of it); its first line came in the header `X-Nova-Reply`.
 
 ```
@@ -707,7 +788,8 @@ $ curl -s "$NOVA/v1/cameras"
 - One clip at a time per camera; a clip is one connection or one recording's file, 15 min at most; only a copy of
   the recordings has sound.
 - These commands never start, stop or change a camera, and no reply carries a camera's address or password. `note`
-  only adds a record: it cannot change or remove one, Nova's or a note.
+  only adds a record: it cannot change or remove one, Nova's or a note. Only a `keep` rule removes anything: whole
+  files older than it, confirmed first.
 - `stream` is live from memory on: it begins at most as far back as memory holds, four at a time per camera, video
   alone; not yet on Windows.
 - Files Nova writes without `-o`/`--dir` are removed by it: stills after an hour, clips after a day.

@@ -22,6 +22,7 @@ import stat
 import shutil
 import subprocess
 import configparser
+import errno
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INI = os.path.join(HERE, "cameras.ini")
@@ -1234,6 +1235,9 @@ def live_state(st):
     if act:
         counts = " ".join(f"{k} {act.get(k, 0)}" for k in ("motion", "sound", "lost"))
         parts.append(f"events of the last hour: {counts}" + (" (on disk)" if act.get("dir") else ""))
+    rule = st.get("keep") or {}
+    if rule.get("days") is not None or rule.get("gb") is not None:
+        parts.append(_rule_text(rule) + (f" (refused: {rule['refused']})" if rule.get("refused") else ""))
     kp = st.get("key_pictures")
     if kp and (kp.get("compared") or kp.get("skipped")):
         parts.append(f"key pictures compared {kp['compared']}" + (f", skipped {kp['skipped']}" if kp.get("skipped") else ""))
@@ -2186,9 +2190,10 @@ def note_line(cid, reply):
     return "written: " + event_line(cid, len(cid), reply["note"]).strip()
 
 
-def cmd_note(values, defaults, env, cams, as_json):
+def cmd_note(values, defaults, env, cams, as_json, config=None):
     import api
     import activity
+    import keep
     cid = values["camera"][0]
     cam = next(c for c in cams if c.id == cid)
     entry = _running().get(cid)
@@ -2206,8 +2211,9 @@ def cmd_note(values, defaults, env, cams, as_json):
         start, end = values["from"], values["to"] if values["to"] is not None else now
     else:
         start = end = now
+    rule = keep.rule_of(config, cid) if config else None          # (a rule by days keeps the event files)
     rec, why = activity.make_note(values["kind"], values["by"], start, end, now, region=values["region"],
-                                  text=values["text"], data=values["data"])
+                                  text=values["text"], data=values["data"], days=(rule or {}).get("days"))
     if rec is None:
         reply = api.failure("bad_parameter", why[0].upper() + why[1:] + ".", cid, hint="nova api note")
     else:
@@ -2223,8 +2229,207 @@ def cmd_note(values, defaults, env, cams, as_json):
     return api.exit_code([reply])
 
 
+# ------------------------------------------------------------------ nova keep
+
+def keep_folders(cam, defaults, st=None):
+    """{"recording folder": path, "events folder": path or None} of a camera, absolute, there or not yet: what the
+    running camera says it uses, else what nova.py makes of its options in cameras.ini (recordings_folder,
+    events_folder).  What `nova keep` and its rule act on (keep.py)."""
+    from activity import folder_name
+    rec = (st or {}).get("recordings")
+    if not rec:
+        tokens = camera_args(cam, defaults)
+        base = option_value(tokens, "--recording-dir") or option_value(tokens, "--output-dir") or "videos"
+        rec = os.path.join(HERE, base, folder_name(cam.name))         # (HERE: where cameras run)
+    ev = events_folder(cam, defaults, st)
+    return {"recording folder": os.path.abspath(rec), "events folder": os.path.abspath(ev) if ev else None}
+
+
+def _stored_text(what, s):
+    if not s:
+        return ""
+    a, b = s["from"]["time"][:16], s["to"]["time"][:16]
+    return f"{what} {a} to {b[11:] if a[:10] == b[:10] else b} ({s['files']} files, {_bytes_text(s['bytes'])})"
+
+
+def _bytes_text(n):
+    """As `nova cameras` says it (gigabytes and megabytes of 2^30 and 2^20 bytes, keep.GB)."""
+    return f"{n / 1073741824:.1f} GB" if n >= 1073741824 else f"{n / 1048576:.1f} MB" if n >= 1048576 else \
+        f"{max(1, round(n / 1024))} kB"
+
+
+def _rule_text(r):
+    parts = ([f"{r['days']} days"] if r.get("days") is not None else []) + \
+            ([f"at most {r['gb']:g} GB"] if r.get("gb") is not None else [])
+    return "keeps " + ", ".join(parts) if parts else "no rule (recordings stay, event files 30 days)"
+
+
+def keep_line(cid, w, r):
+    """What `nova keep` prints for a person."""
+    gone = ", ".join(x for x in (_stored_text("recordings", r.get("recordings_deleted")),
+                                 _stored_text("event files", r.get("event_files_deleted"))) if x)
+    step = r["step"]
+    rule = _rule_text(r)
+    head = f"{cid:<{w}}  " + (f"a rule of {rule[6:]}" if step in ("confirm", "dry") and rule.startswith("keeps ")
+                              else rule)
+    if step == "confirm":
+        out = f"{head}: would delete {gone or 'nothing here'}. Nothing is set or deleted yet; to do it: {r['hint']}"
+    elif step == "dry":
+        out = f"{head}: would delete {gone or 'nothing now'} (--dry: nothing set or deleted)"
+    else:
+        out = head + (f" (set now): deleted {gone}" if step == "set" and gone else " (set now)" if step == "set" else "")
+        held = "  ".join(x for x in (_stored_text("recordings", r.get("recorded")),
+                                     _stored_text("event files", r.get("event_files"))) if x)
+        out += f"  {held}" if held else ""
+    if r.get("refused"):
+        out += f"  REFUSED: {r['refused']}"
+    return out + "".join(f"  ({n})" for n in r.get("notes") or [])
+
+
+def keep_hint(values):
+    """The same call with --yes (what a confirm's hint says)."""
+    import api
+    words = ["nova", "keep", *values["camera"]]
+    for name in ("days", "gb"):
+        if values[name] is not None:
+            words += [api.flag_text(api.param("keep", name)), f"{values[name]:g}"]
+    return " ".join(words + [api.flag_text(api.param("keep", "yes"))])
+
+
+def _event_files(folder):
+    """`event_files` of nova keep: what a camera's day files hold."""
+    import keep
+    items = keep.event_items(keep._real(folder))[0] if folder else []
+    s = keep.held(items)
+    since = events_since(folder) if items else None
+    if s and since is not None:
+        from api import moment
+        s["from"] = moment(max(since, s["from"]["t"]))
+    return s
+
+
+def cmd_keep(values, defaults, env, cams, as_json, config=None):
+    import api
+    import keep
+    import recordings
+    config = config or INI
+    chosen = [c for i in values["camera"] for c in cams if c.id == i] if values["camera"] else list(cams)
+    running = {k: v for k, v in _running().items() if launched_with(v, config)}   # (not one of another file)
+    states = _statuses({c.id: running[c.id] for c in cams if c.id in running})
+    folders = {c.id: keep_folders(c, defaults, states.get(c.id)) for c in cams}
+    setting = values["days"] is not None or values["gb"] is not None or bool(values["none"])
+    asked = None if values["none"] else {"days": values["days"], "gb": values["gb"]}
+    now = time.time()
+    w = max([len(c.id) for c in chosen] or [1])
+    lines = []
+    for cam in chosen:
+        f = folders[cam.id]
+        others = {k: v for k, v in folders.items() if k != cam.id}
+        why = keep.refusal(cam.id, f, others)
+        rule = (keep.valid(asked) if asked else None) if setting else keep.rule_of(config, cam.id)
+        if setting and why and not values["none"]:
+            lines.append(api.failure("refused", f"Nova will not delete {cam.id}'s files: {why}; no rule is set.",
+                                     cam.id, hint="nova keep"))
+            continue
+        todo = keep.plan(rule, f["recording folder"], f["events folder"], now) \
+            if rule and not why and (setting or values["dry"]) else []
+        lines.append({"camera": cam.id, "rule": rule, "why": why, "folders": f, "todo": todo, "others": others})
+    ok = [x for x in lines if "rule" in x]
+    confirm = setting and not values["yes"] and any(x["todo"] for x in ok)
+    step = "read" if not setting and not values["dry"] else "dry" if values["dry"] else \
+        "confirm" if confirm else "set"
+    if step == "set" and ok:
+        err = _write_rules(config, ok, asked, now)
+        if err is not None and err.errno == errno.ENOSPC and any(x["todo"] for x in ok):
+            for x in ok:                    # a full disk: the room first (the deletion was asked for), then the rule
+                if x["todo"]:
+                    x["todo"] = _deleted(config, x, now)
+            err = _write_rules(config, ok, asked, now)
+        if err is not None:
+            for i, x in enumerate(lines):
+                if "rule" in x:
+                    went = len(x["todo"]) if x.get("done") else 0
+                    lines[i] = api.failure("failed", f"the rule could not be written to {keep.rules_path()}: "
+                                                     f"{err.strerror or err}" + (f"; {went} files were deleted to "
+                                                     f"make room" if went else "; nothing was deleted") + ".",
+                                           x["camera"])
+            ok = []
+        for x in ok:
+            if x["todo"] and not x.get("done"):
+                x["todo"] = _deleted(config, x, now)
+    for n, x in enumerate(lines):
+        if "rule" not in x:
+            _put("keep", x, as_json)
+            continue
+        f, rule, todo = x["folders"], x["rule"], x["todo"]
+        recs = [i for i, _ in todo if i.kind == "recording"]
+        days = [i for i, _ in todo if i.kind == "events"]
+        notes = list(x.get("notes", []))
+        if rule and rule.get("days") is None:
+            notes.append("event files are kept 30 days (NOVA_EVENTS_DAYS) without a rule by days")
+        reply = {"ok": True, "camera": x["camera"], "step": step,
+                 "days": (rule or {}).get("days"), "gb": (rule or {}).get("gb"),
+                 "recorded": recordings.summary(recordings.index(f["recording folder"])),
+                 "event_files": _event_files(f["events folder"]),
+                 "recordings_deleted": keep.held(recs) if step != "read" else None,
+                 "event_files_deleted": keep.held(days) if step != "read" else None,
+                 "refused": x["why"], "hint": keep_hint(values) if step == "confirm" else None, "notes": notes}
+        _put("keep", reply, as_json, lambda r: keep_line(r["camera"], w, r))
+        lines[n] = reply
+    return api.exit_code(lines)
+
+
+def _write_rules(config, ok, asked, now):
+    """keep.write_rules for the cameras of a call -> None, or the OSError."""
+    import keep
+    try:
+        keep.write_rules(config, {x["camera"]: asked for x in ok}, now)
+    except OSError as e:
+        return e
+    return None
+
+
+def _deleted(config, x, now):
+    """Enforce a rule just set, for `nova keep --yes`: [(Item, why)] of what went (failures in the notes)."""
+    import keep
+    run = keep.enforce(config, x["camera"], x["folders"], x["others"], now=now, rule=x["rule"],
+                       who=f"nova keep: {x['camera']}")
+    x["done"] = True
+    if run.failed:
+        x.setdefault("notes", []).append(f"{len(run.failed)} files could not be deleted: {keep.LOG} says why")
+    if run.refused:
+        x["why"] = run.refused
+    gone = {id(i) for i in run.gone}
+    return [(i, w) for i, w in run.chosen if id(i) in gone]
+
+
+def keep_unattended(config, now=None, log=None):
+    """nova serve's hourly run: every rule of this cameras.ini whose camera does not enforce it itself (it does not
+    run, or runs a Nova before `nova keep`) -> {camera id: keep.Run}."""
+    import keep
+    try:
+        defaults, env, cams = load(config, quiet=True)
+    except SystemExit:
+        return {}                       # cameras.ini cannot be read: nothing is deleted (its owner sees why)
+    rules = keep.read_rules()["rules"].get(keep.config_key(config), {})
+    if not rules:
+        return {}
+    running = {k: v for k, v in _running().items() if launched_with(v, config)}   # (not one of another file)
+    states = _statuses({c.id: running[c.id] for c in cams if c.id in running})
+    folders = {c.id: keep_folders(c, defaults, states.get(c.id)) for c in cams}
+    out = {}
+    for cam in cams:
+        if cam.id not in rules or (states.get(cam.id) or {}).get("keep") is not None:
+            continue
+        out[cam.id] = keep.enforce(config, cam.id, folders[cam.id],
+                                   {k: v for k, v in folders.items() if k != cam.id}, now=now,
+                                   who=f"nova serve: {cam.id}", log=log)
+    return out
+
+
 API_COMMANDS = {"cameras": cmd_cameras, "events": cmd_events, "samples": cmd_samples, "look": cmd_look,
-                "clip": cmd_clip, "stream": cmd_stream, "note": cmd_note}
+                "clip": cmd_clip, "stream": cmd_stream, "note": cmd_note, "keep": cmd_keep}
+WITH_CONFIG = ("note", "keep")          # (they read the rules of this cameras.ini: keep.py)
 
 
 def api_command(cmd, tokens, config):
@@ -2253,7 +2458,8 @@ def answer(cmd, values, config, as_json=True):
                                                     f"{', '.join(c.id for c in cams) or 'none'}.", cid,
                                   hint="nova cameras"), as_json)
             return 2
-    return API_COMMANDS[cmd](values, defaults, env, cams, as_json)
+    extra = {"config": config} if cmd in WITH_CONFIG else {}
+    return API_COMMANDS[cmd](values, defaults, env, cams, as_json, **extra)
 
 
 def cmd_run(defaults, env, cams, args):

@@ -8,8 +8,11 @@ Three cameras on a clock that stands at 2026-12-12 08:00:00 UTC:
          on the night's motion (activity.write_note, as `nova note` writes it)
   yard   runs, keeps 2 min in memory, writes nothing to disk (its events come from its memory: a sound at 07:19:40)
   porch  is configured and does not run
+  drive  does not run and has recorded a file a day (1.9 GB each, sparse) from 2026-06-15 to 2026-12-11: what
+         `nova keep` is shown with
 and, with `extra=True`, two more for the errors: `door` runs and has had no picture yet, `lane` runs and does not
-answer.  The replies are the real code's: the launcher (cams.main) asks each camera's real control server
+answer; the two share a recording folder (lane's name is door's), which `nova keep` refuses.  The rules of
+`nova keep` live in the world's own settings folder.  The replies are the real code's: the launcher (cams.main) asks each camera's real control server
 (control.ControlServer.handle) over a stand-in for the socket that sends JSON there and back.  Every camera's
 cameras.ini line has a password and a stream key in it, which no reply may carry."""
 import contextlib
@@ -121,6 +124,23 @@ def _recording(folder, packets, start, seconds):
     return sub
 
 
+DRIVE_DAYS = 180                # drive's files: one a day, the last ending at midnight before NOW
+DRIVE_BYTES = 1_900_000_000
+
+
+def _days_recorded(folder):
+    """drive's recordings as the recorder names them, a day each, sparse (their size, no room on the disk)."""
+    from recordings import segment_stem
+    os.makedirs(folder, exist_ok=True)
+    midnight = NOW - 8 * 3600
+    for k in range(DRIVE_DAYS, 0, -1):
+        start = midnight - k * 86400
+        path = os.path.join(folder, segment_stem(start, start + 86400) + ".mp4")
+        with open(path, "wb") as f:
+            f.truncate(DRIVE_BYTES)
+        os.utime(path, (start + 86400, start + 86400))
+
+
 def at(h, m, s=0.0):
     """That time of the world's day (UTC)."""
     return NOW - 8 * 3600 + h * 3600 + m * 60 + s
@@ -183,15 +203,19 @@ class World:
         lines = ["[gate]", f"name = Front gate", f"url = rtsp://admin:{SECRET}@192.0.2.10:554/stream1",
                  f"opts = --recent 2m --events-dir {events} -r -e copy --recording-dir {videos}", "",
                  "[yard]", f"url = rtsp://admin:{SECRET}@192.0.2.11/live", "opts = --recent 2m", "",
-                 "[porch]", f"url = rtsp://admin:{SECRET}@192.0.2.12/live", f"opts = -t rtmp://192.0.2.99/{SECRET}", ""]
+                 "[porch]", f"url = rtsp://admin:{SECRET}@192.0.2.12/live", f"opts = -t rtmp://192.0.2.99/{SECRET}", "",
+                 "[drive]", f"url = rtsp://admin:{SECRET}@192.0.2.15/live", f"opts = -r --recording-dir {videos}", ""]
         if extra:
-            lines += ["[door]", f"url = rtsp://{SECRET}@192.0.2.13/", "", "[lane]", f"url = rtsp://{SECRET}@192.0.2.14/", ""]
+            lines += ["[door]", f"url = rtsp://{SECRET}@192.0.2.13/", f"opts = --recording-dir {videos}", "",
+                      "[lane]", "name = door", f"url = rtsp://{SECRET}@192.0.2.14/", f"opts = --recording-dir {videos}",
+                      ""]
         with open(self.ini, "w") as f:
             f.write("\n".join(lines))
         os.chmod(self.ini, 0o600)
         clock = lambda: NOW                                        # noqa: E731
         packets = _gop_packets()
         _recording(videos, packets, at(2, 12), 180)                               # 02:12 to 02:15
+        _days_recorded(os.path.join(videos, "drive"))
 
         gate = activity.Activity(os.path.join(events, "Front_gate"), clock=clock)
         t = _still(gate, at(2, 12), 80)
@@ -283,11 +307,12 @@ class World:
         import cams
         import relay
         saved = (cams.read_pids, cams.alive, cams.control, time.time, os.environ.get("TZ"),
-                 os.environ.get("XDG_RUNTIME_DIR"), os.environ.get("XDG_CACHE_HOME"))
+                 os.environ.get("XDG_RUNTIME_DIR"), os.environ.get("XDG_CACHE_HOME"), os.environ.get("XDG_CONFIG_HOME"))
         saved_stream, saved_wait = cams.control_stream, relay.WAIT_KEY_S
         cams.read_pids, cams.alive, cams.control = (lambda: dict(self.pids)), (lambda pid: True), self.control
         cams.control_stream, relay.WAIT_KEY_S = self.control_stream, 0.3      # (door has no key picture: not 10 s)
-        os.environ.update(XDG_RUNTIME_DIR=self.run_dir, XDG_CACHE_HOME=self.cache)
+        os.environ.update(XDG_RUNTIME_DIR=self.run_dir, XDG_CACHE_HOME=self.cache,
+                          XDG_CONFIG_HOME=os.path.join(self.folder, "config"))   # (nova keep's rules)
         os.makedirs(self.run_dir, mode=0o700, exist_ok=True)
         time.time = lambda: NOW
         try:
@@ -295,7 +320,7 @@ class World:
         finally:
             cams.read_pids, cams.alive, cams.control, time.time = saved[:4]
             cams.control_stream, relay.WAIT_KEY_S = saved_stream, saved_wait
-            for k, v in zip(("TZ", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME"), saved[4:]):
+            for k, v in zip(("TZ", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"), saved[4:]):
                 if k != "TZ":
                     if v is None:
                         os.environ.pop(k, None)

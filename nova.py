@@ -58,9 +58,9 @@ def own_taskbar_button():
 def expand_camera(argv):
     """`--camera ID [--config FILE]`, as the launcher starts a camera: its URL, name and options are
     read from cameras.ini here, so they never appear on the command line, which every local user can
-    read (ps). Returns (camera id or None, the arguments to parse)."""
+    read (ps). Returns (camera id or None, the arguments to parse, cameras.ini or None)."""
     if "--camera" not in argv:
-        return None, list(argv)
+        return None, list(argv), None
     import cams
     argv = list(argv)
 
@@ -79,7 +79,34 @@ def expand_camera(argv):
     cam = next((c for c in cameras if c.id == cid), None)
     if cam is None:
         sys.exit(f"--camera {cid}: no such camera in {config}")
-    return cid, cams.camera_args(cam, defaults) + argv
+    return cid, cams.camera_args(cam, defaults) + argv, config
+
+
+def start_keeper(config, camera_id, core):
+    """The camera's own enforcement of its `nova keep` rule, on a thread of its own: at its start, when the recorder
+    has finished a file, and every hour.  Its folders are the ones it really uses; the other cameras' are read from
+    cameras.ini at every run (a folder two cameras share is refused)."""
+    import cams
+    import keep
+    defaults, _, cameras = cams.load(config, quiet=True)
+    me = next(c for c in cameras if c.id == camera_id)
+    act = getattr(core.vid_worker, "activity", None)
+    folders = cams.keep_folders(me, defaults)
+    folders["recording folder"] = os.path.abspath(core.recorder._folder())
+    if act is not None and act.folder:
+        folders["events folder"] = os.path.abspath(act.folder)
+
+    def others():
+        try:
+            d, _, cs = cams.load(config, quiet=True)
+        except SystemExit:
+            return None                 # cameras.ini cannot be read now: this run deletes nothing
+        return {c.id: cams.keep_folders(c, d) for c in cs if c.id != camera_id}
+
+    keeper = keep.Keeper(config, camera_id, folders, others, activity=act)
+    core.keeper = core.recorder.keeper = keeper
+    keeper.start()
+    return keeper
 
 
 if __name__ == "__main__":
@@ -87,7 +114,7 @@ if __name__ == "__main__":
     if os.name != "nt":
         import cams
         os.umask(cams.umask())   # recordings, snapshots, logs, window settings: this user's only (NOVA_UMASK)
-    camera_id, argv = expand_camera(sys.argv[1:])
+    camera_id, argv, config = expand_camera(sys.argv[1:])
     parser = build_parser()
 
     args = parser.parse_args(argv)
@@ -250,6 +277,11 @@ if __name__ == "__main__":
     if nova is not None:
         app.aboutToQuit.connect(nova.cleanup)
 
+    # `nova keep`: a camera started from cameras.ini enforces its own rule (keep.py); one started by hand has none
+    keeper = None
+    if camera_id and config:
+        keeper = start_keeper(config, camera_id, core)
+
     control = None
     if args.control:
         from control import ControlServer
@@ -272,6 +304,8 @@ if __name__ == "__main__":
             except (ValueError, OSError): pass
 
     rt = app.exec()
+    if keeper is not None:
+        keeper.stop()
     if rt == 0 and getattr(nova, "gl_init_failed", False):
         rt = 1                                    # the window never worked: a launcher must see a failure
     if control is not None:

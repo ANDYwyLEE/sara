@@ -170,11 +170,4 @@ Size ≈ bitrate × time: 4 Mbit/s is about 1.8 GB per hour and 43 GB per day pe
 | `h264_mf` (Windows Media Foundation) | 2.1 Mbit/s: Nova asks for 0.1 bit per pixel and frame, the encoder has no default | |
 | `-e copy` ([no encoder](#recording-without-an-encoder)) | what the camera sends: 0.1 to 0.5 Mbit/s for these cameras, by the scene | 2 % without a window (nothing is decoded then) |
 
-So on an NVIDIA machine `--ffmpeg "-b:v 2M"` cuts the disk use to a sixth (on an AMD one to a quarter), and `libx264` wants `-preset veryfast` when many cameras record on the CPU. Nova does not delete old recordings. A daily cron job keeps a rolling window:
-
-```bash
-# keep 14 days
-0 3 * * * find /path/to/nova/videos -name '*.mp4' -mtime +14 -delete
-```
-
-On Windows, a scheduled task running `forfiles /P videos /S /M *.mp4 /D -14 /C "cmd /c del @path"` does the same.
+So on an NVIDIA machine `--ffmpeg "-b:v 2M"` cuts the disk use to a sixth (on an AMD one to a quarter), and `libx264` wants `-preset veryfast` when many cameras record on the CPU. How long recordings stay is a rule per camera that Nova enforces itself: `nova keep --days 14` (or `--gb 500`) asks first, showing what would go, and `nova keep --days 14 --yes` sets it ([User guide](user-guide.md#how-long-footage-stays-nova-keep)). Without a rule Nova deletes no recording.

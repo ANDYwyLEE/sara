@@ -50,6 +50,7 @@ cp cameras.example.ini cameras.ini && chmod 600 cameras.ini   # or by hand: one 
 ./nova look gate --from -30s            # a JPEG of the last 30 s in six stills, from the camera's memory (for you, a script, an AI agent)
 ./nova clip gate --from -5m --as keys   # those five minutes as a small video, one picture per key picture (--as copy: as the camera sent them)
 ./nova events --from 02:00              # what moved, sounded or dropped out since 02:00, with its times (--wait: be woken by the next)
+./nova keep --days 90                   # how long recordings stay: says what would go, deletes after --yes
 ./nova serve                            # the same five commands over HTTP for an agent on another machine (token, docs/agents.md)
 ./nova restart                          # stop and start again, each camera the way it was launched
 ./nova stop

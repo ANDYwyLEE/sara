@@ -1,5 +1,5 @@
-"""`nova serve`: the commands of api.py (`cameras`, `events`, `samples`, `look`, `clip`, `stream`, `note`) over HTTP,
-for an agent or a program on another machine.  The standard library alone (http.server), one thread per request: a clip that takes
+"""`nova serve`: the commands of api.py (`cameras`, `events`, `samples`, `look`, `clip`, `stream`, `note`, `keep`)
+over HTTP, for an agent or a program on another machine.  The standard library alone (http.server), one thread per request: a clip that takes
 seconds holds its own thread, the other requests and the cameras go on.
 
 Nothing about these commands is written here: a query is read by api.parse_query (the table's rules, the same
@@ -10,8 +10,10 @@ hint as the request that would work, the status of the error code, and the codes
 (`unauthorized`, `not_found`, `busy` when api.HTTP_AT_ONCE requests are being answered, `forbidden`).
 
 Writing is the owner's decision: `note` (POST) is refused with `forbidden` unless the server was started with
---notes.  Its fields come in the query or as a form in the body (read by the same api.parse_query); its content
-never reaches the server's log (a POST's line names its path alone).
+--notes, and a `keep` request that would set a rule is refused always (a rule is set on the computer itself).
+A note's fields come in the query or as a form in the body (read by the same api.parse_query); its content never
+reaches the server's log (a POST's line names its path alone).  The server enforces the keep rules of the cameras
+that do not run, every hour (keep.py; each deleted file is a line of its log).
 
 Safe by default: bound to 127.0.0.1 unless --bind says otherwise; a bearer token always, made at the first start
 and kept in a file only this user can read (its path is printed, the token never), compared in constant time;
@@ -51,7 +53,7 @@ BODY_BYTES = 16384              # a POST's body at most: a note is 4000 bytes, w
 USAGE = f"""\
 nova serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE] [--notes]
 
-Answers nova cameras, events, samples, look, clip and stream over HTTP for a program or an AI agent on another machine
+Answers nova cameras, events, samples, look, clip, stream, note and keep over HTTP for a program or an AI agent on another machine
 (docs/agents.md, "Over HTTP"; the same page is GET {api.HTTP_PREFIX}/manual). Runs in the foreground; Ctrl-C ends it.
 
   --bind ADDRESS   the address to listen on (default 127.0.0.1: this computer alone; 0.0.0.0 every network)
@@ -61,18 +63,15 @@ Answers nova cameras, events, samples, look, clip and stream over HTTP for a pro
   --notes          take notes too (POST .../note: nova note), which whoever has the token then writes into the
                    event files of the cameras that write them; without it the server only reads
 Every request needs the header "Authorization: Bearer TOKEN"; the token is made at the first start and kept in
-a file only you can read, whose path is printed at the start.
+a file only you can read, whose path is printed at the start. Every hour it enforces the `nova keep` rules of the
+cameras that do not run (a running camera enforces its own); a rule itself is set with nova keep, not over HTTP.
 """
 
 
 def config_dir():
-    """Nova's configuration folder of this user, where its window settings are too (util.settings_dir, which asks
-    Qt; the server does not load Qt): ~/.config/nova on Linux and macOS (XDG_CONFIG_HOME), %APPDATA%\\nova."""
-    if os.name == "nt":
-        base = os.environ.get("APPDATA") or os.path.expanduser("~")
-    else:
-        base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser(os.path.join("~", ".config"))
-    return os.path.join(base, "nova")
+    """Nova's configuration folder of this user (util.config_dir)."""
+    from util import config_dir as folder
+    return folder()
 
 
 def token_path():
@@ -314,6 +313,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         values, bad = api.parse_query(cmd, query, camera)
         if bad:
             return self.send_replies(cmd, [self.for_http(cmd, bad)])
+        if cmd == "keep" and sets_rule(values):
+            return self.send_replies(cmd, [self.for_http(cmd, api.failure(
+                "forbidden", "A keep rule is set on the computer itself, where its owner runs `nova keep`: over HTTP "
+                             "keep only reads; `dry=1` says what the rule would delete.", None,
+                hint=dry_hint(values)))])
         if cmd == "stream":
             return self.run_stream(values)
         follow = cmd == "events" and values.get("follow")
@@ -483,6 +487,44 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.server.log(f"{self.client_address[0]}  {printable(self.server.masked(format % args), 300)}")
 
 
+def sets_rule(values):
+    """Would this `keep` request set or take away a rule (which is done on the computer itself, not over HTTP)?"""
+    return not values.get("dry") and (values.get("days") is not None or values.get("gb") is not None
+                                      or bool(values.get("none")) or bool(values.get("yes")))
+
+
+def dry_hint(values):
+    """The `keep` request that only reads what the asked rule would delete (as a command line: for_http turns it
+    into the request)."""
+    words = ["nova", "keep", *values.get("camera", [])]
+    for name in ("days", "gb"):
+        if values.get(name) is not None:
+            words += [api.flag_text(api.param("keep", name)), f"{values[name]:g}"]
+    return " ".join(words + ([api.flag_text(api.param("keep", "dry"))] if len(words) > 2 + len(values.get("camera", []))
+                             else []))
+
+
+class _Log:
+    """A logger for keep.enforce that writes the server's lines."""
+    def info(self, text):
+        log_line(text)
+    warning = error = debug = info
+
+
+def keep_rules(server, config, every_s=None):
+    """The server's own part of `nova keep`: every hour the rules of the cameras that do not enforce theirs
+    themselves (cams.keep_unattended), on a thread of its own, until the server stops."""
+    import keep
+    every_s = keep.HOUR_S if every_s is None else every_s
+    wait = min(60.0, every_s)                   # the first a minute after the start, then every hour
+    while not server.stopping.wait(wait):
+        wait = every_s
+        try:
+            cams.keep_unattended(config, log=_Log())
+        except Exception as e:                  # never the server's end: said, and tried again in an hour
+            log_line(f"keep: {type(e).__name__}: {e}")
+
+
 def with_suppressed(fn):
     try:
         fn()
@@ -571,6 +613,8 @@ def main(tokens, config):
         print(f"  {note}", flush=True)
     print("  notes: " + ("taken (--notes): whoever has the token can write them into the cameras' event files" if notes
                          else "refused (it only reads; --notes takes them)"), flush=True)
+    threading.Thread(target=keep_rules, args=(server, config), name="keep", daemon=True).start()
+    print("  keep: the `nova keep` rules of cameras that do not run are enforced from here every hour", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

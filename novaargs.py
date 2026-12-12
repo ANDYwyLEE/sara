@@ -151,7 +151,7 @@ def build_parser():
         help="Write what happens at the camera to disk: numbers for every second (picture bytes, sound level) and "
              "motion, sound and connection events by Nova's simple rule, in events/NAME/ (under --output-dir), for "
              "`nova events` and `nova samples`. Without it the last hour is kept in memory. NOVA_EVENTS_DAYS (30) "
-             "days are kept."
+             "days are kept, or what the camera's `nova keep` rule by days says."
     )
     parser.add_argument(
         "--events-dir",
