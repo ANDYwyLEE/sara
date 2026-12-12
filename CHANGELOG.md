@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-12 — Licence: Apache 2.0
+
+From here on Nova is released under the Apache License, Version 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)); it was the BSD Zero Clause License up to and including v1.0, and those versions stay available under it. What changes for someone who passes Nova on: the licence and the notice go with the copy, and changed files say so. Contributors license their patents with their contributions, and the name is not licensed with the code. Why now: with the commands for programs and AI agents below, Nova is something others build on, and companies that do ask for these terms.
 
 ## 2026-12-12 — `nova look` and `nova clip` reach the recordings on disk
 

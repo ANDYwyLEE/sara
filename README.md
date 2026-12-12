@@ -10,7 +10,7 @@
 ![A live camera window with the control strip](docs/images/nova-window.jpg)
 *One window at 1:1, a live 1080p camera through the OpenGL path. The mouse is on the control strip at the top left: live stream (on), record (on), audio (on) and help; the thin orange line is the focus border (`-b`).*
 
-Python · PySide6 (Qt 6) · PyAV (FFmpeg) · PyOpenGL · PyAudio — Linux, Windows, macOS · 0BSD licence.
+Python · PySide6 (Qt 6) · PyAV (FFmpeg) · PyOpenGL · PyAudio — Linux, Windows, macOS · Apache-2.0 licence.
 
 ## Documentation
 
@@ -143,6 +143,8 @@ What Claude could not verify is said so in the documentation: Windows was run on
 
 ## License
 
-Nova is released under the [BSD Zero Clause License](LICENSE) (0BSD): use, copy, modify and redistribute it for any purpose, with or without attribution. © 2026 Andy (Wonyoung) Lee, ANDYwyLEE@gmail.com.
+Nova is released under the [Apache License, Version 2.0](LICENSE): use, copy, modify and redistribute it for any purpose, also commercially; a copy that is passed on keeps the licence and the [NOTICE](NOTICE) and says what was changed, contributors license their patents with their contributions, and the name Nova is not licensed with the code. © 2026 Andy (Wonyoung) Lee, ANDYwyLEE@gmail.com.
+
+Versions up to and including v1.0 were published under the BSD Zero Clause License (0BSD) and remain available under it.
 
 The licence covers Nova's own source. Its dependencies keep their own terms: PySide6/Qt (LGPL), PyAV, PyOpenGL, NumPy (BSD), PyAudio (MIT). The FFmpeg bundled in the PyPI `av` wheel is built with GPL components (libx264, libx265), so if you ever redistribute Nova *together with* that wheel as a packaged binary, the GPL applies to that bundle.
