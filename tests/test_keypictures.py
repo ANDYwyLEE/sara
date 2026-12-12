@@ -77,6 +77,43 @@ def test_a_block_is_found_while_the_light_changes_slowly():
     assert kp.active(cells) and inside(region, 400, 180)
 
 
+def date_drawn_into(scene):
+    """A dark scene with the camera's date drawn into it: a few pixels far brighter than everything else, and of
+    many levels (letters and scene mixed where the picture is made small), so that no band of them has 4 pixels."""
+    out = scene.copy()
+    for i in range(12):
+        out[20:30, 420 + 10 * i:430 + 10 * i] = 110 + 12 * i
+    return out
+
+
+@pytest.mark.parametrize("light", [1.0, 0.99, 0.97, 1.03, 0.9], ids=["none", "-1 %", "-3 %", "+3 %", "-10 %"])
+def test_a_few_bright_pixels_in_a_dark_picture_are_no_motion_while_the_light_changes(light):
+    """A gate camera at dusk, December 2026: the date the camera draws into its picture is brighter than all the
+    rest of a picture that grows dark, and the cells under it changed at one key picture in five.  The tone curve
+    knows nothing of levels that only a few pixels have; beyond its last level it goes on as it ended."""
+    dark = SCENE * 0.4                                  # levels up to 80
+    before, now = small(grain(date_drawn_into(dark), 2, 1)), small(grain(date_drawn_into(dark * light), 2, 2))
+    assert kp.compare(before, now)[0] == 0
+
+
+def test_a_few_dark_pixels_in_a_bright_picture_are_no_motion_while_the_light_changes():
+    bright = 150 + SCENE * 0.4
+
+    def drawn(scene):
+        out = scene.copy()
+        for i in range(12):
+            out[20:30, 420 + 10 * i:430 + 10 * i] = 8 + 10 * i
+        return out
+    before, now = small(grain(drawn(bright), 2, 1)), small(grain(drawn(bright * 0.97), 2, 2))
+    assert kp.compare(before, now)[0] == 0
+
+
+def test_a_bright_thing_is_found_in_a_dark_picture_whose_date_is_brighter_still():
+    dark = date_drawn_into(SCENE * 0.4)
+    cells, region = kp.compare(small(grain(dark, 2, 1)), small(grain(with_block(dark * 0.97, 400, v=200.0), 2, 2)))
+    assert kp.active(cells) and inside(region, 400, 180)
+
+
 def test_more_than_half_the_cells_changed_is_not_active():
     other = 255 - SCENE[::-1, ::-1] * 0.7 + 60 * np.sin(_yy / 7.0)      # the camera turned to something else
     cells, _ = kp.compare(small(SCENE), small(other))

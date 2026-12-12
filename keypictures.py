@@ -61,7 +61,8 @@ def small(frame):
 def _fit(prev, cur, use):
     """cur as a function of prev's brightness alone (the tone curve of a light, an exposure, a camera's switch to
     night, clipped where it clips), learned on the pixels where `use` is true: the median of cur over each band of
-    prev's levels, joined by straight lines -> the part of cur it does not explain."""
+    prev's levels, joined by straight lines, and beyond the first and the last of them parallel to no change at
+    all -> the part of cur it does not explain."""
     p, c = prev[use], cur[use]
     band = np.minimum((p * (BANDS / 256.0)).astype(np.int32), BANDS - 1)
     xs, ys = [], []
@@ -72,7 +73,15 @@ def _fit(prev, cur, use):
             ys.append(float(np.median(c[sel])))
     if not xs:
         return cur - prev
-    return cur - np.interp(prev, xs, ys)
+    fit = np.interp(prev, xs, ys)
+    # Beyond the curve's ends (levels that fewer than 4 pixels of a band have: the few bright pixels of a dark
+    # picture, the few dark ones of a bright one) the light did what it did at the end.  np.interp alone says
+    # "they all became the end's level": at a gate camera's dusk (December 2026) the camera's date, drawn white
+    # into a picture that grew dark, stood 14 to 30 levels off a curve that ended at level 106, and the cells
+    # under it changed in 164 of 828 key pictures where nothing but the light did; so, in 2.
+    fit = np.where(prev > xs[-1], prev + (ys[-1] - xs[-1]), fit)
+    fit = np.where(prev < xs[0], prev + (ys[0] - xs[0]), fit)
+    return cur - np.clip(fit, 0.0, 255.0)
 
 
 def changed(prev, cur, level=None):
