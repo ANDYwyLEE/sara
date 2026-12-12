@@ -4,7 +4,8 @@ Three cameras on a clock that stands at 2026-12-12 08:00:00 UTC:
   gate   runs, keeps 2 min in memory (H.264 640x360, 10 pictures a second, a key picture every 2 s), writes
          its events to disk and records (-e copy): last night something moved at 02:13:20 for 6 s, its connection
          went at 03:40:00 for 12 s, and at 07:59:10 something moved again; its recording of 02:12 to 02:15 was
-         made by the real recorder (recorder.AVRecorder), at the world's times
+         made by the real recorder (recorder.AVRecorder), at the world's times; at 07:30 an assistant left a note
+         on the night's motion (activity.write_note, as `nova note` writes it)
   yard   runs, keeps 2 min in memory, writes nothing to disk (its events come from its memory: a sound at 07:19:40)
   porch  is configured and does not run
 and, with `extra=True`, two more for the errors: `door` runs and has had no picture yet, `lane` runs and does not
@@ -190,6 +191,9 @@ class World:
         _still(gate, t + 12, 30, seed=4)
         t = _still(gate, at(7, 57), 130, seed=5)
         _still(gate, _moving(gate, t, 4), 46, seed=6)                             # 07:59:10 for 4 s
+        fox, _ = activity.make_note("animal", "assistant", at(2, 13, 20.04), at(2, 13, 25.94), at(7, 30),
+                                    region="0.06,0.64,0.8,0.17", text="fox, going to the back yard")
+        assert activity.write_note(gate.folder, fox) is None
         yard = activity.Activity(None, clock=clock)
         feed = []                                   # (time, what): pictures and sound in the order they came
         rnd = random.Random(7)
@@ -318,13 +322,13 @@ class World:
 
     # ------------------------------------------------------------------ the same over HTTP (nova serve)
     @contextlib.contextmanager
-    def serving(self, tls=None):
+    def serving(self, tls=None, notes=False):
         """A real `nova serve` (serve.Server) on a free port of 127.0.0.1 in front of the world, while the block
-        runs; `self.address` its address."""
+        runs; `self.address` its address.  `notes`: started with --notes."""
         import threading
         import serve
         with self.patched():
-            server = serve.Server(("127.0.0.1", 0), self.ini, TOKEN, tls=tls)
+            server = serve.Server(("127.0.0.1", 0), self.ini, TOKEN, tls=tls, notes=notes)
             th = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
             th.start()
             self.address = f"{'https' if tls else 'http'}://127.0.0.1:{server.server_address[1]}"
@@ -335,12 +339,19 @@ class World:
                 server.stop()
                 th.join(5)
 
-    def get(self, path, token=None, auth=True, timeout=30, context=None):
+    def get(self, path, token=None, auth=True, timeout=30, context=None, form=None, method=None, headers=None):
         """GET path from the world's server -> {"status", "type", "headers", "body": bytes, "stdout": the body as
-        text with the world's folders masked (none for a file)}."""
+        text with the world's folders masked (none for a file)}.  `form`: [(name, value)], POSTed as a form (bytes:
+        the body as it is)."""
         import urllib.error
+        import urllib.parse
         import urllib.request
-        req = urllib.request.Request(self.address + path)
+        data = None
+        if form is not None:
+            data = form if isinstance(form, bytes) else urllib.parse.urlencode(form).encode()
+        req = urllib.request.Request(self.address + path, data=data, method=method)
+        for k, v in (headers or {}).items():
+            req.add_header(k, v)
         if auth:
             req.add_header("Authorization", f"Bearer {token or TOKEN}")
         try:
@@ -352,9 +363,9 @@ class World:
         text = "" if kind.startswith(("image/", "video/")) else self.masked(body.decode("utf-8"))
         return {"status": status, "type": kind, "headers": headers, "body": body, "stdout": text}
 
-    def example(self, path, how):
+    def example(self, path, how, form=None):
         """An example of api.HTTP_EXAMPLES run against the world's server: what the manual stores."""
-        got = self.get(path, auth=how != "no token")
+        got = self.get(path, auth=how != "no token", form=form)
         return {"status": got["status"], "type": got["type"], "stdout": got["stdout"]}
 
 

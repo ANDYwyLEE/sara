@@ -12,6 +12,8 @@ on:
       - requirements-dev.txt
       - cams.py
       - control.py
+      - activity.py               # the event files: notes and the camera's records appended together (the Windows lock)
+      - serve.py
       - nova.bat
       - .github/workflows/cross-platform.yml
 

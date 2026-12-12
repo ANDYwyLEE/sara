@@ -400,8 +400,9 @@ def test_the_control_channel_s_request():
     rows = activity.answer(a, {"cmd": "samples", "from": T0 + 10, "to": T0 + 19})["samples"]
     assert [r["t"] for r in rows] == list(range(int(T0) + 10, int(T0) + 20)) and rows[0]["pictures"] == 10
     assert not activity.answer(a, {"cmd": "events", "from": "noon"})["ok"]
-    fox = activity.answer(a, {"cmd": "events", "kinds": ["fox"]})
-    assert fox["error"] == "bad_parameter" and "kinds are some of" in fox["message"]
+    assert activity.answer(a, {"cmd": "events", "kinds": ["fox"]}) == {"ok": True, "events": []}   # (a note's kind)
+    fox = activity.answer(a, {"cmd": "events", "kinds": ["Fox!"]})
+    assert fox["error"] == "bad_parameter" and "kinds are words" in fox["message"]
 
 
 def test_a_picture_costs_little_time():

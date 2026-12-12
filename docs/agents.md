@@ -1,10 +1,11 @@
 # Nova for programs and AI agents
 
-API version 1. This page is printed by `nova api` and is the exact contract of these commands; `nova api COMMAND` (the same as `nova COMMAND --help`) prints one command's part, `nova api --json` the table it is made from. An agent on another machine asks the same over HTTP: each command line below is a GET request there ("Over HTTP" near the end, and this page is `GET /v1/manual`).
+API version 1. This page is printed by `nova api` and is the exact contract of these commands; `nova api COMMAND` (the same as `nova COMMAND --help`) prints one command's part, `nova api --json` the table it is made from. An agent on another machine asks the same over HTTP: each command line below is a request there ("Over HTTP" near the end, and this page is `GET /v1/manual`).
 
 Nova shows, records and remembers IP cameras on this computer. Each running camera keeps its last minutes of video
-in memory and writes down, as it happens, what moved, what was loud and when its connection went. These commands
-ask about that, and `stream` hands a program the video itself as it comes; they only read, they never change a
+in memory and writes down, as it happens, what moved, what was loud and when its connection went. Five commands
+read that (`cameras`, `events`, `samples`, `look`, `clip`), `stream` reads the video live, and `note` writes: it
+adds a finding of yours to a camera's event record, where `events` gives it back. None starts, stops or changes a
 camera:
 
 | command | what it gives |
@@ -15,9 +16,10 @@ camera:
 | `nova look` | Pictures as JPEG: a still of now or of a moment memory or the recordings hold, a sheet of several moments, or a region in the camera's own pixels. |
 | `nova clip` | Video as MP4: a stretch of memory or of the recordings as it is, or made small to be read. |
 | `nova stream` | The camera's video live, its packets as they came, as a Matroska stream on standard output: for a program with its own decoder that watches every picture. |
+| `nova note` | Writes a finding into a camera's event record: a plate a detector read, what an agent saw. |
 
 Nova records what happened and serves it. What a picture shows (a person, a fox, the light) is for the caller to
-judge: Nova's own rule only measures sizes and levels.
+judge: Nova's own rule only measures sizes and levels; a caller that has judged can leave its finding as a note.
 
 ## Words
 
@@ -31,10 +33,10 @@ judge: Nova's own rule only measures sizes and levels.
 | picture, key picture | A picture is one frame of the video. A key picture can be decoded by itself; cameras send one every 1 to 4 s. The pictures between hold only what changed since the one before, so their size in bytes measures movement. |
 | memory, held | The packets a running camera keeps in memory, as they came: as far back as its `--recent` option says, else since its last key picture. `held` says what it holds: `{"from": moment, "to": moment, "seconds", "bytes"}`. |
 | recordings, recorded | The video files a camera that records writes to disk (its owner's option), days or weeks of it. `look` and `clip` take a moment from memory where memory holds it, else from the recordings, also while the camera does not run; `source` in their reply says which. `recorded` says what the recordings hold: `{"from": moment, "to": moment, "seconds", "bytes", "files"}`, with gaps where the camera did not record. |
-| zoom, region | A rectangle of the picture as `rx,ry,rw,rh`: its left edge, top edge, width and height, each a fraction of the picture from 0 to 1 (`0.5,0.5,0.5,0.5` is the lower right quarter). `zoom` in a request, `region` in a reply: the same text. |
+| region | A place in the picture as `rx,ry,rw,rh`: its left edge, top edge, width and height, each a fraction of the picture from 0 to 1 (`0.5,0.5,0.5,0.5` is the lower right quarter). The same text wherever a place is said: `region` in a reply and in a note, the value of `look --zoom` (which shows only that region) and of `note --region`. |
 | width, height | Pixels. |
 | units | A name says its unit: `bytes`, `seconds`, `ms` (milliseconds), `_dbfs` (a sound level in decibels below full scale: 0 is the loudest, -100 silence), `_ratio` (times the baseline), `fps` (pictures a second). A count has none (`pictures`). |
-| event | A record of what happened at a camera: `motion`, `sound` (each a `begin` and an `end` record), `lost` (the connection went) and `back` (it came back). |
+| event | A record of what happened at a camera. Nova's own: `motion`, `sound` (each a `begin` and an `end` record), `lost` (the connection went) and `back` (it came back). A **note** is a record written in from outside with `nova note`: a detector's plate, an agent's finding; its kind is its writer's word (`plate`, `fox`), never one of Nova's, and `by` says who wrote it. Nova stores and serves notes and never reads their meaning. |
 
 ## Replies and errors
 
@@ -54,13 +56,14 @@ With `--json` every line a command prints is one JSON object (more lines come wh
 | `bad_parameter` | 2 | 400 | An option or its value is not one this command takes; the message says which. |
 | `not_running` | 1 | 409 | The camera is not running (or runs a Nova that predates this command); only its owner starts it. |
 | `not_held` | 1 | 404 | Neither the camera's memory nor its recordings hold that time; `held` and `recorded` say what they hold, `hint` asks for the nearest moment one of them has. |
-| `not_recorded` | 1 | 404 | What was asked for is written to disk only with the camera's `--events` option, and this camera does not write it (or not for that time). |
+| `not_recorded` | 1 | 404 | What was asked for is written to disk only with the camera's `--events` option, and this camera does not write it (or not for that time); a note goes into those files, so it needs that option too. |
 | `no_pictures` | 1 | 409 | The camera has no picture that can be made into one yet: none has come, no key picture yet, or its video cannot be decoded here; the message says which. |
-| `busy` | 1 | 429 | The camera is making a clip (one at a time), or over HTTP the server is answering all the requests it takes at once. Ask again when it is done. |
+| `busy` | 1 | 429 | The camera is making a clip (one at a time), has all the streams it gives, or has taken 10 notes in the last second; or over HTTP the server is answering all the requests it takes at once. Ask again when it is done. |
 | `timeout` | 1 | 504 | The camera did not answer in time (or `--wait` ended without a new record). |
 | `failed` | 1 | 500 | Something went wrong inside Nova; the message says what, the camera's log says more. |
 | `unauthorized` |  | 401 | Over HTTP: the request has no header `Authorization: Bearer TOKEN` with the server's token. |
 | `not_found` |  | 404 | Over HTTP: no such path, or a file the server no longer keeps (stills an hour, clips a day). |
+| `forbidden` |  | 403 | Over HTTP: the server takes no notes; its owner allows them by starting it with `nova serve --notes`. |
 
 The exit code is 0 when every reply is ok, 2 when the request itself is wrong, else 1. Every reply goes to standard output. Over HTTP the status says the same (below).
 
@@ -79,12 +82,12 @@ Objects inside replies:
 
 | field | type | in | meaning |
 |---|---|---|---|
-| `kind` | string | all | motion, sound, lost or back. |
-| `t` | number | all | The record's moment: an event's begin in its begin record, its end in its end record. |
+| `kind` | string | all | motion, sound, lost or back: Nova's; any other word: a note's. |
+| `t` | number | all | The record's moment: an event's begin in its begin record, its end in its end record; a note's `to`. |
 | `time` | string | all | The same as local text. |
 | `state` | string | motion, sound | begin or end. |
-| `from` | moment | motion, sound | When the event began. |
-| `to` | moment | end records | When it ended: the last active picture or sound frame. |
+| `from` | moment | motion, sound, notes | When the event began; what a note is about begins. |
+| `to` | moment | end records, notes | When it ended: the last active picture or sound frame; a note's end (its `from` for a moment). |
 | `seconds` | number | end records, back | How long the event lasted; of `back`: how long the connection was gone. |
 | `more` | boolean | end records | true: cut at its longest (5 min) while it went on; a new event follows. |
 | `notes` | list of string | end records | Why it ended otherwise ("Nova stopped"); usually empty. |
@@ -96,6 +99,11 @@ Objects inside replies:
 | `peak_dbfs` | number | sound end | The loudest sound frame. |
 | `sound_frames` | integer | sound end | Active sound frames in the event. |
 | `reason` | string | lost | Why the connection went, as the camera's log says it. |
+| `region` | string or null | notes | Where in the picture, rx,ry,rw,rh, as its writer said; null where it said none. |
+| `text` | string or null | notes | Its writer's text (a plate, a label), as written; null without. |
+| `data` | object or null | notes | Its writer's JSON object, as written; null without. |
+| `by` | string | notes | Who wrote it, in its writer's word. |
+| `written` | moment | notes | When it was written (a note can be about the past). |
 
 `sample`:
 
@@ -113,6 +121,7 @@ Objects inside replies:
 1. `nova cameras --json`: which cameras run, how far back each one's memory (`held`), its recordings
    (`recorded`) and its event files (`events_since`) reach. About 50 ms.
 2. `nova events --from WHEN --json`: what happened, with moments. About 50 ms for a day of files. No pictures.
+   The latest motion: `nova events ID --kind motion --limit 1 --json` (a `begin` record: it is still going on).
 3. `nova samples ID --from WHEN --to WHEN --json`: the numbers of every second around a moment, where an event
    is doubtful or missing.
 4. `nova look ID --from WHEN --to WHEN --tiles N --width W --json`: a sheet of stills over an event's stretch,
@@ -162,13 +171,13 @@ Over HTTP: `GET /v1/cameras`, the options as query parameters.
 | `audio_codec` | string or null | Its sound's codec (pcm_mulaw, aac, ...); null without sound. |
 | `held` | held or null | What its memory holds now; null when it does not run. |
 | `recorded` | recorded or null | What its recordings hold; null without any. |
-| `events_on_disk` | boolean | It writes events and samples to disk (`--events`): `events` and `samples` reach back days, also while it does not run. Otherwise they reach back an hour, from a running camera's memory. |
+| `events_on_disk` | boolean | It writes events and samples to disk (`--events`): `events` and `samples` reach back days, also while it does not run, and it takes notes (`nova note`). Otherwise they reach back an hour, from a running camera's memory. |
 | `events_since` | moment or null | The oldest record on disk. |
 | `overlay` | string or null | What its window says while it has no picture ("Unreachable: ..."); null while pictures come. |
 
 **Errors:** `unknown_camera`, `bad_parameter`.
 
-- Cameras are configured and started by the computer's owner; these five commands only read.
+- Cameras are configured and started by the computer's owner; no command here starts, stops or changes one.
 
 Every camera.
 
@@ -193,7 +202,7 @@ porch  not running
 What happened: motion, sound and the connection, with their times. The cheapest question, and the first.
 
 ```
-nova events [ID ...] [--from WHEN] [--to WHEN] [--kind motion,sound,lost,back] [--wait S] [--follow] [--json]
+nova events [ID ...] [--from WHEN] [--to WHEN] [--kind KIND,...] [--wait S] [--limit LIMIT] [--follow] [--json]
 ```
 
 Over HTTP: `GET /v1/events`, the options as query parameters.
@@ -203,8 +212,9 @@ Over HTTP: `GET /v1/events`, the options as query parameters.
 | ID ... | ids |  | Camera ids; without one, every camera. |
 | `--from` | WHEN | `-1h` | Where the stretch begins. |
 | `--to` | WHEN | `now` | Where the stretch ends. |
-| `--kind` | motion,sound,lost,back |  | Only these kinds, comma-separated (`lost` brings `back` with it). |
+| `--kind` | motion,sound,lost,back,note |  | Only these kinds, comma-separated: Nova's (`lost` brings `back` with it), `note` for every note, or a note's own kind (`plate`). |
 | `--wait` | 1 to 86400 |  | Print the first record written from now on and end (exit 0); end with `timeout` (exit 1) after this many seconds without one. What an agent runs in the background to be woken. `--kind` chooses which records wake it. |
+| `--limit` | 1 to 100000 | `50` | A search gives at most this many records per camera, the newest; `found` says how many there were and `hint` asks for the ones before. |
 | `--follow` |  |  | Print every record from now on as it is written, until stopped (over HTTP: while the connection stays open). |
 | `--json` |  |  | One JSON object a line, as the reply tables say; without it short lines for a person. (command line alone) |
 
@@ -218,7 +228,9 @@ Give `--wait` or `--follow`, not both. `--from` comes before `--to`.
 | `to` | moment | Where it ended. In a search. |
 | `source` | string | files (the camera writes them with `--events`) or memory (the last hour of a running camera). In a search. |
 | `events` | list of event | The records, oldest first. A search gives an event once: by its end record, or its begin record while it goes on. |
+| `found` | integer | How many records the search found: more than `events` holds when `--limit` left out the oldest. In a search. |
 | `notes` | list of string | A stretch cut to what memory holds; usually empty. In a search. |
+| `hint` | string or null | Where `--limit` left records out: the call that gives the ones before (a record whose stretch reaches over the cut comes in both); null when all are here. In a search. |
 
 **Errors:** `unknown_camera`, `bad_parameter`, `not_recorded`, `timeout`.
 
@@ -227,19 +239,20 @@ Give `--wait` or `--follow`, not both. `--from` comes before `--to`.
 - **lost** says why the connection went, once however many attempts fail; **back** how long it was gone.
 - Nova's rule does not judge what moved (a person, a cat, the light): `look` shows it. The rule can be redone from `samples`.
 - A camera with `--events` (`events_on_disk` in `nova cameras`) answers from its files, days back, also while it does not run; any other running camera from its memory, the last hour. Without ids, a camera that neither runs nor has files is left out; named, it answers `not_recorded`. `--follow` and `--wait` read the files.
+- **Notes** (`nova note`) come in every answer like Nova's records, by their `to`: a search finds a note whose stretch meets its own, also one written later about the past, and `--follow` and `--wait` wake for one when it is written, whatever day it is about.
 
 What happened at the gate between 2 and 3 at night.
 
 ```
 $ nova events gate --from 02:00 --to 03:00 --json
-{"ok": true, "camera": "gate", "from": {"t": 1797040800.0, "time": "2026-12-12 02:00:00.0"}, "to": {"t": 1797044400.0, "time": "2026-12-12 03:00:00.0"}, "source": "files", "events": [{"kind": "motion", "state": "end", "t": 1797041605.94, "time": "2026-12-12 02:13:25.9", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "seconds": 5.9, "more": false, "notes": [], "base_bytes": 220, "peak_ratio": 12.3, "pictures": 60, "bytes": 152790}], "notes": []}
+{"ok": true, "camera": "gate", "from": {"t": 1797040800.0, "time": "2026-12-12 02:00:00.0"}, "to": {"t": 1797044400.0, "time": "2026-12-12 03:00:00.0"}, "source": "files", "events": [{"kind": "motion", "state": "end", "t": 1797041605.94, "time": "2026-12-12 02:13:25.9", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "seconds": 5.9, "more": false, "notes": [], "base_bytes": 220, "peak_ratio": 12.3, "pictures": 60, "bytes": 152790}, {"kind": "animal", "t": 1797041605.94, "time": "2026-12-12 02:13:25.9", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "region": "0.06,0.64,0.8,0.17", "text": "fox, going to the back yard", "data": null, "by": "assistant", "written": {"t": 1797060600.0, "time": "2026-12-12 07:30:00.0"}}], "found": 2, "notes": [], "hint": null}
 ```
 
 The last hour of a camera that writes no files: from its memory.
 
 ```
 $ nova events yard --json
-{"ok": true, "camera": "yard", "from": {"t": 1797058800.0, "time": "2026-12-12 07:00:00.0"}, "to": {"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}, "source": "memory", "events": [{"kind": "sound", "state": "end", "t": 1797059981.96, "time": "2026-12-12 07:19:41.9", "from": {"t": 1797059980.0, "time": "2026-12-12 07:19:40.0"}, "to": {"t": 1797059981.96, "time": "2026-12-12 07:19:41.9"}, "seconds": 2.0, "more": false, "notes": [], "base_dbfs": -50.1, "peak_dbfs": -20.3, "sound_frames": 50}], "notes": []}
+{"ok": true, "camera": "yard", "from": {"t": 1797058800.0, "time": "2026-12-12 07:00:00.0"}, "to": {"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}, "source": "memory", "events": [{"kind": "sound", "state": "end", "t": 1797059981.96, "time": "2026-12-12 07:19:41.9", "from": {"t": 1797059980.0, "time": "2026-12-12 07:19:40.0"}, "to": {"t": 1797059981.96, "time": "2026-12-12 07:19:41.9"}, "seconds": 2.0, "more": false, "notes": [], "base_dbfs": -50.1, "peak_dbfs": -20.3, "sound_frames": 50}], "found": 1, "notes": [], "hint": null}
 ```
 
 ## nova samples
@@ -333,7 +346,7 @@ Give `--at` or `--from`, not both. `--to` needs `--from`. `--tiles` needs `--fro
 | `columns` | integer | Stills in a row of the sheet; 1 for a still. |
 | `source_width` | integer | The camera's picture: its width. |
 | `source_height` | integer | The camera's picture: its height. |
-| `region` | string | The part of the camera's picture shown, rx,ry,rw,rh. |
+| `region` | string | The part of the camera's picture shown, rx,ry,rw,rh (on whole pixels of the camera's: it can differ from `--zoom` in the fourth decimal). |
 | `age_seconds` | number | How old the newest still's picture was when it was made: for a still of now, above a few seconds means the camera is not sending. |
 | `decoded` | integer | Pictures decoded to make it (the cost; 0 for a copy). |
 | `ms` | integer | How long it took to make, in milliseconds. |
@@ -351,14 +364,14 @@ A still of now.
 
 ```
 $ nova look gate --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 10, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 8, "notes": []}
 ```
 
 A sheet of the last minute.
 
 ```
 $ nova look gate --from -60s --tiles 4 --width 640 --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 10, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 8, "notes": []}
 ```
 
 A camera that does not run.
@@ -436,7 +449,7 @@ The gate's event of the night (its `from` and `to`): memory no longer holds it, 
 
 ```
 $ nova clip gate --from 1797041600.04 --to 1797041605.94 --json
-{"ok": true, "camera": "gate", "path": "/home/me/.cache/nova/clips/gate-20261212-080000-000-copy.mp4", "source": "files", "bytes": 13356, "as": "copy", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "seconds": 6.0, "pictures": 60, "decoded": 0, "codec": "h264", "encoder": null, "width": 640, "height": 360, "source_width": 640, "source_height": 360, "ms": 2, "notes": [], "hint": null}
+{"ok": true, "camera": "gate", "path": "/home/me/.cache/nova/clips/gate-20261212-080000-000-copy.mp4", "source": "files", "bytes": 13356, "as": "copy", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "seconds": 6.0, "pictures": 60, "decoded": 0, "codec": "h264", "encoder": null, "width": 640, "height": 360, "source_width": 640, "source_height": 360, "ms": 4, "notes": [], "hint": null}
 ```
 
 ## nova stream
@@ -484,6 +497,67 @@ $ nova stream gate --from -10s --json > gate.mkv
 {"ok": true, "camera": "gate", "ended": "stopped", "message": "the camera was stopped (its owner starts it again)", "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "pictures": 120}
 ```
 
+## nova note
+
+Writes a finding into a camera's event record: a plate a detector read, what an agent saw. `events` gives it back beside Nova's own records, `look` and `clip` show its moment.
+
+```
+nova note ID --kind KIND --by BY [--at WHEN] [--from WHEN] [--to WHEN] [--region rx,ry,rw,rh] [--text TEXT] [--data JSON] [--json]
+```
+
+Over HTTP: `POST /v1/cameras/{camera}/note`, the options as form fields or query parameters.
+
+| option | values | default | meaning |
+|---|---|---|---|
+| ID | one id | required | The camera's id. |
+| `--kind` | a word: a-z, 0-9, _ | required | What it is, one word of your own (`plate`, `fox`, `person`); never one of Nova's kinds, nor `note`. |
+| `--by` | text, 32 characters at most | required | Who writes it (`detector`, `assistant`): the same word every time, to be found by. |
+| `--at` | WHEN | `now` | The moment it is about: its `from` and `to`. |
+| `--from` | WHEN |  | Where the stretch it is about begins. |
+| `--to` | WHEN | `now` | Where it ends. |
+| `--region` | rx,ry,rw,rh |  | Where in the picture, as `look --zoom` takes it. |
+| `--text` | text, 200 characters at most |  | A short text: the plate, a label, a sentence. |
+| `--data` | a JSON object |  | Anything else, as a JSON object; the whole note is 4000 bytes at most. |
+| `--json` |  |  | One JSON object a line, as the reply tables say; without it short lines for a person. (command line alone) |
+
+Give `--at` or `--from`, not both. `--to` needs `--from`. `--from` comes before `--to`.
+
+**Reply.** One line, the record as it was written in `note`. Besides `ok` and `camera`:
+
+| field | type | meaning |
+|---|---|---|
+| `note` | event | The record as `nova events` gives it back. |
+
+**Errors:** `unknown_camera`, `bad_parameter`, `not_recorded`, `busy`, `failed`, `forbidden`.
+
+- It is appended at once to the event file of the day of its `to`, the camera's own, also while the camera does not run: a camera that writes no event files (`events_on_disk` false in `nova cameras`) answers `not_recorded`; its owner turns them on with `--events`. A note is there for as long as the camera's event files are kept (30 days unless its owner says otherwise); none is changed or removed before.
+- Nova stores a note and gives it back as it came (`text` and `data` exactly, any language) and never reads its meaning: what `kind`, `text` and `data` say is between its writer and its readers. Use the same `kind` and `by` for the same thing, and moments from Nova's replies (an event's `from` and `to`, a still's `t`), so that `look --at` and `clip` show what the note is about.
+- A search finds a note by what it is about (`from`, `to`), not by when it was written (`written`): `nova events --kind note --from -1h` gives the notes about the last hour.
+- At most 10 notes a second per camera (one more: `busy`); `text` 200 characters, `by` 32, a stretch of a day; a moment that has come, within the days kept.
+- Over HTTP it is `POST`, its options as form fields (`curl --data-urlencode`) or query parameters, and only where the owner started the server with `nova serve --notes`; otherwise `forbidden`.
+
+A detector's plate, read in the picture of 07:59:12.
+
+```
+$ nova note gate --kind plate --by detector --at 1797062352.04 --region 0.41,0.55,0.12,0.06 --text AB-123-CD --data '{"confidence": 0.94, "direction": "in"}' --json
+{"ok": true, "camera": "gate", "note": {"kind": "plate", "t": 1797062352.04, "time": "2026-12-12 07:59:12.0", "from": {"t": 1797062352.04, "time": "2026-12-12 07:59:12.0"}, "to": {"t": 1797062352.04, "time": "2026-12-12 07:59:12.0"}, "region": "0.41,0.55,0.12,0.06", "text": "AB-123-CD", "data": {"confidence": 0.94, "direction": "in"}, "by": "detector", "written": {"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}}}
+```
+
+An assistant's own finding about the gate's motion event of the night, after it looked (for a person).
+
+```
+$ nova note gate --kind animal --by assistant --from 1797041600.04 --to 1797041605.94 --region 0.06,0.64,0.8,0.17 --text "fox, going to the back yard"
+written: gate  02:13:20.0  animal by assistant, 5.9 s: fox, going to the back yard  region 0.06,0.64,0.8,0.17
+```
+
+A camera that writes no event files.
+
+```
+$ nova note yard --kind cat --by assistant --at -5m --json
+{"ok": false, "camera": "yard", "error": "not_recorded", "message": "yard writes no event files, and a note goes into them: its owner turns them on with --events in its opts.", "hint": "nova cameras"}
+(exit 1)
+```
+
 ## Reading a stream
 
 A program reads `nova stream` as it would read a camera, here with PyAV (FFmpeg for Python); `t` is when each
@@ -512,7 +586,7 @@ without one it prints a `timeout` reply and ends with exit 1. Run it in the back
 ends, then look; run it again to wait for the next. A motion event's `begin` record is written about a second after
 movement began, its `end` record 5 s after it stopped: the first record can be the end of an event that began
 before you waited; to see one begin, wait again until a record has `"state": "begin"`. `--kind motion` wakes for
-motion alone. `--wait` and `--follow` read the event files: they need a
+motion alone, `--kind note` for notes alone. `--wait` and `--follow` read the event files: they need a
 camera that writes them (`events_on_disk` in `nova cameras`); for others, ask `nova events ID --from -1m` now and
 then. Over HTTP the same is `GET /v1/events?wait=S`: the request is held until the record comes.
 
@@ -530,15 +604,17 @@ owner gave (`http://127.0.0.1:8600` on the computer itself) and `$TOKEN` the tok
 | `GET /v1/cameras/{camera}/look` | `nova look` |
 | `GET /v1/cameras/{camera}/clip` | `nova clip` |
 | `GET /v1/cameras/{camera}/stream` | `nova stream` |
+| `POST /v1/cameras/{camera}/note` | `nova note` |
 | `GET /v1/files/NAME` | the JPEG or MP4 a reply's `url` names |
 | `GET /v1` | `nova api --json`: the table this page is made from |
 | `GET /v1/manual` | this page |
 | `GET /v1/openapi.json` | `nova api --openapi`: an OpenAPI 3.1 document of these requests |
 
-- Every request is a GET with the header `Authorization: Bearer $TOKEN`.
+- Every request has the header `Authorization: Bearer $TOKEN`. Every one is a GET but `note`, a POST, which the
+  server takes only where its owner started it with `nova serve --notes` (otherwise `forbidden`, HTTP 403).
 - A query parameter is the option's name without its dashes (`from=-10m&width=640`), a flag `follow=1`, several
   cameras `camera=gate&camera=yard`; options marked (command line alone) are refused. Quote the URL for the shell;
-  a space in a WHEN is `%20`.
+  a space in a WHEN is `%20`. A POST takes the same names as form fields (`curl --data-urlencode "text=..."`).
 - The body is the `--json` reply, every line one JSON object (`application/x-ndjson`; `samples`, `look` and `clip`
   give one line). `look` and `clip` add `url`: GET it with the same token for the JPEG or the MP4. A `hint` is the
   request that would work.
@@ -556,14 +632,14 @@ owner gave (`http://127.0.0.1:8600` on the computer itself) and `$TOKEN` the tok
 
 ```
 $ curl -s -H "Authorization: Bearer $TOKEN" "$NOVA/v1/events?camera=gate&from=02:00&to=03:00"
-{"ok": true, "camera": "gate", "from": {"t": 1797040800.0, "time": "2026-12-12 02:00:00.0"}, "to": {"t": 1797044400.0, "time": "2026-12-12 03:00:00.0"}, "source": "files", "events": [{"kind": "motion", "state": "end", "t": 1797041605.94, "time": "2026-12-12 02:13:25.9", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "seconds": 5.9, "more": false, "notes": [], "base_bytes": 220, "peak_ratio": 12.3, "pictures": 60, "bytes": 152790}], "notes": []}
+{"ok": true, "camera": "gate", "from": {"t": 1797040800.0, "time": "2026-12-12 02:00:00.0"}, "to": {"t": 1797044400.0, "time": "2026-12-12 03:00:00.0"}, "source": "files", "events": [{"kind": "motion", "state": "end", "t": 1797041605.94, "time": "2026-12-12 02:13:25.9", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "seconds": 5.9, "more": false, "notes": [], "base_bytes": 220, "peak_ratio": 12.3, "pictures": 60, "bytes": 152790}, {"kind": "animal", "t": 1797041605.94, "time": "2026-12-12 02:13:25.9", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "region": "0.06,0.64,0.8,0.17", "text": "fox, going to the back yard", "data": null, "by": "assistant", "written": {"t": 1797060600.0, "time": "2026-12-12 07:30:00.0"}}], "found": 2, "notes": [], "hint": null}
 ```
 
 A sheet of the last minute: its `url` is the JPEG.
 
 ```
 $ curl -s -H "Authorization: Bearer $TOKEN" "$NOVA/v1/cameras/gate/look?from=-60s&tiles=4&width=640"
-{"ok": true, "camera": "gate", "url": "/v1/files/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 13, "notes": []}
+{"ok": true, "camera": "gate", "url": "/v1/files/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 11, "notes": []}
 ```
 
 The JPEG itself, with the same token.
@@ -589,6 +665,19 @@ $ curl -s -H "Authorization: Bearer $TOKEN" "$NOVA/v1/events?camera=gate&wait=1"
 (HTTP 504)
 ```
 
+A note, from a detector on another machine (`nova note gate --kind plate ...`).
+
+```
+$ curl -s -H "Authorization: Bearer $TOKEN" "$NOVA/v1/cameras/gate/note" \
+    --data-urlencode kind=plate \
+    --data-urlencode by=detector \
+    --data-urlencode at=1797062352.04 \
+    --data-urlencode region=0.41,0.55,0.12,0.06 \
+    --data-urlencode text=AB-123-CD \
+    --data-urlencode 'data={"confidence": 0.94, "direction": "in"}'
+{"ok": true, "camera": "gate", "note": {"kind": "plate", "t": 1797062352.04, "time": "2026-12-12 07:59:12.0", "from": {"t": 1797062352.04, "time": "2026-12-12 07:59:12.0"}, "to": {"t": 1797062352.04, "time": "2026-12-12 07:59:12.0"}, "region": "0.41,0.55,0.12,0.06", "text": "AB-123-CD", "data": {"confidence": 0.94, "direction": "in"}, "by": "detector", "written": {"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}}}
+```
+
 The stream: the video itself (here the camera was stopped after ten seconds of it); its first line came in the header `X-Nova-Reply`.
 
 ```
@@ -612,7 +701,8 @@ $ curl -s "$NOVA/v1/cameras"
   not record cannot show what memory no longer holds.
 - One clip at a time per camera; a clip is one connection or one recording's file, 15 min at most; only a copy of
   the recordings has sound.
-- These commands never start, stop or change a camera, and no reply carries a camera's address or password.
+- These commands never start, stop or change a camera, and no reply carries a camera's address or password. `note`
+  only adds a record: it cannot change or remove one, Nova's or a note.
 - `stream` is live from memory on: it begins at most as far back as memory holds, four at a time per camera, video
   alone; not yet on Windows.
 - Files Nova writes without `-o`/`--dir` are removed by it: stills after an hour, clips after a day.

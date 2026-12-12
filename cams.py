@@ -1818,6 +1818,21 @@ def event_line(cid, w, rec, today=None):
     today = today or time.strftime("%Y-%m-%d")
     kind, state = rec.get("kind"), rec.get("state")
     when = str(rec.get("time") or "")
+    if activity.is_note(rec):
+        # a note's words are its writer's: never a control character or an escape sequence into a terminal
+        begin = activity.begin_of(rec)
+        when = activity.stamp(begin) if isinstance(begin, (int, float)) else when
+        when = when[11:] if when.startswith(today) else when
+        what = f"{printable(kind, 32)} by {printable(rec.get('by'), 32)}"
+        if isinstance(begin, (int, float)) and rec.get("t", begin) - begin >= 0.05:
+            what += f", {rec['t'] - begin:.1f} s"
+        if rec.get("text"):
+            what += f": {printable(rec['text'], 200)}"
+        if rec.get("region"):
+            what += f"  region {printable(rec['region'], 40)}"
+        if rec.get("data"):
+            what += f"  {printable(json.dumps(rec['data'], ensure_ascii=False), 200)}"
+        return f"{cid:<{w}}  {when}  {what}"
     if state == "end":
         when = activity.stamp(activity.begin_of(rec) or rec.get("t", 0))
     when = when[11:] if when.startswith(today) else when
@@ -1882,23 +1897,31 @@ def cmd_events(values, defaults, env, cams, as_json):
             if _has_files(folder):
                 reply = {"ok": True, "camera": cid, "from": api.moment(start), "to": api.moment(to or now),
                          "source": "files", "events": activity.read_events(folder, start, to, kinds), "notes": []}
+                reply = _limited(reply, values)
             elif st is not None:
                 begins = _memory_from(st, now)
                 if (to or now) < begins:
                     reply = api.failure("not_recorded", f"{cid} writes no event files (--events), and its memory holds "
                                                         f"events since {api.stamp(begins)} only.", cid,
                                         hint=_hint("events", cid, "not_recorded", values))
+                elif kinds and not set(kinds) & set(activity.KINDS):
+                    # notes alone: memory holds Nova's own records, never a note (and a camera of an older Nova
+                    # would refuse a kind it does not know)
+                    reply = _limited({"ok": True, "camera": cid, "from": api.moment(max(start, begins)),
+                                      "to": api.moment(to or now), "source": "memory", "events": [], "notes": []},
+                                     values)
                 else:
+                    own = [k for k in kinds if k in activity.KINDS] if kinds else None
                     asked = control(running[cid].get("control"),
-                                    {"cmd": "events", "from": start, "to": to, "kinds": kinds})
+                                    {"cmd": "events", "from": start, "to": to, "kinds": own})
                     reply = _from_camera("events", cid, asked, values, 3)
                     if reply["ok"]:
                         notes = [] if start >= begins - 60 else [
                             f"{cid} writes no event files (--events): its memory holds events since "
                             f"{api.stamp(begins)} (an hour at most); nothing before that can be searched"]
-                        reply = {"ok": True, "camera": cid, "from": api.moment(max(start, begins)),
-                                 "to": api.moment(to or now), "source": "memory", "events": reply.get("events") or [],
-                                 "notes": notes}
+                        reply = _limited({"ok": True, "camera": cid, "from": api.moment(max(start, begins)),
+                                          "to": api.moment(to or now), "source": "memory",
+                                          "events": reply.get("events") or [], "notes": notes}, values)
             elif cid in running:
                 reply = api.failure("timeout", f"{cid} runs and does not answer.", cid, hint="nova cameras")
             elif named:
@@ -1921,6 +1944,9 @@ def cmd_events(values, defaults, env, cams, as_json):
                 else:
                     for note in r["notes"]:
                         print(f"{r['camera']:<{w}}  ! {note}")
+                    if r.get("hint"):
+                        print(f"{r['camera']:<{w}}  ! {r['found'] - len(r['events'])} older records left out "
+                              f"(--limit {values['limit']}): {r['hint']}")
         if not tail:
             return api.exit_code(replies)
 
@@ -1939,17 +1965,36 @@ def cmd_events(values, defaults, env, cams, as_json):
     return rc
 
 
+def _limited(reply, values):
+    """A search's reply with at most --limit records, the newest (an agent asks for the latest; the ones before
+    are a call away): `found` says how many there were, `hint` is the call that gives the ones before (records
+    of the same moment are kept together, so nothing falls between the two calls)."""
+    recs, limit = reply["events"], values.get("limit") or len(reply["events"]) or 1
+    reply = dict(reply, found=len(recs), hint=None)
+    if len(recs) > limit:
+        cut = recs[-limit]["t"]
+        kept = [r for r in recs if r["t"] >= cut]
+        reply["events"] = kept
+        words = [f"nova events {reply['camera']}", f"--from {values['from']:.3f}", f"--to {cut - 0.001:.3f}"]
+        if values.get("kind"):
+            words.append(f"--kind {','.join(values['kind'])}")
+        if "limit" in values.given:
+            words.append(f"--limit {values['limit']}")
+        reply["hint"] = " ".join(words)
+    return reply
+
+
 def tail_events(folders, kinds, wait, show, clock=time.time, sleep=time.sleep):
     """Print the records appended to the camera's event files from now on.  `wait`: None to go on until
     Ctrl-C (--follow); else return 0 after the first record, 1 when `wait` seconds (0: no end) have gone
-    by without one.  The files of today and of an hour ago are watched: a record is filed under the day of
-    its own time, and the end of an event is written seconds after it (activity.QUIET_S)."""
+    by without one.  Every day's file is watched, and one that comes later from its first line: a record is filed
+    under the day of its own time, the end of an event is written seconds after it (activity.QUIET_S), and a
+    note can be about any day (one about yesterday goes into yesterday's file)."""
     import activity
-    want = set(kinds or activity.KINDS) | ({"back"} if not kinds or "lost" in kinds else set())
 
     def paths(now):
-        return {(cid, os.path.join(f, f"{activity.day_of(t)}.{activity.EVENTS}"))
-                for cid, f in folders.items() for t in (now - 3600, now)}
+        found = {(cid, path) for cid, f in folders.items() for path in activity.day_files(f, activity.EVENTS)}
+        return found | {(cid, os.path.join(f, f"{activity.day_of(now)}.{activity.EVENTS}")) for cid, f in folders.items()}
 
     t0 = clock()
     pos = {}
@@ -1975,7 +2020,7 @@ def tail_events(folders, kinds, wait, show, clock=time.time, sleep=time.sleep):
                     rec = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(rec, dict) and rec.get("kind") in want:
+                if activity.wants(rec, kinds):
                     show(cid, rec)
                     if wait is not None:
                         return 0
@@ -2113,8 +2158,65 @@ def cmd_stream(values, defaults, env, cams, as_json):
     return 0
 
 
+# ------------------------------------------------------------------ nova note
+
+def note_folder(cam, defaults, st=None):
+    """The folder a note of this camera goes into: the one the running camera writes its events to, else the one
+    its options in cameras.ini make it write to (--events, --events-dir); None where it writes none (a folder an
+    earlier run left is no permission to write: the owner turned the files off)."""
+    act = (st or {}).get("activity") or {}
+    if act.get("dir"):
+        return act["dir"]
+    tokens = camera_args(cam, defaults)
+    if option_value(tokens, "--events-dir") is None and "--events" not in tokens:
+        return None
+    return events_folder(cam, defaults)
+
+
+def note_line(cid, reply):
+    """What `nova note` prints for a person: the record as `nova events` prints it."""
+    return "written: " + event_line(cid, len(cid), reply["note"]).strip()
+
+
+def cmd_note(values, defaults, env, cams, as_json):
+    import api
+    import activity
+    cid = values["camera"][0]
+    cam = next(c for c in cams if c.id == cid)
+    entry = _running().get(cid)
+    st = _statuses({cid: entry})[cid] if entry else None
+    folder = note_folder(cam, defaults, st)
+    now = time.time()
+    if not folder:
+        reply = api.failure("not_recorded", f"{cid} writes no event files, and a note goes into them: its owner turns "
+                                            f"them on with --events in its opts.", cid, hint="nova cameras")
+        _put("note", reply, as_json)
+        return api.exit_code([reply])
+    if values["at"] is not None:
+        start = end = values["at"]
+    elif values["from"] is not None:
+        start, end = values["from"], values["to"] if values["to"] is not None else now
+    else:
+        start = end = now
+    rec, why = activity.make_note(values["kind"], values["by"], start, end, now, region=values["region"],
+                                  text=values["text"], data=values["data"])
+    if rec is None:
+        reply = api.failure("bad_parameter", why[0].upper() + why[1:] + ".", cid, hint="nova api note")
+    else:
+        trouble = activity.write_note(folder, rec)
+        if trouble == "busy":
+            reply = api.failure("busy", f"{cid} has taken {activity.notes_per_s()} notes in the last second, all it "
+                                        f"takes; ask again in a second.", cid)
+        elif trouble:
+            reply = api.failure("failed", f"the note could not be written into {cid}'s event files: {trouble}.", cid)
+        else:
+            reply = {"ok": True, "camera": cid, "note": rec}
+    _put("note", reply, as_json, lambda r: note_line(cid, r))
+    return api.exit_code([reply])
+
+
 API_COMMANDS = {"cameras": cmd_cameras, "events": cmd_events, "samples": cmd_samples, "look": cmd_look,
-                "clip": cmd_clip, "stream": cmd_stream}
+                "clip": cmd_clip, "stream": cmd_stream, "note": cmd_note}
 
 
 def api_command(cmd, tokens, config):

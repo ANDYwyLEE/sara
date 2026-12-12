@@ -34,9 +34,11 @@ def run_examples():
                 got = world.run(f"{cmd} {args}")
                 got.pop("file", None)               # (where nova stream's video went: a scratch folder)
                 out[f"{cmd} {args}".strip()] = got
-        with world.serving():                       # the examples over HTTP: a real nova serve on a free port
-            for path, _, how in api.HTTP_EXAMPLES:
-                out[f"GET {path}"] = world.example(path, how)
+    with tempfile.TemporaryDirectory() as d:
+        world = api_world.World(d)                  # (afresh: the notes the examples above wrote are not in it)
+        with world.serving(notes=True):             # the examples over HTTP: a real nova serve on a free port
+            for ex in api.HTTP_EXAMPLES:
+                out[api.http_example_key(ex)] = world.example(ex[0], ex[2], *ex[3:])
     return out
 
 

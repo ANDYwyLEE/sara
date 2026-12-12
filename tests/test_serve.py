@@ -24,6 +24,12 @@ FIVE = api.ORDER
 REAL_TIME = time.time               # the world stops the clock; a few waits here need the real one
 
 
+@pytest.fixture(autouse=True)
+def notes_unlimited(monkeypatch):
+    """The cases write notes faster than a camera takes them (10 a second): the rate has a test of its own."""
+    monkeypatch.setenv("NOVA_NOTES_PER_S", "100000")
+
+
 @pytest.fixture(scope="module")
 def world(tmp_path_factory):
     import api_world
@@ -37,17 +43,20 @@ def lines(got):
 @contextlib.contextmanager
 def camera_trouble(world, line):
     """--failed and --busy of test_api's cases: the gate camera fails, or is making a clip."""
+    import activity
     gate = world.servers["gate"].core.vid_worker.recent
-    saved = gate.look, gate.clip
+    saved = gate.look, gate.clip, activity._rate_ok, activity.append_line
     if " --failed" in line:
         gate.look = gate.clip = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("the disk caught fire"))
+        activity.append_line = lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left on device"))
     busy = " --busy" in line
     if busy:
         gate._clipping.acquire()
+        activity._rate_ok = lambda folder, per_s: False
     try:
         yield line.replace(" --failed", "").replace(" --busy", "")
     finally:
-        gate.look, gate.clip = saved
+        gate.look, gate.clip, activity._rate_ok, activity.append_line = saved
         if busy:
             gate._clipping.release()
 
@@ -80,7 +89,7 @@ def test_every_command_over_http_answers_what_the_command_line_answers(world):
     import test_api
     from api_world import SECRET
     asked = 0
-    with world.serving():
+    with world.serving(notes=True):
         for cmd in FIVE:
             if cmd == "stream":
                 continue                            # its body is the video: test_stream.py asks it over HTTP
@@ -91,7 +100,8 @@ def test_every_command_over_http_answers_what_the_command_line_answers(world):
                     if request is None:             # several cameras, or none, for a one-camera path
                         continue
                     cli = [json.loads(x) for x in world.run(line + " --json")["stdout"].splitlines()]
-                    got = world.get(request[4:])
+                    method, _, path = request.partition(" ")
+                    got = world.get(path, form=b"" if method == "POST" else None)
                 asked += 1
                 body = lines(got)
                 assert masked(cmd, body) == [as_over_http(cmd, r) for r in cli], request
@@ -129,11 +139,13 @@ def test_every_http_example_in_the_manual_is_what_the_server_answers(tmp_path):
         pytest.skip("the time zone cannot be set here")
     try:
         w = api_world.World(tmp_path)
-        with w.serving():
-            for path, _, how in api.HTTP_EXAMPLES:
-                stored = api.example_output("GET", path)
-                assert stored is not None, f"no output for GET {path}: run python docs/gen_api.py --examples"
-                got = w.example(path, how)
+        with w.serving(notes=True):
+            for ex in api.HTTP_EXAMPLES:
+                path, _, how = ex[:3]
+                stored = api.EXAMPLES.get(api.http_example_key(ex))
+                assert stored is not None, f"no output for {api.http_example_key(ex)}: run python docs/gen_api.py " \
+                                           f"--examples"
+                got = w.example(path, how, *ex[3:])
                 assert (got["status"], got["type"]) == (stored["status"], stored["type"]), path
                 cmd = next((c for c in FIVE if path.split("?")[0].endswith(api.COMMANDS[c]["http"][1].split("/")[-1])),
                            None)
@@ -197,11 +209,18 @@ def _valid(value, schema, doc, where="body"):
 CONTEXT = {"clip": {"from": "from=-20s", "width": "from=-20s&as=keys", "speed": "from=-20s&as=keys",
                     "fps": "from=-20s&as=video", "to": "from=-30m"},
            "look": {"to": "from=-30m", "tiles": "from=-60s"},
-           "events": {"to": "from=-30m"}, "samples": {"to": "from=-30m"}}
+           "events": {"to": "from=-30m"}, "samples": {"to": "from=-30m"}, "note": {"to": "from=-30m"}}
+NEEDED = {"note": "kind=fox&by=walker"}     # what a request of the command needs whatever else it asks
 
 
-def _ask(world, path, query, timeout=30):
-    return world.get(path + ("?" + query if query else ""), timeout=timeout)
+def _ask(world, path, query, timeout=30, method="get"):
+    return world.get(path + ("?" + query if query else ""), timeout=timeout,
+                     form=b"" if method == "post" else None)
+
+
+def _pair(name, value):
+    from urllib.parse import quote
+    return f"{name}={quote(str(value), safe=':,-')}"
 
 
 def test_the_openapi_document_is_what_the_server_takes_and_answers(world):
@@ -211,10 +230,10 @@ def test_the_openapi_document_is_what_the_server_takes_and_answers(world):
     for that path, and every line validates against the schema of that response."""
     doc = api.openapi()
     statuses = set()
-    with world.serving():
+    with world.serving(notes=True):
         look = lines(world.get("/v1/cameras/gate/look"))[0]
         for path, ops in doc["paths"].items():
-            op = ops["get"]
+            (method, op), = ops.items()
             real = path.replace("{camera}", "gate").replace("{name}", look["url"].rsplit("/", 1)[1])
             cmd = op["operationId"] if op["operationId"] in FIVE else None
 
@@ -235,14 +254,21 @@ def test_the_openapi_document_is_what_the_server_takes_and_answers(world):
             if cmd is None:
                 check(world.get(real), path)
                 continue
-            base = CONTEXT.get(cmd, {}).get("from", "")
-            check(_ask(world, real, base), path)
+            need = NEEDED.get(cmd, "")
+            base = "&".join(x for x in (need, CONTEXT.get(cmd, {}).get("from", "")) if x)
+            check(_ask(world, real, base, method=method), path)
+            if method == "post":                    # the same as a form in the body
+                body = op["requestBody"]["content"]["application/x-www-form-urlencoded"]["schema"]
+                form = [(k, v["examples"][0]) for k, v in body["properties"].items() if k in body["required"]]
+                got = world.get(real, form=form)
+                check(got, (path, form))
+                assert got["status"] == 200, got["stdout"]
             for p in op["parameters"]:
                 if p["in"] != "query":
                     continue
                 name, sch = p["name"], p["schema"]
-                ctx = CONTEXT.get(cmd, {}).get(name, base)
-                ctx = "" if name == "from" else ctx
+                ctx = "" if name == "from" else CONTEXT.get(cmd, {}).get(name, CONTEXT.get(cmd, {}).get("from", ""))
+                ctx = "&".join(x for x in (need, ctx) if x)
                 if name == "follow":
                     continue                        # streams until the caller leaves: its own test below
                 if sch.get("type") == "array":
@@ -256,17 +282,17 @@ def test_the_openapi_document_is_what_the_server_takes_and_answers(world):
                         values.append("true")
                 assert values, (path, name)
                 for v in values:
-                    q = "&".join(x for x in (ctx, f"{name}={v}") if x)
-                    got = _ask(world, real, q)
+                    q = "&".join(x for x in (ctx, _pair(name, v)) if x)
+                    got = _ask(world, real, q, method=method)
                     check(got, (path, q))
                     assert all(r.get("error") != "bad_parameter" for r in lines(got)), (path, q, got["stdout"])
                 wrong = [f"{name}={sch['maximum'] * 10 + 1}"] if "maximum" in sch else []
                 wrong += [f"{name}=nothing-of-it"] if "enum" in sch or name in ("from", "at", "zoom", "kind") else []
                 for w in wrong:
-                    got = _ask(world, real, "&".join(x for x in (ctx, w) if x))
+                    got = _ask(world, real, "&".join(x for x in (ctx, w) if x), method=method)
                     check(got, (path, w))
                     assert got["status"] == 400 and lines(got)[0]["error"] == "bad_parameter", (path, w)
-            got = _ask(world, real, "&".join(x for x in (base, "nothing=1") if x))
+            got = _ask(world, real, "&".join(x for x in (base, "nothing=1") if x), method=method)
             check(got, (path, "nothing=1"))
             assert got["status"] == 400
     assert {"200", "400", "404"} <= statuses

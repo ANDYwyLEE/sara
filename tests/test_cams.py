@@ -498,7 +498,7 @@ def test_events_s_options():
     assert (o["from"], o["to"], o["kind"], o["json"]) == (now - 600, now - 300, ["motion", "lost"], True)
     assert api.parse_cli("events", ["--wait", "30", "--json"], now)[0]["wait"] == 30.0
     assert api.parse_cli("events", ["--follow"], now)[0]["follow"]
-    for bad, word in ((["--kind", "fox"], "some of motion,sound,lost"), (["--from", "-1m", "--to", "-2m"], "comes before"),
+    for bad, word in ((["--kind", "Fox"], "some of motion,sound,lost"), (["--from", "-1m", "--to", "-2m"], "comes before"),
                       (["--follow", "--wait", "5"], "not both"), (["--wait", "soon"], "number from 1"),
                       (["--wait", "0"], "number from 1"), (["--wait"], "needs a value"), (["--from", "noon"], "not a moment"),
                       (["--all"], "does not know")):

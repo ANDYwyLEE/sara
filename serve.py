@@ -1,5 +1,5 @@
-"""`nova serve`: the commands of api.py (`cameras`, `events`, `samples`, `look`, `clip`, `stream`) over HTTP, for
-an agent or a program on another machine.  The standard library alone (http.server), one thread per request: a clip that takes
+"""`nova serve`: the commands of api.py (`cameras`, `events`, `samples`, `look`, `clip`, `stream`, `note`) over HTTP,
+for an agent or a program on another machine.  The standard library alone (http.server), one thread per request: a clip that takes
 seconds holds its own thread, the other requests and the cameras go on.
 
 Nothing about these commands is written here: a query is read by api.parse_query (the table's rules, the same
@@ -7,7 +7,11 @@ function the launcher reads a command line with), the request is run by cams.ans
 asks the camera processes over their control channels and reads the event files), and the reply is the
 command's `--json` reply.  The server adds what HTTP needs and the table says: `url` in place of a file's `path`, a
 hint as the request that would work, the status of the error code, and the codes of the server itself
-(`unauthorized`, `not_found`, `busy` when api.HTTP_AT_ONCE requests are being answered).
+(`unauthorized`, `not_found`, `busy` when api.HTTP_AT_ONCE requests are being answered, `forbidden`).
+
+Writing is the owner's decision: `note` (POST) is refused with `forbidden` unless the server was started with
+--notes.  Its fields come in the query or as a form in the body (read by the same api.parse_query); its content
+never reaches the server's log (a POST's line names its path alone).
 
 Safe by default: bound to 127.0.0.1 unless --bind says otherwise; a bearer token always, made at the first start
 and kept in a file only this user can read (its path is printed, the token never), compared in constant time;
@@ -41,9 +45,11 @@ FILES_KEPT = 4096               # names of handed-out files remembered (Nova rem
 TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".mp4": "video/mp4", ".mkv": "video/x-matroska",
          ".mov": "video/quicktime"}
 NDJSON = "application/x-ndjson"
+FORM = "application/x-www-form-urlencoded"
+BODY_BYTES = 16384              # a POST's body at most: a note is 4000 bytes, which percent-encoding can triple
 
 USAGE = f"""\
-nova serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE]
+nova serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE] [--notes]
 
 Answers nova cameras, events, samples, look, clip and stream over HTTP for a program or an AI agent on another machine
 (docs/agents.md, "Over HTTP"; the same page is GET {api.HTTP_PREFIX}/manual). Runs in the foreground; Ctrl-C ends it.
@@ -52,6 +58,8 @@ Answers nova cameras, events, samples, look, clip and stream over HTTP for a pro
   --port PORT      default {api.HTTP_PORT}
   --cert FILE --key FILE   HTTPS with this certificate and its key (PEM); without them token and pictures cross
                    the network unencrypted
+  --notes          take notes too (POST .../note: nova note), which whoever has the token then writes into the
+                   event files of the cameras that write them; without it the server only reads
 Every request needs the header "Authorization: Bearer TOKEN"; the token is made at the first start and kept in
 a file only you can read, whose path is printed at the start.
 """
@@ -108,10 +116,10 @@ class Gone(Exception):
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, config, token, tls=None, log=None):
+    def __init__(self, address, config, token, tls=None, log=None, notes=False):
         if ":" in address[0]:
             self.address_family = socket.AF_INET6
-        self.config, self.tls, self.log = config, tls, log
+        self.config, self.tls, self.log, self.notes = config, tls, log, notes
         self._digest = hashlib.sha256(token.encode()).digest()
         self._token = token
         self.slots = threading.BoundedSemaphore(api.HTTP_AT_ONCE)
@@ -168,6 +176,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------------ the request
     def do_GET(self):
+        self.answer()
+
+    def do_POST(self):
+        self.answer()
+
+    def answer(self):
         t0, self._status = time.monotonic(), None
         try:
             if not self.authorized():
@@ -192,15 +206,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "failed", f"nova serve: {type(e).__name__}: the server's log says more.")]))
         finally:
             if self.server.log:
-                self.server.log(f"{self.client_address[0]}  GET {printable(self.server.masked(self.path), 300)}  "
-                                f"{self._status}  {(time.monotonic() - t0) * 1000:.0f} ms")
+                shown = self.path if self.command == "GET" else urlsplit(self.path).path    # (a note's words: not)
+                self.server.log(f"{self.client_address[0]}  {self.command} {printable(self.server.masked(shown), 300)}"
+                                f"  {self._status}  {(time.monotonic() - t0) * 1000:.0f} ms")
 
     def do_other(self):
         self._status = None
-        self.send_replies(None, [api.failure("bad_parameter", f"nova serve answers GET alone, not {self.command}.",
-                                             hint=f"GET {api.HTTP_PREFIX}/manual")])
+        self.send_replies(None, [api.failure("bad_parameter", f"nova serve answers GET (and POST for note), not "
+                                                              f"{self.command}.", hint=f"GET {api.HTTP_PREFIX}/manual")])
 
-    do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = do_other
+    do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = do_other
 
     def authorized(self):
         given = self.headers.get("Authorization", "")
@@ -216,6 +231,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not parts or parts[0] != prefix:
             return self.not_found()
         rest = parts[1:]
+        method = self.command
+        for cmd in api.ORDER:                   # a command's own method; any other path is a GET
+            pattern = api.COMMANDS[cmd]["http"][1].strip("/").split("/")
+            if len(pattern) == len(rest) and all(p == r or p == "{camera}" for p, r in zip(pattern, rest)):
+                want = api.COMMANDS[cmd]["http"][0]
+                break
+        else:
+            want = "GET"
+        if method != want:
+            return self.send_replies(None, [api.failure(
+                "bad_parameter", f"{printable(urlsplit(self.path).path, 80)} takes {want}, not {method}.",
+                hint=f"GET {api.HTTP_PREFIX}/manual")])
         if not rest:
             return self.send_body(200, "application/json", json.dumps(api.table(), indent=1) + "\n")
         if rest == ["manual"]:
@@ -230,8 +257,42 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 camera = rest[pattern.index("{camera}")] if "{camera}" in pattern else None
                 if camera is not None and not camera:
                     break
-                return self.run_command(cmd, camera, url.query)
+                query = url.query
+                if want == "POST":
+                    if cmd == "note" and not self.server.notes:
+                        return self.send_replies(cmd, [api.failure(
+                            "forbidden", "This server takes no notes: its owner allows them by starting it with "
+                                         "`nova serve --notes`.", camera)])
+                    body = self.read_form()
+                    if body is None:
+                        return
+                    query = "&".join(q for q in (query, body) if q)
+                return self.run_command(cmd, camera, query)
         return self.not_found()
+
+    def read_form(self):
+        """A POST's body, a form (application/x-www-form-urlencoded, what curl --data-urlencode sends) as its
+        text; None when it cannot be read (the reply is sent)."""
+        kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            size = -1
+        why = None
+        if size < 0 or size > BODY_BYTES:
+            why = f"a body of {BODY_BYTES} bytes at most, with its Content-Length"
+        elif size and kind != FORM:
+            why = f"a form ({FORM}: curl --data-urlencode) or the query, not {printable(kind, 60) or 'no type'}"
+        if why is None:
+            data = self.rfile.read(size) if size else b""
+            try:
+                return data.decode("utf-8")
+            except UnicodeDecodeError:
+                why = "a form in UTF-8"
+        self.close_connection = True
+        self.send_replies(None, [api.failure("bad_parameter", f"nova serve takes {why}.",
+                                             hint=f"GET {api.HTTP_PREFIX}/manual")])
+        return None
 
     def not_found(self):
         self.send_replies(None, [api.failure("not_found", f"nova serve has no {printable(urlsplit(self.path).path, 80)!r}"
@@ -453,12 +514,16 @@ def network_note(bind, tls):
 def main(tokens, config):
     """`nova serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE]` -> exit code."""
     opts = {"--bind": "127.0.0.1", "--port": str(api.HTTP_PORT), "--cert": None, "--key": None}
+    notes = False
     tokens = list(tokens)
     while tokens:
         t = tokens.pop(0)
         if t in ("-h", "--help"):
             print(USAGE, end="")
             return 0
+        if t == "--notes":
+            notes = True
+            continue
         name, eq, value = t.partition("=")
         if name not in opts:
             print(f"nova serve: unknown option {t!r}\n\n{USAGE}", end="", file=sys.stderr)
@@ -491,7 +556,7 @@ def main(tokens, config):
     token, path, made = load_token()
     bind = opts["--bind"]
     try:
-        server = Server((bind, port), config, token, tls, log=log_line)
+        server = Server((bind, port), config, token, tls, log=log_line, notes=notes)
     except OSError as e:
         print(f"nova serve: cannot listen on {bind} port {port}: {e.strerror or e}", file=sys.stderr)
         return 1
@@ -504,6 +569,8 @@ def main(tokens, config):
     note = network_note(bind, tls)
     if note:
         print(f"  {note}", flush=True)
+    print("  notes: " + ("taken (--notes): whoever has the token can write them into the cameras' event files" if notes
+                         else "refused (it only reads; --notes takes them)"), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -12,9 +12,12 @@ Samples, one a second: `t`, `pictures`, `key_bytes` of the key pictures, `other_
 connection.  A record's fields are api.py's (EVENT, SAMPLE): what a reply carries is written as it is.  The rule is simple on purpose, and a caller
 can redo it from the samples: nothing is judged here that the numbers do not show.
 
-In memory the last hour, always; on disk with --events (one line a minute of samples, one line a record),
-the camera's process the only writer.  A moment is this computer's clock at the packet's arrival."""
+In memory the last hour, always; on disk with --events (one line a minute of samples, one line a record).
+The camera's process writes its own records; `nova note` (the launcher, `nova serve`) appends notes, records written
+in from outside (a detector's plate, an agent's finding), into the same day files: every line goes in whole by
+append_line, whoever writes it.  A moment is this computer's clock at the packet's arrival."""
 import bisect
+import contextlib
 import json
 import logging
 import math
@@ -60,6 +63,25 @@ KINDS = ("motion", "sound", "lost", "back")
 SAMPLES = "samples.jsonl"
 EVENTS = "events.jsonl"
 _DAY_FILE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.(samples|events)\.jsonl$")
+# ---------------------------------------------------------------------- notes (`nova note`)
+# A note is a record written in from outside; Nova stores and serves it and never reads its meaning.  Its kind is a
+# word of its writer's (`plate`, `fox`), never one of Nova's own, nor `note`, which `nova events --kind` takes for
+# every note.  Bounds: a line of 4000 bytes at most (a day file is read whole by a search), `text` 200 characters
+# (a plate, a label), `by` 32; a stretch of a day at most (a search reads one day's file beyond its end for it,
+# day_files); a moment at most a minute ahead of this computer's clock and not older than the days kept.
+NOTE = "note"
+NOTE_KIND = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+NOTE_LINE_BYTES = 4000
+NOTE_TEXT = 200
+NOTE_BY = 32
+NOTE_SPAN_S = 86400.0
+NOTE_AHEAD_S = 60.0
+# At most NOTES_PER_S notes a second per camera, counted across every process that writes them (a file beside the
+# day files holds the moments of the last second's notes): a writer that runs away fills no disk.  Ten a second
+# is far beyond what a detector reports (a camera of the owner's: 2 to 47 reports a day) and what an agent writes.
+NOTES_PER_S = 10            # NOVA_NOTES_PER_S
+RATE_FILE = "notes.rate"
+_rate_clock = time.time     # the rate counts real seconds, whatever clock the notes' moments come from
 
 
 def _env_float(name, default, low=None):
@@ -391,11 +413,7 @@ class Activity:
         day = day_of(t)
         path = os.path.join(self.folder, f"{day}.{what}")
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-            try:
-                os.write(fd, (json.dumps(obj, separators=(",", ":")) + "\n").encode())
-            finally:
-                os.close(fd)
+            append_line(path, (json.dumps(obj, separators=(",", ":")) + "\n").encode())
         except OSError as e:
             self._write_failed = True
             logging.warning(f"[Activity] events are no longer written: {path}: {e.strerror or e}")
@@ -486,33 +504,50 @@ def begin_of(rec):
     return f.get("t") if isinstance(f, dict) else rec.get("begin", rec.get("t"))
 
 
+def is_note(rec):
+    """A record written in from outside (`nova note`): it says who wrote it, and its kind is none of Nova's."""
+    return isinstance(rec, dict) and "by" in rec and rec.get("kind") not in KINDS
+
+
+def wants(rec, kinds=None):
+    """Is the record one of these kinds?  None: every kind.  `lost` takes `back` with it, `note` every note."""
+    if not isinstance(rec, dict) or not isinstance(rec.get("kind"), str):
+        return False
+    if not kinds:
+        return True
+    kind = rec["kind"]
+    if is_note(rec):
+        return kind in kinds or NOTE in kinds
+    return kind in kinds or (kind == "back" and "lost" in kinds)
+
+
 def pick(recs, start=None, end=None, kinds=None, ends=False):
-    """The records from start to end of these kinds (lost takes back with it), in the order of their times.
-    `ends`: an event that ended is its end record alone (a search wants what happened, once); one that has
-    not ended is its begin record."""
-    want = set(kinds or KINDS)
-    if "lost" in want:
-        want.add("back")
-    out = [r for r in recs if isinstance(r, dict) and r.get("kind") in want and isinstance(r.get("t"), (int, float))
+    """The records from start to end of these kinds (wants), in the order of their times.  A record of a stretch
+    (an event's end record, a note) is there when its stretch meets start to end.  `ends`: an event that ended is
+    its end record alone (a search wants what happened, once); one that has not ended is its begin record."""
+    out = [r for r in recs if wants(r, kinds) and isinstance(r.get("t"), (int, float))
            and (start is None or r["t"] >= start)
-           and (end is None or r["t"] <= end or (r.get("state") == "end" and (begin_of(r) or r["t"]) <= end))]
+           and (end is None or r["t"] <= end
+                or ((r.get("state") == "end" or is_note(r)) and (begin_of(r) or r["t"]) <= end))]
     if ends:
         ended = {(r["kind"], begin_of(r)) for r in out if r.get("state") == "end"}
         ended |= {(r["kind"], begin_of(r)) for r in recs if isinstance(r, dict) and r.get("state") == "end"}
-        out = [r for r in out if r.get("state") != "begin" or (r["kind"], r["t"]) not in ended]
+        # (by `from` on both sides: a begin record's `t` is rounded, its `from` and the end's `from` rounded up)
+        out = [r for r in out if r.get("state") != "begin" or (r["kind"], begin_of(r)) not in ended]
     out.sort(key=lambda r: r["t"])
     return out
 
 
 def day_files(folder, what, start=None, end=None):
-    """The files of `what` (SAMPLES, EVENTS) in a camera's folder for the days from start to end (a day
-    before start too: an event that ended after midnight began the day before), oldest first."""
+    """The files of `what` (SAMPLES, EVENTS) in a camera's folder for the days from start to end, and a day on
+    either side: a record is filed under the day of its `t`, which for an event's end record and a note is where
+    its stretch ends (an event that began before midnight, a note of up to a day), oldest first."""
     try:
         names = os.listdir(folder)
     except OSError:
         return []
     first = day_of(start - 86400) if start is not None else None
-    last = day_of(end) if end is not None else None
+    last = day_of(end + NOTE_SPAN_S) if end is not None else None
     out = []
     for n in sorted(names):
         m = _DAY_FILE.match(n)
@@ -572,6 +607,179 @@ def remove_old(folder, days, now=None):
                 pass
 
 
+# ---------------------------------------------------------------------- writing a line whole
+
+_LOCK_AT = 1 << 62          # Windows: the byte locked, far beyond any data (its locks bar others' reads and writes)
+
+
+@contextlib.contextmanager
+def _exclusive(fd):
+    """This file to this process alone while the block runs, against every other writer that asks the same.
+    Linux and macOS: flock(2), which bars nothing to readers.  Windows: a lock on one byte at _LOCK_AT, where
+    nobody reads or writes (a Windows lock is mandatory: on data, a reader would get an error)."""
+    if os.name == "nt":
+        import msvcrt
+        os.lseek(fd, _LOCK_AT, os.SEEK_SET)
+        deadline = time.monotonic() + 10.0
+        while True:
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.001)       # (LK_LOCK would wait a whole second between its tries)
+        try:
+            yield
+        finally:
+            os.lseek(fd, _LOCK_AT, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def append_line(path, data):
+    """Append one line (bytes ending in a newline) to a day file, whole, beside any other process that appends to
+    it the same way: the camera's own process, `nova note` from the launcher, `nova serve`.
+
+    What keeps it whole: the file is opened to append (O_APPEND: on Linux and macOS each write goes to the end
+    at once, in the kernel; Windows' C library seeks to the end and then writes, two steps), and the writer holds
+    the file's lock (_exclusive) from before it looks at the end to after the last byte is written, so no other
+    writer's bytes can come between, on any of the three.  A line one write did not finish (a full disk) is
+    finished by the next writes while the lock is held; a line a crash cut off is ended with a newline first,
+    so that this one is not joined to it."""
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        with _exclusive(fd):
+            end = os.lseek(fd, 0, os.SEEK_END)
+            if end:
+                os.lseek(fd, end - 1, os.SEEK_SET)
+                if os.read(fd, 1) != b"\n":
+                    data = b"\n" + data
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+    finally:
+        os.close(fd)
+
+
+# ---------------------------------------------------------------------- notes
+
+def note_line(rec):
+    """A note as its line in a day file: JSON in UTF-8 as it is (a plate in any script stays its size), the
+    characters some readers take for the end of a line escaped (U+2028, U+2029, NEL; JSON escapes the others)."""
+    text = json.dumps(rec, ensure_ascii=False, separators=(",", ":"))
+    for ch in ("\u2028", "\u2029", "\x85"):
+        text = text.replace(ch, f"\\u{ord(ch):04x}")
+    return (text + "\n").encode("utf-8")
+
+
+def _not_a_number(text):
+    raise ValueError(f"{text} is not a number JSON has")
+
+
+def _finite(text):
+    """A number of `--data` as JSON has it: 1e999 would come back as Infinity, which is not JSON."""
+    v = float(text)
+    if v in (math.inf, -math.inf):
+        raise ValueError(f"{text[:20]} is beyond what a number can hold")
+    return v
+
+
+def make_note(kind, by, start, end, now, region=None, text=None, data=None):
+    """The record of a note -> (record, None), or (None, why not: a sentence).  start/end: its stretch (seconds
+    since 1970; the same for a moment).  `data`: a JSON object as text, or None."""
+    days = int(_env_float("NOVA_EVENTS_DAYS", DAYS, 1))
+    if not isinstance(kind, str) or not NOTE_KIND.match(kind):
+        return None, f"a note's kind is one word of lower-case letters a-z, digits and _, beginning with a letter, " \
+                     f"32 characters at most, not {str(kind)[:40]!r}"
+    if kind in KINDS + (NOTE,):
+        return None, f"{kind!r} is one of Nova's own kinds ({', '.join(KINDS)}; `note` means every note): a " \
+                     f"note takes a word of its own, such as `plate` or `fox`"
+    if not isinstance(by, str) or not by.strip() or len(by) > NOTE_BY or any(c < " " or c == "\x7f" for c in by):
+        return None, f"`--by` names who writes the note in 1 to {NOTE_BY} characters, without control characters"
+    if text is not None and len(text) > NOTE_TEXT:
+        return None, f"`--text` is {NOTE_TEXT} characters at most, not {len(text)} (more goes into `--data`)"
+    if end < start:
+        return None, "`--from` comes before `--to`"
+    if end - start > NOTE_SPAN_S:
+        return None, f"a note's stretch is a day at most, not {(end - start) / 3600:.1f} h"
+    if end > now + NOTE_AHEAD_S:
+        return None, f"a note is about a moment that has come, not {stamp(end)} (now: {stamp(now)})"
+    if start < now - days * 86400:
+        return None, f"event files keep {days} days: a note about {stamp(start)} would be removed at once"
+    obj = None
+    if data is not None:
+        if len(data.encode("utf-8", "surrogatepass")) > NOTE_LINE_BYTES:
+            return None, f"`--data` is longer than a whole note may be ({NOTE_LINE_BYTES} bytes)"
+        try:
+            obj = json.loads(data, parse_constant=_not_a_number, parse_float=_finite)
+        except (ValueError, RecursionError) as e:
+            return None, f"`--data` is not JSON ({str(e)[:80]})"
+        if not isinstance(obj, dict):
+            return None, "`--data` is a JSON object, `{...}`"
+    rec = {"kind": kind, "t": round(end, 3), "time": stamp(end), "from": moment(start), "to": moment(end),
+           "region": region, "text": text, "data": obj, "by": by, "written": moment(now)}
+    try:
+        size = len(note_line(rec))
+    except UnicodeEncodeError:
+        return None, "the note has characters that are not text (a broken UTF-8 sequence)"
+    if size > NOTE_LINE_BYTES:
+        return None, f"the note is {size} bytes as a line, {NOTE_LINE_BYTES} at most: make `--data` smaller"
+    return rec, None
+
+
+def _rate_ok(folder, per_s):
+    """May one more note be written into this camera's folder now?  The moments of the last second's notes are
+    in RATE_FILE, read and written under its lock: every process that writes notes counts the same ones."""
+    fd = os.open(os.path.join(folder, RATE_FILE), os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        with _exclusive(fd):
+            now = _rate_clock()
+            os.lseek(fd, 0, os.SEEK_SET)
+            recent = []
+            for word in os.read(fd, 1 << 16).split():
+                try:
+                    t = float(word)
+                except ValueError:
+                    continue
+                if now - 1.0 < t <= now + 1.0:          # (a clock set back leaves no moment in the future)
+                    recent.append(t)
+            if len(recent) >= per_s:
+                return False
+            recent.append(now)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.ftruncate(fd, 0)
+            os.write(fd, " ".join(f"{t:.6f}" for t in recent).encode())
+            return True
+    finally:
+        os.close(fd)
+
+
+def notes_per_s():
+    return int(_env_float("NOVA_NOTES_PER_S", NOTES_PER_S, 1))
+
+
+def write_note(folder, rec):
+    """Append a note (make_note) to the file of its day in a camera's folder -> None, "busy" (more than
+    NOTES_PER_S a second), or the OSError's text.  Nothing is logged: a note's content never reaches a log."""
+    per_s = notes_per_s()
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        if not _rate_ok(folder, per_s):
+            return "busy"
+        append_line(os.path.join(folder, f"{day_of(rec['t'])}.{EVENTS}"), note_line(rec))
+    except OSError as e:
+        return e.strerror or str(e)
+    return None
+
+
 # ---------------------------------------------------------------------- a request from the control channel
 
 def answer(activity, request):
@@ -584,6 +792,7 @@ def answer(activity, request):
     if request.get("cmd") == "samples":
         return {"ok": True, "samples": activity.samples(start, end)}
     kinds = request.get("kinds")
-    if kinds is not None and (not isinstance(kinds, list) or not set(kinds) <= set(KINDS)):
-        return failure("bad_parameter", f"kinds are some of {', '.join(KINDS)}.")
+    if kinds is not None and (not isinstance(kinds, list) or not all(isinstance(k, str) and NOTE_KIND.match(k)
+                                                                     for k in kinds)):
+        return failure("bad_parameter", f"kinds are words: some of {', '.join(KINDS)}, or a note's kind.")
     return {"ok": True, "events": activity.events(start, end, kinds, ends=bool(request.get("ends", True)))}
