@@ -1,6 +1,15 @@
 # Changelog
 
 
+## 2026-12-12 — `nova look`: stills of a running camera from the video it keeps in memory
+
+- **`nova look [ID ...]`** asks a running camera's process over its control channel for a JPEG: the still of now, of a moment its memory holds (`--at -10s`, `--at 02:13:20`), a sheet of several moments with the time of each in its corner (`--from -30s --tiles 9`), or a region of the picture cut out of the camera's own pixels (`--zoom 0.5,0.4,0.2,0.2`). No second connection to the camera, for a window, a recorder and a camera that does neither; `--json` gives a program what each still shows. The [user guide](docs/user-guide.md#stills-from-memory-nova-look) has the details.
+- **What memory holds**: every camera keeps the packets since its last key picture, and with `--recent TIME` that much of them, as they came (`NOVA_RECENT_MB`, 512, at most). It costs the size of the stream: four 1080p cameras at 10 pictures a second sent 4 to 19 MB in five minutes. `nova status` shows it (`last 0:10:00 in memory (23 MB)`).
+- **Nothing is decoded until a still is asked for.** `nova start ID --headless --recent 10m` keeps the packets of a camera that is neither shown nor recorded and decodes nothing: 0.5 % of a core for a 1080p camera at 10 pictures a second, 2.4 % for a 2160p HEVC camera at 8 Mbit/s.
+- **A still is decoded on one thread.** What a decoder allocates stays with the process (glibc keeps it for the next one), and frame threads multiply it. On the Linux machine (24 cores), with the memory handed back after each still (`malloc_trim`): a 2160p HEVC still at the end of 2 s between key pictures took 683 ms at most and left 7 MB with the process on one thread, 373 ms and 36 to 132 MB on two, 329 ms and 146 to 165 MB on four. Measured with the test cameras of the day (an RTSP server on the same machine, FFmpeg's test picture): a still of now 19 to 30 ms at 1080p and 10 a second, 27 to 95 ms at 25, 130 to 590 ms at 2160p; a sheet of nine key pictures 50 and 220 ms; `nova look` for five cameras at once 0.29 to 0.69 s. The 2160p camera's process was 20 MB larger after twenty stills and sheets, the 1080p ones 0 and 6 MB.
+- Tests for the memory, the stills, sheets, regions and the label, the control command and the launcher's `look`.
+
+
 ## 2026-12-11 — `--accel amf` ended the process on Windows, a copy at its start and a window at its first reconnect; the start of a copy on a Radeon
 
 The comparison of the day's other entry, on a mini PC with a Ryzen 9 5900HX and its Radeon (Windows 11, the `av` wheel 19.0.2): the code before the two changes to the start of a connection beside today's, four cameras, 14 s recorded without a window.

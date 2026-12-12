@@ -35,15 +35,16 @@ RECENT_MB = 512                 # with --recent: megabytes at most (NOVA_RECENT_
 NOT_KEPT = ("rawvideo", "wrapped_avframe")
 # FFmpeg's own decoders that only decode through a device (videoworker.DEVICE_ONLY)
 NO_SOFTWARE = ("av1",)
-# The decoder a still is made with runs on one thread, on two for a picture larger than 1080p.  What a decoder
-# allocates stays with the process when it is freed (glibc keeps it for the next one), and frame threads
-# multiply it: megabytes a camera's process grew by after its first stills, and the time of a still at the end
-# of 2 s between key pictures at 25 a second (a 24-core PC, December 2026):
-#     2160p HEVC   1 thread +140 MB 762 ms    2 threads +190 MB 443 ms    4: +290 MB 274 ms    8: +430 MB 260 ms
-#     1080p H.264  1 thread  +36 MB 124 ms                                                      8:  +75 MB  60 ms
-# malloc_trim() after a still hands most of it back where there is one (give_back): +7 MB with one thread.
-LARGE_PICTURE = 1920 * 1088
-LARGE_THREADS = 2
+# The decoder a still is made with runs on one thread.  What a decoder allocates stays with the process when
+# it is freed (glibc keeps it for the next one), and frame threads multiply it; malloc_trim() after a still
+# hands most of it back where there is one (give_back).  Megabytes a camera's process grew by after its first
+# stills with give_back(), and the time of a still at the end of 2 s between key pictures at 25 a second
+# (a 24-core PC, December 2026):
+#     2160p HEVC     1 thread +7 MB 683 ms at most    2 threads +36 to 132 MB 373 ms    4: +146 to 165 MB 329 ms
+#     1080p25 H.264  1 thread +6 MB 118 ms             1080p10 H.264  1 thread 47 ms
+# Without give_back() one thread had left +140 MB (2160p) and +36 MB (1080p) behind.  Half a second more for
+# the rare 2160p still is cheaper than a hundred megabytes kept by every camera that was once asked.
+THREADS = 1
 TILES = 6                       # stills on a sheet where no count is asked for
 MAX_TILES = 36
 MAX_DECODED = 1500              # packets decoded for one request at most; past it the stills are key pictures
@@ -292,7 +293,7 @@ class Recent:
                 ctx.width, ctx.height = conn.width, conn.height
             if conn.extradata:
                 ctx.extradata = conn.extradata
-            ctx.thread_type, ctx.thread_count = "FRAME", threads_for(conn.width, conn.height)
+            ctx.thread_count = THREADS
             ctx.open()
         except Exception as e:
             raise LookError(f"no decoder for the camera's {conn.codec}: {short_err(e)}")
@@ -329,10 +330,6 @@ class Recent:
             i = prev[0].pts if prev[0].pts is not None else k
             stills.setdefault(i, _Still(prev[0], zoom, tile_w))
         return n
-
-
-def threads_for(width, height):
-    return LARGE_THREADS if width * height > LARGE_PICTURE else 1
 
 
 _trim = None
