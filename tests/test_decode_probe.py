@@ -11,6 +11,7 @@ import time
 import pytest
 from PySide6.QtGui import QGuiApplication
 
+import camsource
 import videoworker
 from videoworker import VideoWorker
 
@@ -60,12 +61,12 @@ def test_unparsable_url_does_not_kill_the_worker(worker, url, caplog):
 
 def test_any_answering_address_is_enough(worker, monkeypatch, listening, closed_port):
     # dual-stack host whose first address is dead: the old probe gave up at the first refusal
-    monkeypatch.setattr(videoworker.socket, "getaddrinfo", lambda *a, **k: _infos(closed_port, listening))
+    monkeypatch.setattr(camsource.socket, "getaddrinfo", lambda *a, **k: _infos(closed_port, listening))
     assert worker._probe_host("rtsp://cam.example/x", 2.0) is None
 
 
 def test_all_addresses_refusing_is_reported_at_once(worker, monkeypatch, closed_port):
-    monkeypatch.setattr(videoworker.socket, "getaddrinfo", lambda *a, **k: _infos(closed_port, closed_port))
+    monkeypatch.setattr(camsource.socket, "getaddrinfo", lambda *a, **k: _infos(closed_port, closed_port))
     t0 = time.monotonic()
     reason = worker._probe_host("rtsp://cam.example:554/x", 8.0)
     assert reason and "refused" in reason.lower() and reason.startswith("cam.example:554")
@@ -74,15 +75,15 @@ def test_all_addresses_refusing_is_reported_at_once(worker, monkeypatch, closed_
 
 def test_dns_failure_and_bad_names(worker, monkeypatch):
     def gai(*a, **k): raise socket.gaierror(-2, "Name or service not known")
-    monkeypatch.setattr(videoworker.socket, "getaddrinfo", gai)
+    monkeypatch.setattr(camsource.socket, "getaddrinfo", gai)
     assert worker._probe_host("rtsp://nosuch.example/x", 1.0) == "nosuch.example: Name or service not known"
     def idna(*a, **k): raise UnicodeError("label too long")
-    monkeypatch.setattr(videoworker.socket, "getaddrinfo", idna)
+    monkeypatch.setattr(camsource.socket, "getaddrinfo", idna)
     assert "label too long" in worker._probe_host("rtsp://bad.example/x", 1.0)
 
 
 def test_slow_dns_is_bounded_and_stop_interrupts_it(worker, monkeypatch):
-    monkeypatch.setattr(videoworker.socket, "getaddrinfo", lambda *a, **k: time.sleep(3) or _infos(1))
+    monkeypatch.setattr(camsource.socket, "getaddrinfo", lambda *a, **k: time.sleep(3) or _infos(1))
     t0 = time.monotonic()
     assert worker._probe_host("rtsp://slow.example/x", 0.5) == "slow.example: name lookup timed out"
     assert time.monotonic() - t0 < 1.5
@@ -94,7 +95,7 @@ def test_slow_dns_is_bounded_and_stop_interrupts_it(worker, monkeypatch):
 
 def test_silent_host_honours_stop(worker, monkeypatch):
     # an address that never answers (TEST-NET-1 is not routed; some CI networks refuse at once instead)
-    monkeypatch.setattr(videoworker.socket, "getaddrinfo",
+    monkeypatch.setattr(camsource.socket, "getaddrinfo",
                         lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.1", 554))])
     threading.Timer(0.3, lambda: setattr(worker, "run_flag", False)).start()
     t0 = time.monotonic()

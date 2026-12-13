@@ -2,6 +2,7 @@
 import logging
 import queue
 
+import camsource
 import videoworker
 from videoworker import VideoWorker
 
@@ -25,7 +26,7 @@ def test_sara_timeout_is_parsed_once_with_a_fallback(monkeypatch, caplog):
     monkeypatch.setenv("SARA_TIMEOUT", "7000000")
     assert videoworker._timeout_us() == 7_000_000 and videoworker._timeout_seconds() == 7.0
     monkeypatch.setenv("SARA_TIMEOUT", "10s")
-    monkeypatch.setattr(videoworker, "_bad_timeout_warned", False)
+    monkeypatch.setattr(camsource, "_bad_timeout_warned", False)
     with caplog.at_level(logging.WARNING):
         assert videoworker._timeout_us() == 5_000_000
         assert videoworker._build_conn_options("rtsp://h/x")["timeout"] == "5000000"

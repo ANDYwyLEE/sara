@@ -4,9 +4,6 @@ recorder and the streamer."""
 
 import os
 import math
-from urllib.parse import urlparse
-import socket
-import selectors
 import errno
 import threading
 import re
@@ -26,6 +23,10 @@ from util import (LINUX, MAC, WSL, mask_url, display_url, vaapi_node, short_err 
                   accel_obstacle, v4l2_decoders, KNOWN_HWACCELS, cpu_idle, NVIDIA_ACCELS, ADAPTER_ACCELS,
                   nvidia_driver_missing, answers_for, process_gone)
 from codec_names import get_friendly_codec_name
+import camsource
+from camsource import (mask as _mask, timeout_us as _timeout_us, conn_options as _build_conn_options,
+                       timeout_seconds as _timeout_seconds, device_source as _device_source, strerror as _strerror,
+                       PROBE_PORTS)
 from ffparser import FFmpegParser, for_codec
 from dispframe import DisplayFrame, GL_DIRECT_FORMATS, rgba_lines
 from campacket import CamStream, CamPacket, FRAME, PACKET
@@ -112,10 +113,6 @@ MAY_HANG_DECODERS = ("_v4l2m2m",)
 V4L2_DECODER_BUFFERS = {"num_capture_buffers": "12", "num_output_buffers": "4"}
 HW_ANSWER_S = 5.0            # less than the 10 s without a picture that end a connection
 _LEFT_BEHIND = []           # decoders that never answered: their thread is inside them, they are not freed
-# schemes whose host is probed with a plain TCP connect before av.open(), and their default ports
-PROBE_PORTS = {"rtsp": 554, "rtsps": 322, "rtmp": 1935, "rtmps": 443, "http": 80, "https": 443, "tcp": None}
-_CONNECT_IN_PROGRESS = {errno.EINPROGRESS, errno.EWOULDBLOCK, errno.EALREADY,
-                        getattr(errno, "WSAEWOULDBLOCK", 10035)}
 
 _NOT_IMPLEMENTED = getattr(av.error, "NotImplementedError", ())    # ENOSYS, as PyAV raises it
 HW_RETRY_S = 300.0          # a hardware decoder that failed is tried again after 5 min, then 10, 20, ...
@@ -151,18 +148,6 @@ LOAD_SETTLED_S = 60.0       # ... but not while the cameras of a wall are still 
 CONV_NAMED = 0.1            # the conversion for the window is named in those lines from this share of a picture's time on
 RERESOLVE_AFTER = 3         # connection attempts without a picture before onvif:// etc. are resolved again
 RERESOLVE_MIN_S = 60.0
-
-
-def _mask(url) -> str:
-    """mask_url(), plus URLs whose password contains '/' or '@' (mask_url cannot see where such a
-    password ends): everything before the last '@' of the address is hidden."""
-    s = mask_url(url)
-    head, sep, rest = s.partition("://")
-    if sep and "@" in rest:
-        userinfo, _, tail = rest.rpartition("@")
-        if not re.fullmatch(r"[^:/@]*(:\*\*\*)?", userinfo):
-            return f"{head}://***@{tail}"
-    return s
 
 
 def _queue_nowait_put(q, i):
@@ -203,36 +188,6 @@ def _audio_stall_s() -> float:
     except ValueError:
         return AUDIO_STALL_S
 
-
-_bad_timeout_warned = False
-
-def _timeout_us() -> int:
-    """SARA_TIMEOUT in microseconds (default 5 s for camera input); a malformed value warns once."""
-    global _bad_timeout_warned
-    v = os.getenv("SARA_TIMEOUT", "5000000")
-    try:
-        return max(1, int(v))
-    except ValueError:
-        if not _bad_timeout_warned:
-            _bad_timeout_warned = True
-            logging.warning(f"[VideoWorker] SARA_TIMEOUT={v!r} is not a number of microseconds; using 5 s")
-        return 5_000_000
-
-def _build_conn_options(url):
-    s = str(_timeout_us())
-    logging.trace(f"[VideoWorker] SARA_TIMEOUT={s}")
-    options = {}
-    if not url: return options
-    if url.startswith('rtsp'):
-        options['rtsp_transport'] = 'tcp'
-        options['timeout'] = s      # rtsp demuxer: socket I/O timeout (us), passed on to its TCP connection
-        options['rw_timeout'] = s
-    elif url.startswith(('rtmp', 'srt', 'http', 'tcp', 'udp')):
-        options['rw_timeout'] = s
-    return options
-
-def _timeout_seconds() -> float:
-    return max(1.0, _timeout_us() / 1_000_000)
 
 def accel_supported(accel: str) -> bool:
     """A name Sara knows how to try (an unknown one ends the camera). Whether this FFmpeg build can do it
@@ -301,27 +256,8 @@ def _decoder_candidates(accel: str, codec_name: str) -> list[str]:
         return []
     return [name]
 
-def _device_source(src: str):
-    """Map capture-device inputs to (file, format). Returns (None, None) for an unusable spec.
-       '0'                      -> /dev/video0 (v4l2) | 0:none (avfoundation)
-       v4l2:///dev/video2       -> explicit format
-       dshow://video=Camera     -> Windows DirectShow (device *name* required)
-       avfoundation://0         -> macOS"""
-    if src.isdigit():
-        if LINUX or WSL: return f"/dev/video{src}", "v4l2"
-        if MAC: return f"{src}:none", "avfoundation"
-        return None, None
-    m = re.match(r'^(v4l2|video4linux2|dshow|avfoundation|gdigrab|x11grab)://(.*)$', src)
-    if m:
-        return m.group(2), m.group(1)
-    return src, None
-
 def _delay(seconds: float) -> str:
     return f"{seconds / 60:.0f} min" if seconds >= 60 else f"{seconds:.0f} s"
-
-def _strerror(code: int) -> str:
-    # socket.errorTab: Windows' WSA error texts (os.strerror() does not know them)
-    return getattr(socket, "errorTab", {}).get(code) or os.strerror(code)
 
 def _copy_codec_params(ctx, base):
     """What a fresh decoder context needs from the demuxer's one (avcodec_parameters_to_context is not
@@ -1233,18 +1169,14 @@ class VideoWorker(QThread):
         is reported immediately, a silent one after budget_s (the SARA_TIMEOUT av.open() would spend)."""
         self._url_hint = ""
         try:
-            p = urlparse(url)
-            scheme, host = p.scheme, p.hostname
-            port = p.port if scheme in PROBE_PORTS and host else None
-        except ValueError:
+            target = camsource.probe_target(url)
+        except camsource.BadURL:
             # e.g. a password with an unencoded / ? # [ ]: Python's error text contains a piece of it
             self._warn_bad_url(url)
             return None
-        if scheme not in PROBE_PORTS or not host:
+        if target is None:
             return None
-        port = port or PROBE_PORTS[scheme]
-        if not port:
-            return None
+        host, port = target
         try:
             return self._probe_tcp(host, port, budget_s)
         except Exception as e:          # the probe is an optimisation; it must never take the worker down
@@ -1284,74 +1216,11 @@ class VideoWorker(QThread):
                             f"containing / ? # @ [ ] must be percent-encoded (%2F %3F %23 %40 %5B %5D); trying anyway")
 
     def _getaddrinfo(self, host, port, deadline):
-        """getaddrinfo() that stop() and the deadline can abandon (a DNS lookup cannot be interrupted).
-        Returns (infos, None), (None, reason), or (None, None) when stopped."""
-        box = {}
-        done = threading.Event()
-        def lookup():
-            try:
-                box["r"] = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
-            except Exception as e:      # OSError, UnicodeError for an invalid name
-                box["e"] = e
-            finally:
-                done.set()
-        threading.Thread(target=lookup, name="sara-dns", daemon=True).start()
-        while not done.wait(0.25):
-            if not self.run_flag:
-                return None, None
-            if time.monotonic() >= deadline:
-                return None, f"{host}: name lookup timed out"
-        if "e" in box:
-            e = box["e"]
-            return None, f"{host}: {getattr(e, 'strerror', None) or e}"
-        return box["r"], None
+        """getaddrinfo() that stop() and the deadline can abandon (camsource.lookup)."""
+        return camsource.lookup(host, port, deadline, lambda: self.run_flag)
 
     def _probe_tcp(self, host, port, budget_s):
-        deadline = time.monotonic() + budget_s
-        infos, reason = self._getaddrinfo(host, port, deadline)
-        if infos is None:
-            return reason
-        sel = selectors.DefaultSelector()
-        pending = []
-        errors = []
-        try:
-            for family, stype, proto, _, addr in infos:
-                try:
-                    sock = socket.socket(family, stype, proto)
-                except OSError as e:
-                    errors.append(e.strerror or str(e))
-                    continue
-                sock.setblocking(False)
-                rc = sock.connect_ex(addr)
-                if rc == 0:
-                    sock.close()
-                    return None
-                if rc in _CONNECT_IN_PROGRESS:
-                    sel.register(sock, selectors.EVENT_WRITE)
-                    pending.append(sock)
-                else:
-                    errors.append(_strerror(rc))        # refused, no route, ...
-                    sock.close()
-            while pending and self.run_flag:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    break
-                for key, _ in sel.select(min(0.5, left)):
-                    sock = key.fileobj
-                    rc = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
-                    if rc == 0:
-                        return None
-                    errors.append(_strerror(rc))
-                    sel.unregister(sock)
-                    pending.remove(sock)
-                    sock.close()
-        finally:
-            for sock in pending:
-                sock.close()
-            sel.close()
-        if pending or not errors:
-            return f"{host}:{port} does not answer"
-        return f"{host}:{port}: {errors[-1]}"
+        return camsource.probe_tcp(host, port, budget_s, lambda: self.run_flag)
 
     # ------------------------------------------------------------------ decoder selection
     def _accel_never(self):
