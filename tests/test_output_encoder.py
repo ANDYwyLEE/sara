@@ -223,13 +223,14 @@ def test_quick_sync_gets_no_b_frames_unless_asked(tmp_path, monkeypatch):
         w = avwriter.AVWriter("qsv", path=str(tmp_path / "q.mp4"), width=320, height=180, fps=10,
                               enc_v_opts=enc, audio_enable=False)
         try:
-            return w.v_encoder, dict(w.v_stream.codec_context.options)
+            return w.v_encoder, dict(w.v_stream.codec_context.options).get("bf")
         finally:
             w.open_failed = "not opened in this test"         # nothing to flush
             w.close()
 
-    assert options() == ("h264_qsv", {"bf": "0"})
-    assert options(bf="2")[1]["bf"] == "2"                    # the user's choice stays
+    # (bf alone is looked at: PyAV 19.1 lists the muxer's options, movflags and flush_packets, with the encoder's)
+    assert options() == ("h264_qsv", "0")
+    assert options(bf="2")[1] == "2"                          # the user's choice stays
 
 
 def test_a_dts_that_does_not_increase_costs_no_frame(tmp_path, caplog):

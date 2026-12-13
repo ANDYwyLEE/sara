@@ -385,7 +385,9 @@ def test_the_openapi_document_has_every_command_and_parameter():
 # ---------------------------------------------------------------- (3) the examples are real output
 
 def _masked(cmd, text):
-    """An example's output with what varies from run to run (api.F varies: ms, an encoder's bytes) made equal."""
+    """An example's output with what varies from run to run (api.F varies: ms, an encoder's bytes) made equal,
+    and the size of the gate's recording, which is its muxer's: the world's three minutes are a file one byte
+    longer from PyAV 19.1 than from 19.0 (FFmpeg writes its version into the file, and that grew a digit)."""
     varies = {f.name for f in api.COMMANDS[cmd]["fields"] if f.varies}
     out = []
     for line in text.splitlines():
@@ -396,6 +398,8 @@ def _masked(cmd, text):
             continue
         if r.get("ok"):
             r.update({k: "*" for k in varies if k in r})
+        if isinstance(r.get("recorded"), dict) and r["recorded"].get("files") == 1:
+            r["recorded"]["bytes"] = "*"
         out.append(json.dumps(r))
     return out
 
