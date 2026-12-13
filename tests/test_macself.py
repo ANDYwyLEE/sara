@@ -43,9 +43,9 @@ class Libc:
 
 def test_become_replaces_the_process_and_hands_the_responsibility_over():
     libc = Libc(spawn_rc=2)
-    why = macself.become(["/v/python", "-u", "nova.py", "--camera", "yard cam"], {"A": "1", "PYTHONPATH": "/n"}, libc)
+    why = macself.become(["/v/python", "-u", "sara.py", "--camera", "yard cam"], {"A": "1", "PYTHONPATH": "/n"}, libc)
     assert libc.calls == [("init",), ("flags", macself.POSIX_SPAWN_SETEXEC), ("disclaim", 1),
-                          ("spawn", b"/v/python", [b"/v/python", b"-u", b"nova.py", b"--camera", b"yard cam"],
+                          ("spawn", b"/v/python", [b"/v/python", b"-u", b"sara.py", b"--camera", b"yard cam"],
                            [b"A=1", b"PYTHONPATH=/n"]),
                           ("destroy",)]
     assert why == f"posix_spawn: {os.strerror(2)}"          # it came back: the command was not started
@@ -63,16 +63,16 @@ def test_become_says_why_it_could_not_and_leaves_the_plain_way_open():
 
 @pytest.mark.skipif(sys.platform == "win32", reason="exec on Windows starts a second process; the launcher uses macself on macOS only")
 def test_the_command_runs_with_its_arguments_and_environment():
-    env = dict(os.environ, NOVA_MACSELF_TEST="kept")
+    env = dict(os.environ, SARA_MACSELF_TEST="kept")
     p = subprocess.run([sys.executable, os.path.join(HERE, "macself.py"), sys.executable, "-c",
-                        "import os, sys; print(os.environ['NOVA_MACSELF_TEST'], sys.argv[1:])", "a", "b c"],
+                        "import os, sys; print(os.environ['SARA_MACSELF_TEST'], sys.argv[1:])", "a", "b c"],
                        capture_output=True, text=True, env=env, timeout=60)
     assert p.returncode == 0 and p.stdout.strip() == "kept ['a', 'b c']"
     if sys.platform != "darwin":
         assert p.stderr == ""                               # nothing to say where nothing is handed over
-    p = subprocess.run([sys.executable, os.path.join(HERE, "macself.py"), "/nonexistent/nova-python"],
+    p = subprocess.run([sys.executable, os.path.join(HERE, "macself.py"), "/nonexistent/sara-python"],
                        capture_output=True, text=True, timeout=60)
-    assert p.returncode == 1 and "macself: /nonexistent/nova-python: " in p.stderr and "Traceback" not in p.stderr
+    assert p.returncode == 1 and "macself: /nonexistent/sara-python: " in p.stderr and "Traceback" not in p.stderr
     for bad in ([], ["--venv", "/v/python"], ["--frobnicate", "x"]):
         p = subprocess.run([sys.executable, os.path.join(HERE, "macself.py"), *bad], capture_output=True, text=True, timeout=60)
         assert p.returncode == 1 and "python macself.py [--venv PYTHON] COMMAND" in p.stderr, bad
@@ -94,7 +94,7 @@ def test_on_a_mac_the_command_answers_for_itself_under_the_same_pid():
     out, err = p.communicate(timeout=60)
     assert p.returncode == 0 and err == "", err
     pid, who = out.strip().split(" ", 1)
-    assert int(pid) == p.pid                                # the launcher's pid file and `nova stop` hold
+    assert int(pid) == p.pid                                # the launcher's pid file and `sara stop` hold
     assert who.startswith(f"({p.pid}, ")                    # and macOS asks this process, not the one that started it
     assert util.answers_for() is None or util.answers_for()[0] != p.pid
 

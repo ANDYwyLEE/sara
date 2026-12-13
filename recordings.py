@@ -1,4 +1,4 @@
-"""A camera's recordings on disk as a source of pictures (`nova look`, `nova clip`): what memory (recent.py)
+"""A camera's recordings on disk as a source of pictures (`sara look`, `sara clip`): what memory (recent.py)
 no longer holds, the files under videos/NAME/ still may.
 
 What is here:
@@ -192,7 +192,7 @@ def index(folder, now=None):
 
 
 def summary(segments, now=None):
-    """`recorded` of `nova cameras` (api.py): {"from", "to", "bytes", "files"} by the names alone; None without
+    """`recorded` of `sara cameras` (api.py): {"from", "to", "bytes", "files"} by the names alone; None without
     a file.  `from` is the first file's first minute (to the second once the file is opened by a request)."""
     from api import moment
     if not segments:
@@ -209,7 +209,7 @@ def summary(segments, now=None):
 class Opened:
     """What a request needs of a file: when its first picture came (`start`; `exact`: from its tag, else
     estimated), its first picture's timestamp, its length, its video's connection (recent._Conn) and its
-    streams.  Kept by path, size and time of change (a nova serve asked twice opens a file once)."""
+    streams.  Kept by path, size and time of change (a sara serve asked twice opens a file once)."""
     __slots__ = ("path", "start", "exact", "pts0", "tb", "seconds", "conn", "codec", "audio", "encoder", "key")
 
     @property
@@ -261,7 +261,7 @@ def _read_facts(c, seg):
     o.conn = _Conn(v)
     o.codec = o.conn.codec
     o.audio = next((s.codec_context.name for s in c.streams.audio), None)
-    # the stream's own `encoder`, which Nova's recorder writes where it encodes (Lavc...: FFmpeg's default)
+    # the stream's own `encoder`, which Sara's recorder writes where it encodes (Lavc...: FFmpeg's default)
     enc = v.metadata.get("encoder") or ""
     o.encoder = enc if enc and not enc.startswith("Lav") else None
     if c.duration:
@@ -380,7 +380,7 @@ class Source:
 
     def note_old(self, o):
         if not o.exact:
-            note = ("a recording written before Nova kept its exact start: its times are from its name and when it "
+            note = ("a recording written before Sara kept its exact start: its times are from its name and when it "
                     "was last written to, right to about a second")
             if note not in self.notes:
                 self.notes.append(note)
@@ -480,7 +480,7 @@ def look(source, at=None, start=None, end=None, tiles=None, zoom=None, width=Non
         a = max(a, first)
         if end is not None and float(end) > last + 1.0:
             source.notes.append(f"the recordings end at {clock_text(last)}: the sheet ends there (what came after "
-                                f"is in the camera's memory: nova look --at)")
+                                f"is in the camera's memory: sara look --at)")
         moments = [a + (b - a) * i / (n - 1) for i in range(n)]
     kept, seen, missed, gaps, found = [], set(), 0, [], []
     for t in moments:
@@ -526,7 +526,7 @@ def clip(source, camera, path, start, end=None, now=None, **kw):
     """A clip of the recordings (clip.make, which says what the options are): one file's stretch, from the key
     picture at or before `start`; it ends where the file ends, and says where the next one goes on.  `--as
     copy` is the file's own packets, its sound with them.  One clip of a camera's files at a time in this
-    process (nova serve), as the camera makes one of its memory at a time."""
+    process (sara serve), as the camera makes one of its memory at a time."""
     import clip as clips
     from recent import LookError, clock_text, give_back
     kw = {k: v for k, v in kw.items() if v is not None}     # not given: clip.make's own (640 wide, 10 a second)

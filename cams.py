@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""cams.py - implementation of the `nova` launcher (./nova on Linux and macOS, nova.bat on Windows).
+"""cams.py - implementation of the `sara` launcher (./sara on Linux and macOS, sara.bat on Windows).
 
 The launcher is driven by cameras.ini, which holds the camera URLs *with* their passwords and is
 listed in .gitignore, so credentials never reach the repository.  cameras.example.ini is the
-committed template.  `nova -h` prints the commands.
+committed template.  `sara -h` prints the commands.
 """
 import os
 import re
@@ -27,8 +27,19 @@ import errno
 HERE = os.path.dirname(os.path.abspath(__file__))
 INI = os.path.join(HERE, "cameras.ini")
 EXAMPLE = os.path.join(HERE, "cameras.example.ini")
-PIDS = os.path.join(HERE, ".nova-pids.json")
-PIDS_LOCK = os.path.join(HERE, ".nova-pids.lock")
+PIDS = os.path.join(HERE, ".sara-pids.json")
+PIDS_LOCK = os.path.join(HERE, ".sara-pids.lock")
+OLD_PIDS = os.path.join(HERE, ".nova-pids.json")         # the record under the name before 2.0
+NOTES = True            # False in a command whose standard error a program reads (the API's): no notes there
+
+
+def adopt_old_pids():
+    """Cameras started before the upgrade (by `nova start`) stay known: their record takes its new name."""
+    if os.path.exists(OLD_PIDS) and not os.path.exists(PIDS):
+        try:
+            os.replace(OLD_PIDS, PIDS)
+        except OSError:
+            pass
 LOGDIR = os.path.join(HERE, "logs")
 LAYOUTS = os.path.join(HERE, "layouts")
 WINDOWS = os.name == "nt"
@@ -46,7 +57,7 @@ CONTROL_STALE_S = 60.0      # a control socket nobody listens on is removed when
 LOG_ROTATE = 50 * 1024 * 1024   # a log above this size moves to ID.log.1 when the camera starts
 LET_GO_S = 5.0                  # memory's oldest seconds, which it may let go of while it is asked (_covers)
 LOOK_ANSWER_S = 60.0        # a still is waited for this long (a long stretch between key pictures on a small board)
-STREAM_WAIT_S = 15.0        # nova stream waits this long for its reply (a camera without a key picture yet waits 10 s)
+STREAM_WAIT_S = 15.0        # sara stream waits this long for its reply (a camera without a key picture yet waits 10 s)
 LOOK_KEPT_S = 3600.0        # stills in the launcher's own folder are removed when they are older than this
 CLIP_ANSWER_S = 60.0        # a clip is waited for this long and CLIP_PER_S times the stretch asked for
 CLIP_PER_S = 2.0            # (2160p HEVC --as video took 0.08 of real time on a 24-core PC, 0.3 on one core)
@@ -54,40 +65,40 @@ CLIPS_KEPT_S = 86400.0      # clips in the launcher's own folder are removed whe
 CLIPS_MAX_MB = 2048         # ... and the oldest of them while together they are larger than this
 CLIP_FREE_MB = 1024         # no clip into that folder while its disk has less than this free
 EVENTS_POLL_S = 0.5         # --follow and --wait look at the event files this often
-EVENTS_BACK_S = 3600.0      # nova events without --from: this far back
+EVENTS_BACK_S = 3600.0      # sara events without --from: this far back
 CAMERA_KEYS = ("name", "url", "opts", "enabled")
 DEFAULT_KEYS = ("opts", "python", "stagger", "camera")
 
 USAGE = """\
-nova - start and stop the Nova cameras listed in cameras.ini (template: cameras.example.ini)
+sara - start and stop the Sara cameras listed in cameras.ini (template: cameras.example.ini)
 
-  nova start  [ID ...] [nova.py options]   a window per camera: every enabled camera, or the given ids
-  nova record [ID ...] [nova.py options]   the same without windows, recording from the first frame
-  nova run    [ID]     [nova.py options]   one camera in this terminal: log on screen, Ctrl-C quits
-  nova stop   [ID ...] [--timeout S]       stop cameras started by start/record (saves state like Ctrl-C)
-  nova restart [ID ...] [nova.py options]  stop, then start again as launched (record stays record, layout stays)
-  nova status                              launched cameras: running or exited, uptime, recording/stream state
+  sara start  [ID ...] [sara.py options]   a window per camera: every enabled camera, or the given ids
+  sara record [ID ...] [sara.py options]   the same without windows, recording from the first frame
+  sara run    [ID]     [sara.py options]   one camera in this terminal: log on screen, Ctrl-C quits
+  sara stop   [ID ...] [--timeout S]       stop cameras started by start/record (saves state like Ctrl-C)
+  sara restart [ID ...] [sara.py options]  stop, then start again as launched (record stays record, layout stays)
+  sara status                              launched cameras: running or exited, uptime, recording/stream state
 {api_usage}
-  nova list                                cameras, enabled state and options (passwords masked)
-  nova find [NETWORK | ADDRESS ...]        look for cameras on the network (ONVIF, RTSP), ask for the user name and
+  sara list                                cameras, enabled state and options (passwords masked)
+  sara find [NETWORK | ADDRESS ...]        look for cameras on the network (ONVIF, RTSP), ask for the user name and
                                            password of the ones you pick, and add them to cameras.ini
-  nova doctor                              versions, drivers, FFmpeg build, masked config: paste it into a bug report
-  nova layout save NAME                    remember which cameras are open and where (layouts/NAME.json)
-  nova layout list                         saved layouts
-  nova start --layout NAME                 open exactly those cameras where they were saved
-  nova layout apply NAME                   move the open windows to that layout's places now
-  nova layout export NAME FORMAT           window rules that place that layout on a Wayland desktop
+  sara doctor                              versions, drivers, FFmpeg build, masked config: paste it into a bug report
+  sara layout save NAME                    remember which cameras are open and where (layouts/NAME.json)
+  sara layout list                         saved layouts
+  sara start --layout NAME                 open exactly those cameras where they were saved
+  sara layout apply NAME                   move the open windows to that layout's places now
+  sara layout export NAME FORMAT           window rules that place that layout on a Wayland desktop
                                            (FORMAT: sway, kwin, hyprland = Lua 0.55+, hyprlang = 0.53-0.54)
-  nova desktop install                     Linux: a desktop entry and Nova's icon in ~/.local/share, where the
+  sara desktop install                     Linux: a desktop entry and Sara's icon in ~/.local/share, where the
                                            task bar of a Wayland desktop looks a window's icon up (and a menu entry)
-  nova desktop remove                      take them away again
-  nova -h                                  this text          nova.py --help    every camera option
+  sara desktop remove                      take them away again
+  sara -h                                  this text          sara.py --help    every camera option
   -c FILE                                  use FILE instead of cameras.ini (stop and restart without ids
                                            then mean the cameras launched with FILE)
 
-Words that do not start with '-' are camera ids; everything from the first option on goes to nova.py:
-  nova start frontdoor -r                  window and recording
-  nova record yard -t rtmp://...           headless recording plus a live stream
+Words that do not start with '-' are camera ids; everything from the first option on goes to sara.py:
+  sara start frontdoor -r                  window and recording
+  sara record yard -t rtmp://...           headless recording plus a live stream
 Options a camera should always get belong in its cameras.ini section (opts = -r).
 run ID --layout NAME puts one camera at its place in that layout.
 start/record detach from the terminal and write logs/ID.log; run stays attached.
@@ -99,7 +110,7 @@ try:
     from util import mask_url, window_title, printable, parse_geom, parse_zoom, no_display, NO_DISPLAY, parse_when
 except Exception:  # pragma: no cover - util.py missing only in a broken checkout
     def mask_url(u): return u
-    def window_title(n): return f"Nova - {n}" if n else "Nova"
+    def window_title(n): return f"Sara - {n}" if n else "Sara"
     def printable(t, limit=200): return str(t or "")[:limit].strip()
     def parse_geom(t): return t
     def parse_zoom(t): return t
@@ -135,13 +146,13 @@ def keys_of(cp, sec, known, quiet=False):
 
 
 def load(path, quiet=False):
-    """(defaults, env, cameras) from cameras.ini; quiet: no warnings (nova.py reads it again)."""
+    """(defaults, env, cameras) from cameras.ini; quiet: no warnings (sara.py reads it again)."""
     if not os.path.exists(path):
         copy = "copy" if WINDOWS else "cp"
         sys.exit(f"{os.path.basename(path)} not found.\n"
                  f"  {copy} {os.path.basename(EXAMPLE)} {os.path.basename(path)}   and put your cameras in it (it is git-ignored)"
                  + ("." if WINDOWS else f";\n  chmod 600 {os.path.basename(path)}   since it holds their passwords.")
-                 + "\n  Or let Nova look for the cameras and write it: nova find")
+                 + "\n  Or let Sara look for the cameras and write it: sara find")
     if not WINDOWS and not quiet and os.stat(path).st_mode & 0o077:
         print(f"warning: {os.path.basename(path)} holds passwords but other users can read it: "
               f"chmod 600 {os.path.basename(path)}", file=sys.stderr)
@@ -154,6 +165,10 @@ def load(path, quiet=False):
         sys.exit(f"{os.path.basename(path)}: {mask_url(str(e))}")
     defaults = keys_of(cp, "defaults", DEFAULT_KEYS, quiet) if cp.has_section("defaults") else {}
     env = dict(cp["env"]) if cp.has_section("env") else {}
+    from util import old_env_names, old_names_note
+    said = old_names_note(old_env_names(env), f"[env] of {os.path.basename(path)}")
+    if said and not quiet and NOTES:
+        print(said, file=sys.stderr)
     cams = []
     for sec in cp.sections():
         if sec in RESERVED:
@@ -207,11 +222,11 @@ def python_exe(defaults):
 
 
 def url_hash(url):
-    return hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]     # the key nova.py uses in QSettings
+    return hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]     # the key sara.py uses in QSettings
 
 
 def window_settings():
-    """Nova's per-window settings store (util.WindowStore: <settings dir>/windows/<hash>.conf), or None
+    """Sara's per-window settings store (util.WindowStore: <settings dir>/windows/<hash>.conf), or None
     without PySide6."""
     from util import WindowStore, settings_dir
     return WindowStore() if settings_dir() else None
@@ -232,7 +247,7 @@ def load_layout(name):
     if not os.path.exists(p):
         have = layout_names()
         sys.exit(f"no layout {name!r}" + (f"; saved layouts: {', '.join(have)}" if have
-                                           else "; save one with `nova layout save NAME`"))
+                                           else "; save one with `sara layout save NAME`"))
     try:
         with open(p, encoding="utf-8") as f:
             lay = json.load(f)
@@ -288,13 +303,13 @@ def tile_flags(chosen, pids, defaults, extra, record, layout):
 
 
 def umask():
-    """077 (files for this user only) unless NOVA_UMASK says otherwise, e.g. 022 when another account or
+    """077 (files for this user only) unless SARA_UMASK says otherwise, e.g. 022 when another account or
     a service (Samba, a media server, backups) reads videos/."""
-    v = os.environ.get("NOVA_UMASK", "077")
+    v = os.environ.get("SARA_UMASK", "077")
     try:
         return int(v, 8) & 0o777
     except ValueError:
-        print(f"warning: NOVA_UMASK={v!r} is not octal; using 077", file=sys.stderr)
+        print(f"warning: SARA_UMASK={v!r} is not octal; using 077", file=sys.stderr)
         return 0o077
 
 
@@ -311,9 +326,9 @@ def camera_args(cam, defaults):
 
 
 def command(cam, defaults, extra, record=False, layout=None):
-    """The complete nova.py command line: what the camera runs with. The launcher reads mode and
+    """The complete sara.py command line: what the camera runs with. The launcher reads mode and
     GPU from it; the process itself gets launch_argv(), which carries no URL or stream key."""
-    argv = [python_exe(defaults), "-u", os.path.join(HERE, "nova.py")] + camera_args(cam, defaults)
+    argv = [python_exe(defaults), "-u", os.path.join(HERE, "sara.py")] + camera_args(cam, defaults)
     if record:
         argv += ["--headless", "-r"]
     argv += layout_flags(layout, cam)
@@ -322,9 +337,9 @@ def command(cam, defaults, extra, record=False, layout=None):
 
 
 def launch_argv(cam, defaults, extra, config, control, record=False, layout=None):
-    """What the camera process is started with: its id, and nova.py reads URL, name and options from
+    """What the camera process is started with: its id, and sara.py reads URL, name and options from
     the config itself, because a process's command line is visible to every local user (ps)."""
-    argv = [python_exe(defaults), "-u", os.path.join(HERE, "nova.py"),
+    argv = [python_exe(defaults), "-u", os.path.join(HERE, "sara.py"),
             "--camera", cam.id, "--config", os.path.abspath(config), "--control", control]
     if record:
         argv += ["--headless", "-r"]
@@ -332,7 +347,7 @@ def launch_argv(cam, defaults, extra, config, control, record=False, layout=None
 
 
 def doctor_child(config, environ=None):
-    """(argv, env) to run `nova doctor` again as a camera would run, or None when this process already is
+    """(argv, env) to run `sara doctor` again as a camera would run, or None when this process already is
     that: the Python of [defaults] and the [env] section of cameras.ini. A PyAV built against a private
     FFmpeg is found through LD_LIBRARY_PATH there, Mesa's driver under WSL through GALLIUM_DRIVER: the
     report said "PyAV not importable" and "llvmpipe" about cameras that ran fine."""
@@ -351,12 +366,12 @@ def doctor_child(config, environ=None):
 
 
 def has_flag(argv, flags):
-    return any(a in flags or a.split("=", 1)[0] in flags for a in argv[3:])   # skip python -u nova.py
+    return any(a in flags or a.split("=", 1)[0] in flags for a in argv[3:])   # skip python -u sara.py
 
 
 def gpu_list(env):
-    """GPU indices from [env] NOVA_GPU_DEVICES (or the launcher's own environment); [] if unset or invalid."""
-    v = env.get("NOVA_GPU_DEVICES", os.environ.get("NOVA_GPU_DEVICES", ""))
+    """GPU indices from [env] SARA_GPU_DEVICES (or the launcher's own environment); [] if unset or invalid."""
+    v = env.get("SARA_GPU_DEVICES", os.environ.get("SARA_GPU_DEVICES", ""))
     try:
         return [str(int(x)) for x in str(v).split(",") if x.strip()]
     except ValueError:
@@ -377,7 +392,7 @@ def pinned_gpu(argv):
 def assign_gpu(cam, cams, env, argv):
     """Deal the cameras over the listed GPUs in file order, so every camera always gets the same one and
     14 cameras on 0,1 become 7 + 7.  A camera with --gpu in its options keeps that; a single GPU or no
-    list leaves NOVA_GPU_DEVICES alone."""
+    list leaves SARA_GPU_DEVICES alone."""
     pinned = pinned_gpu(argv)
     if pinned is not None:
         return pinned
@@ -392,7 +407,7 @@ def assign_gpu(cam, cams, env, argv):
 def process_env(env, gpu):
     e = child_env(env)
     if gpu is not None:
-        e["NOVA_GPU_DEVICES"] = gpu
+        e["SARA_GPU_DEVICES"] = gpu
     return e
 
 
@@ -409,7 +424,7 @@ def mac_version(text=None):
         return 0
 
 
-MAC_APP_CACHE = os.path.join("~", "Library", "Caches", "nova")
+MAC_APP_CACHE = os.path.join("~", "Library", "Caches", "sara")
 MACSELF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "macself.py")    # beside this file, wherever HERE points
 _mac_apps = {}
 
@@ -424,7 +439,7 @@ def mac_python_app(python, cache=None, run=subprocess.run):
     says "Local network allowed by preference for Python", while every connection of the process is refused
     (MacBook Pro M6, macOS 27.0, 2026-12-01).  A copy of that Python.app signed ad hoc under its own bundle
     identifier got through at the first try.  So: the application as it is when its signature fits ("" then:
-    nothing to run in its place), else such a copy under ~/Library/Caches/nova, made when the original
+    nothing to run in its place), else such a copy under ~/Library/Caches/sara, made when the original
     changes.  A copy under another name and identifier does not do: macOS takes it for Python by the UUID of
     its binary, does not ask, and refuses it.
     Needs a framework build of Python (MacPorts, python.org, Homebrew) and `codesign` (Xcode's tools)."""
@@ -504,16 +519,16 @@ def answering_for_itself(run, environ, macos=None, app=mac_python_app):
     """(the command a camera is started with on macOS 15 and later, None), or (run as it is, why).
 
     Through macself.py, which turns into the camera's process and has macOS take that process, not the Terminal
-    or the ssh login `nova start` was typed in, as the one it asks about the local network.  Started the plain
+    or the ssh login `sara start` was typed in, as the one it asks about the local network.  Started the plain
     way, every camera lost its pictures ten seconds after Terminal had quit, for good (macOS 27.0 on a MacBook
     Pro M6; after an ssh session's end also macOS 15.8 on an Intel iMac).  The price: macOS asks the user once
     whether Python may reach the local network.  A process that answers for itself with a signature macOS
     cannot match to that answer would never get a picture (mac_python_app), so without a Python.app that fits
-    the camera is started as before, and `nova start` says why.
-    NOVA_MAC_SELF=0, in the environment or under [env], starts cameras as before: no question, and a wall that
+    the camera is started as before, and `sara start` says why.
+    SARA_MAC_SELF=0, in the environment or under [env], starts cameras as before: no question, and a wall that
     lasts as long as its Terminal."""
     macos = mac_version() if macos is None else macos
-    if macos < 15 or str(environ.get("NOVA_MAC_SELF", "")).strip().lower() in ("0", "no", "off", "false"):
+    if macos < 15 or str(environ.get("SARA_MAC_SELF", "")).strip().lower() in ("0", "no", "off", "false"):
         return run, None
     binary, why = app(run[0])
     if binary is None:
@@ -535,10 +550,10 @@ def mode_of(argv):
 def child_env(env):
     e = os.environ.copy()
     e.update({k: str(v) for k, v in env.items()})
-    # On a Wayland session nova.py picks the window's Qt platform itself and ignores a QT_QPA_PLATFORM the
+    # On a Wayland session sara.py picks the window's Qt platform itself and ignores a QT_QPA_PLATFORM the
     # desktop exports for every application (util.window_platform); one set in cameras.ini [env] is the user's.
-    if "QT_QPA_PLATFORM" in env and "NOVA_QT_PLATFORM" not in env:
-        e["NOVA_QT_PLATFORM"] = str(env["QT_QPA_PLATFORM"])
+    if "QT_QPA_PLATFORM" in env and "SARA_QT_PLATFORM" not in env:
+        e["SARA_QT_PLATFORM"] = str(env["QT_QPA_PLATFORM"])
     e.setdefault("PYTHONPATH", HERE)
     return e
 
@@ -551,7 +566,7 @@ def read_pids():
         return {}
     except (OSError, ValueError) as e:
         # "no cameras" would make start launch every camera a second time
-        sys.exit(f"{os.path.basename(PIDS)} is unreadable ({e}); check `ps` for running nova.py, then delete it")
+        sys.exit(f"{os.path.basename(PIDS)} is unreadable ({e}); check `ps` for running sara.py, then delete it")
     return {k: (v if isinstance(v, dict) else {"pid": int(v), "mode": "?"}) for k, v in raw.items()}
 
 
@@ -575,7 +590,7 @@ def pids_locked():
                     msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)    # retries for 10 s, then raises
                     break
                 except OSError:
-                    print("waiting for another nova command ...", file=sys.stderr)
+                    print("waiting for another sara command ...", file=sys.stderr)
             try:
                 yield
             finally:
@@ -586,7 +601,7 @@ def pids_locked():
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                print("waiting for another nova command ...", file=sys.stderr)
+                print("waiting for another sara command ...", file=sys.stderr)
                 fcntl.flock(f, fcntl.LOCK_EX)
             yield                                                    # closing the file releases the lock
 
@@ -597,8 +612,8 @@ NO_CMDLINE = "(no command line)"
 def cmdline(pid):
     """pid's command line; None if there is no such process, '' if it cannot be read here. A process
     that has none (a kernel thread, a program in the middle of exec) gives NO_CMDLINE: read, and not
-    Nova's. Taken for unreadable, a camera's old pid that a kernel thread got after a reboot counted as
-    the camera still running, and `nova start` skipped it."""
+    Sara's. Taken for unreadable, a camera's old pid that a kernel thread got after a reboot counted as
+    the camera still running, and `sara start` skipped it."""
     if sys.platform.startswith("linux"):
         try:
             with open(f"/proc/{pid}/stat", "rb") as f:
@@ -618,7 +633,7 @@ def cmdline(pid):
 
 
 def alive(pid):
-    """pid runs and is a Nova camera. The pid file outlives reboots and crashes, and a recycled pid of
+    """pid runs and is a Sara camera. The pid file outlives reboots and crashes, and a recycled pid of
     another program must neither be stopped nor make `start` skip the camera."""
     if WINDOWS:
         # read as bytes: with no such process tasklist prints a sentence in Windows' language and the console's
@@ -633,26 +648,26 @@ def alive(pid):
     except PermissionError:
         pass                                 # someone else's process: its command line still tells
     cl = cmdline(pid)
-    return cl is not None and (cl == "" or "nova.py" in cl)
+    return cl is not None and (cl == "" or "sara.py" in cl)
 
 
 def control_address(cid):
     """Where a camera's control channel listens: a socket in the user's private runtime directory, or a
     named pipe on Windows. The launcher picks it and records it in the pid file. Unique per launch:
-    another Nova with the same camera id (a test checkout, `nova run` next to `nova start`) must not
+    another Sara with the same camera id (a test checkout, `sara run` next to `sara start`) must not
     receive this one's stop."""
     tag = f"{re.sub(r'[^\w.-]', '_', cid)}-{secrets.token_hex(4)}"
     if WINDOWS:
         user = re.sub(r"\W", "_", os.environ.get("USERNAME", "user"))
-        return f"nova-{user}-{tag}"
+        return f"sara-{user}-{tag}"
     base = os.environ.get("XDG_RUNTIME_DIR")
     if not base or not os.access(base, os.W_OK | os.X_OK):
         # unset (ssh without a session), or another user's, kept by `su`, `sudo -u` and `runuser`:
         # the camera died on PermissionError when it made its socket there
-        base = os.path.join(tempfile.gettempdir(), f"nova-{os.getuid()}")
-    path = os.path.join(base, "nova", f"{tag}.sock")
+        base = os.path.join(tempfile.gettempdir(), f"sara-{os.getuid()}")
+    path = os.path.join(base, "sara", f"{tag}.sock")
     if len(path.encode()) > 100:                    # sun_path holds 104 bytes on macOS, 108 on Linux
-        path = os.path.join("/tmp", f"nova-{os.getuid()}", f"{tag[-40:]}.sock")
+        path = os.path.join("/tmp", f"sara-{os.getuid()}", f"{tag[-40:]}.sock")
     return path
 
 
@@ -784,7 +799,7 @@ def sweep_controls(pids):
     """Remove the sockets nobody listens on any more; how many that were.  A camera removes its own
     when it ends.  One that was killed cannot (kill -9, the kernel when memory ran out, the power), and
     once the camera is started again no entry of the pid file names its old socket: 13 cameras killed
-    and started left 13 files that nothing would ever remove.  Other checkouts and `nova run` keep
+    and started left 13 files that nothing would ever remove.  Other checkouts and `sara run` keep
     their sockets in the same folder: one that answers is somebody's camera and stays, and so does
     one made a moment ago (a camera that is starting binds it before it listens)."""
     if WINDOWS:
@@ -841,10 +856,10 @@ LIVE_OPEN_TIMEOUT = 30.0        # avwriter: how long a stream's connect may take
 
 def stop_timeout(env, streaming=False):
     """Default --timeout of stop/restart: a camera stopped while its stream is stalled needs up to
-    2 x NOVA_TIMEOUT (the blocked write, then closing the dead connection; see avwriter._net_timeouts),
+    2 x SARA_TIMEOUT (the blocked write, then closing the dead connection; see avwriter._net_timeouts),
     and one caught in a stream's connect another LIVE_OPEN_TIMEOUT."""
     try:
-        t = int(env.get("NOVA_TIMEOUT", os.environ.get("NOVA_TIMEOUT", "10000000"))) / 1_000_000
+        t = int(env.get("SARA_TIMEOUT", os.environ.get("SARA_TIMEOUT", "10000000"))) / 1_000_000
     except ValueError:
         t = 10.0
     return max(15.0, 2 * t + 5 + (LIVE_OPEN_TIMEOUT if streaming else 0))
@@ -857,7 +872,7 @@ def how_it_ended(code):
     """A camera process's exit code in words.  One that a signal ended wrote nothing into its log, so
     the launcher's line is all there is: the signal's name, and for an illegal instruction what it means."""
     illegal = ("illegal instruction: one of the Python packages was built for a newer CPU than this one; "
-               "`nova doctor` says which")
+               "`sara doctor` says which")
     if code == ILLEGAL_INSTRUCTION:
         return f"exited with code {code:#x} ({illegal})"
     if code is None or code >= 0:
@@ -889,7 +904,7 @@ def fmt_uptime(seconds):
 
 
 class Args:
-    """A parsed command line: camera ids, extra options for nova.py, --layout, --timeout, run's id."""
+    """A parsed command line: camera ids, extra options for sara.py, --layout, --timeout, run's id."""
     def __init__(self, ids=(), extra=(), layout=None, timeout=None, id=None, config=INI):
         self.ids, self.extra, self.layout, self.timeout, self.id = list(ids), list(extra), layout, timeout, id
         self.config = config
@@ -949,17 +964,17 @@ def parse_geometry(s):
 
 
 def export_rules(layout, name, cams, fmt):
-    """Window rules that give a Wayland compositor the layout's placement, since there Nova cannot place
-    its own windows.  The rules match the window title, 'Nova - NAME'; KWin's also the class of a native
+    """Window rules that give a Wayland compositor the layout's placement, since there Sara cannot place
+    its own windows.  The rules match the window title, 'Sara - NAME'; KWin's also the class of a native
     window (util.NATIVE_APP_ID), since KDE honours the places XWayland windows give themselves."""
     from util import NATIVE_APP_ID
     if fmt not in EXPORT_FORMATS:
         sys.exit(f"unknown format {fmt!r}; one of: {', '.join(EXPORT_FORMATS)}")
-    stamp = f"Nova layout '{name}', exported {time.strftime('%Y-%m-%d %H:%M')} by `nova layout export`."
+    stamp = f"Sara layout '{name}', exported {time.strftime('%Y-%m-%d %H:%M')} by `sara layout export`."
     c = "--" if fmt == "hyprland" else "#"
     notes = {
         "sway": ["Append to ~/.config/sway/config and reload (swaymsg reload).  Positions are absolute",
-                 "(over all outputs), as Nova saved them.  Also works for i3 without `absolute`."],
+                 "(over all outputs), as Sara saved them.  Also works for i3 without `absolute`."],
         "hyprland": ["Hyprland >= 0.55 (Lua config): add to your config; 0.53-0.54 need `hyprlang` instead.",
                      "`move` is monitor-local in Hyprland: with more than one monitor subtract the monitor's",
                      "position (hyprctl monitors)."],
@@ -968,7 +983,7 @@ def export_rules(layout, name, cams, fmt):
                      "monitor subtract the monitor's position (hyprctl monitors)."],
         "kwin": ["Import in System Settings > Window Management > Window Rules > Import.  Positions apply",
                  "when a window opens (positionrule=3); you can still drag the windows afterwards.",
-                 f"The rules match native Wayland windows only (window class {NATIVE_APP_ID}): KDE lets Nova's",
+                 f"The rules match native Wayland windows only (window class {NATIVE_APP_ID}): KDE lets Sara's",
                  "default XWayland windows place themselves, at their remembered place or the layout's."],
     }[fmt]
     out = [f"{c} {stamp}"] + [f"{c} {n}" for n in notes] + [""]
@@ -991,11 +1006,11 @@ def export_rules(layout, name, cams, fmt):
             out.append(f'hl.window_rule({{ match = {{ title = "^{lua}$" }}, float = true, border_size = 0, '
                        f'size = {{{w}, {h}}}, move = {{{x}, {y}}} }})')
         elif fmt == "hyprlang":
-            out += ["windowrule {", f"    name = nova-{re.sub(r'[^\w-]', '_', cid)}",
+            out += ["windowrule {", f"    name = sara-{re.sub(r'[^\w-]', '_', cid)}",
                     f"    match:title = ^{re_literal(title).replace('#', '##')}$",
                     "    float = yes", f"    move = {x} {y}", f"    size = {w} {h}", "    border_size = 0", "}", ""]
         else:
-            out += [f"[nova-{cid}]", f"Description={title}", f"title={title}", "titlematch=1",
+            out += [f"[sara-{cid}]", f"Description={title}", f"title={title}", "titlematch=1",
                     f"wmclass={NATIVE_APP_ID}", "wmclassmatch=1",
                     f"position={x},{y}", "positionrule=3", f"size={w},{h}", "sizerule=3",
                     "noborder=true", "noborderrule=2", ""]
@@ -1007,7 +1022,7 @@ def select(cams, ids, only_enabled):
         by_id = {c.id: c for c in cams}
         missing = [i for i in ids if i not in by_id]
         if missing:
-            sys.exit(f"unknown camera id(s): {', '.join(missing)}  (see: nova list)")
+            sys.exit(f"unknown camera id(s): {', '.join(missing)}  (see: sara list)")
         return [by_id[i] for i in ids]
     return [c for c in cams if c.enabled or not only_enabled]
 
@@ -1052,13 +1067,13 @@ def cmd_start(defaults, env, cams, args, record=False):
             print(f"{cam.id}: already running (pid {old['pid']}, {old['mode']})")
             continue
         if old:
-            forget_control(old)             # it ended without a `nova stop`: its entry is replaced below
+            forget_control(old)             # it ended without a `sara stop`: its entry is replaced below
         extra = list(args.extra) + tiles.get(cam.id, [])
         argv = command(cam, defaults, extra, record, layout)
         mode = mode_of(argv)
         if mode == "headless" and not has_flag(argv, RECENT_FLAGS):
             print(f"{cam.id}: refused - headless without -r or -t would neither show nor save anything "
-                  f"(use `nova record`, or add -t URL; --recent TIME keeps its last pictures for `nova look`)")
+                  f"(use `sara record`, or add -t URL; --recent TIME keeps its last pictures for `sara look`)")
             failed += 1
             continue
         why = refusal(cam, defaults)
@@ -1072,7 +1087,7 @@ def cmd_start(defaults, env, cams, args, record=False):
         address = control_address(cam.id)
         run = launch_argv(cam, defaults, extra, args.config, address, record, layout)
         with open_log(cam.id) as log:
-            log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} nova {'record' if record else 'start'} "
+            log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} sara {'record' if record else 'start'} "
                       f"{cam.id} ({mode}) =====\n".encode())
             log.flush()
             kw = {"cwd": HERE, "env": process_env(env, gpu), "stdout": log, "stderr": subprocess.STDOUT,
@@ -1136,7 +1151,7 @@ def left_alone(pids, config):
     for cid, e in pids.items():
         if not launched_with(e, config):
             by.setdefault(e.get("config") or INI, []).append(cid)
-    return [f"left alone, launched with another configuration: {', '.join(ids)}  (nova -c {path} ...)"
+    return [f"left alone, launched with another configuration: {', '.join(ids)}  (sara -c {path} ...)"
             for path, ids in by.items()]
 
 
@@ -1146,7 +1161,7 @@ def cmd_stop(defaults, env, cams, args):
     targets = {k: v for k, v in pids.items() if (k in args.ids if args.ids else launched_with(v, args.config))}
     notes = [] if args.ids else left_alone(pids, args.config)
     if not targets:
-        print("\n".join(["no launched cameras (use `nova start` or `nova record`)"] + notes))
+        print("\n".join(["no launched cameras (use `sara start` or `sara record`)"] + notes))
         return
     rc = 1 if stop_entries(pids, targets, default_timeout(args, env, targets)) else 0
     if notes:
@@ -1166,7 +1181,7 @@ def cmd_restart(defaults, env, cams, args):
     ids = args.ids or [k for k, v in pids.items() if launched_with(v, args.config)]
     notes = [] if args.ids else left_alone(pids, args.config)
     if not ids:
-        print("\n".join(["no launched cameras (use `nova start` or `nova record`)"] + notes))
+        print("\n".join(["no launched cameras (use `sara start` or `sara record`)"] + notes))
         return 1
     select(cams, ids, only_enabled=False)                   # unknown ids end here
     targets = {cid: pids[cid] for cid in ids if cid in pids}
@@ -1175,7 +1190,7 @@ def cmd_restart(defaults, env, cams, args):
             load_layout(layout)                             # a missing layout ends here, before any stop
     stuck = stop_entries(pids, targets, default_timeout(args, env, targets)) if targets else []
     if stuck:
-        print(f"not restarted (still running): {', '.join(stuck)}; `nova restart {' '.join(stuck)}` once they exit")
+        print(f"not restarted (still running): {', '.join(stuck)}; `sara restart {' '.join(stuck)}` once they exit")
     rc = 1 if stuck else 0
     for (record, layout), group in restart_groups([i for i in ids if i not in stuck], targets, args.layout).items():
         rc = cmd_start(defaults, env, cams, Args(group, args.extra, layout, config=args.config), record=record) or rc
@@ -1187,7 +1202,7 @@ def cmd_restart(defaults, env, cams, args):
 def cmd_status(defaults, env, cams, args):
     pids = read_pids()
     if not pids:
-        print("no launched cameras (use `nova start` or `nova record`)")
+        print("no launched cameras (use `sara start` or `sara record`)")
         return
     w = max(len(k) for k in pids)
     groups = {None: {k: v for k, v in pids.items() if launched_with(v, args.config)}}
@@ -1252,8 +1267,8 @@ def runtime_dir():
     if WINDOWS or not base or not os.access(base, os.W_OK | os.X_OK):
         # unset (ssh without a session), or another user's, kept by `su`, `sudo -u` and `runuser`
         user = re.sub(r"\W", "_", os.environ.get("USERNAME", "user")) if WINDOWS else os.getuid()
-        return os.path.join(tempfile.gettempdir(), f"nova-{user}")
-    return os.path.join(base, "nova")
+        return os.path.join(tempfile.gettempdir(), f"sara-{user}")
+    return os.path.join(base, "sara")
 
 
 # ------------------------------------------------------------------ cameras, events, samples, look, clip
@@ -1270,7 +1285,7 @@ def _ordered(cmd, reply):
     return out
 
 
-# Where a reply goes instead of standard output: nova serve (serve.py) sets `emit(cmd, reply)` for the thread that
+# Where a reply goes instead of standard output: sara serve (serve.py) sets `emit(cmd, reply)` for the thread that
 # answers a request, and `sleep(seconds)` for the waits of --wait and --follow (it ends them when the caller left).
 DOOR = threading.local()
 
@@ -1281,7 +1296,7 @@ def _put(cmd, reply, as_json, text=None):
     if emit is not None:
         emit(cmd, _ordered(cmd, reply))
         return
-    out = sys.stderr if cmd == "stream" else sys.stdout     # (nova stream's standard output is the video)
+    out = sys.stderr if cmd == "stream" else sys.stdout     # (sara stream's standard output is the video)
     if as_json:
         print(json.dumps(_ordered(cmd, reply)), file=out, flush=True)
     elif not reply.get("ok"):
@@ -1291,7 +1306,7 @@ def _put(cmd, reply, as_json, text=None):
 
 
 def failure_line(reply, w=0):
-    who = reply.get("camera") or "nova"
+    who = reply.get("camera") or "sara"
     line = f"{who:<{w}}  {reply['error']}: {reply['message']}"
     return line + (f"\n{'':<{max(w, len(who))}}  hint: {reply['hint']}" if reply.get("hint") else "")
 
@@ -1305,26 +1320,26 @@ def _hint(cmd, cid, code, values, held=None):
     """The call that would work after this error, where there is one."""
     span = held and held.get("from") and held.get("to")
     if code in ("unknown_camera", "not_running"):
-        return "nova cameras"
+        return "sara cameras"
     if code == "not_held" and span:
         if cmd == "look" and values.get("at") is not None:
             near = held["from"] if values["at"] < held["from"]["t"] else held["to"]
-            return f"nova look {cid} --at {_arg(near['t'])}"
+            return f"sara look {cid} --at {_arg(near['t'])}"
         if cmd == "look":
-            return f"nova look {cid} --from {_arg(held['from']['t'])} --to {_arg(held['to']['t'])}"
+            return f"sara look {cid} --from {_arg(held['from']['t'])} --to {_arg(held['to']['t'])}"
         as_ = values.get("as") or "copy"
-        return f"nova clip {cid} --from {_arg(held['from']['t'])}" + ("" if as_ == "copy" else f" --as {as_}")
+        return f"sara clip {cid} --from {_arg(held['from']['t'])}" + ("" if as_ == "copy" else f" --as {as_}")
     if code == "busy" and cmd == "stream":
-        return f"nova stream {cid}"
+        return f"sara stream {cid}"
     if code == "busy":
-        return f"nova {cmd} {cid} " + " ".join(f"--{k} {_arg(values[k])}" for k in ("from", "to", "as")
+        return f"sara {cmd} {cid} " + " ".join(f"--{k} {_arg(values[k])}" for k in ("from", "to", "as")
                                                if values.get(k) is not None)
     if code == "timeout":
-        return "nova cameras"
+        return "sara cameras"
     if code == "not_recorded":
-        return f"nova {cmd} {cid} --from {'-1m' if cmd == 'samples' else '-10m'}" if cid else "nova cameras"
+        return f"sara {cmd} {cid} --from {'-1m' if cmd == 'samples' else '-10m'}" if cid else "sara cameras"
     if code == "bad_parameter":                     # (one the camera's process found: the command's page helps)
-        return f"nova api {cmd}"
+        return f"sara api {cmd}"
     return None
 
 
@@ -1338,8 +1353,8 @@ def _from_camera(cmd, cid, reply, values, waited):
         return {"ok": True, "camera": cid, **{k: v for k, v in reply.items() if k not in ("ok", "camera")}}
     code, message = reply.get("error"), reply.get("message")
     if code == "unknown_command" or str(code).startswith("unknown command"):
-        code, message = "not_running", f"{cid} runs a Nova without `nova {cmd}`; its owner has to restart it."
-    elif code not in api.ERRORS:                        # a Nova of before the table: its error is a sentence
+        code, message = "not_running", f"{cid} runs a Sara without `sara {cmd}`; its owner has to restart it."
+    elif code not in api.ERRORS:                        # a Sara of before the table: its error is a sentence
         code, message = "failed", str(code or message or "no reason given")
     facts = {"held": reply["held"]} if "held" in reply else {}
     return api.failure(code, message, cid, hint=_hint(cmd, cid, code, values, reply.get("held")), **facts)
@@ -1355,7 +1370,7 @@ def _not_running(cmd, cid, values, rec=None):
             last = summary["to"]["t"] - 5.0
             return api.failure("not_running", f"{cid} is not running (its owner starts it): there is no still of now, "
                                               f"its recordings reach to {summary['to']['time']}.", cid,
-                               hint=f"nova {cmd} {cid} {'--at' if cmd == 'look' else '--from'} {_arg(last)}",
+                               hint=f"sara {cmd} {cid} {'--at' if cmd == 'look' else '--from'} {_arg(last)}",
                                recorded=summary)
     return api.failure("not_running", f"{cid} is not running (its owner starts it).", cid,
                        hint=_hint(cmd, cid, "not_running", values))
@@ -1363,8 +1378,8 @@ def _not_running(cmd, cid, values, rec=None):
 
 def recordings_folder(cam, defaults, st=None):
     """The folder of a camera's recordings: the one the running camera says it records into, else the one its
-    options in cameras.ini name (nova.py: --recording-dir, else --output-dir, else videos/, and in it the
-    folder of its name, as NovaCore makes it); None where there is none."""
+    options in cameras.ini name (sara.py: --recording-dir, else --output-dir, else videos/, and in it the
+    folder of its name, as SaraCore makes it); None where there is none."""
     from activity import folder_name
     if st and st.get("recordings"):
         return st["recordings"] if os.path.isdir(st["recordings"]) else None
@@ -1375,7 +1390,7 @@ def recordings_folder(cam, defaults, st=None):
 
 
 def _from_files(cmd, cid, folder, values, path, st=None):
-    """A look or a clip of a camera's recordings (recordings.py), read by this process: the launcher, or nova
+    """A look or a clip of a camera's recordings (recordings.py), read by this process: the launcher, or sara
     serve.  The camera need not run."""
     import api
     import recordings
@@ -1411,8 +1426,8 @@ def _from_files(cmd, cid, folder, values, path, st=None):
                        f"where the camera did not record{src.why_not()}" if summary else f"{cid} has no recordings: {str(e)}")
             hint = None
             if near is not None:
-                hint = (f"nova look {cid} --at {_arg(near)}" if cmd == "look" and values.get("at") is not None else
-                        f"nova {cmd} {cid} --from {_arg(near)}" + (f" --as {values['as']}" if cmd == "clip" and
+                hint = (f"sara look {cid} --at {_arg(near)}" if cmd == "look" and values.get("at") is not None else
+                        f"sara {cmd} {cid} --from {_arg(near)}" + (f" --as {values['as']}" if cmd == "clip" and
                                                                     values["as"] != "copy" else ""))
             return api.failure("not_held", message, cid, hint=hint, **facts,
                                **({"recorded": summary} if summary else {}))
@@ -1443,7 +1458,7 @@ def _goes_on(cid, values, t):
     """The hint of a clip that ended before --to: the same request from where it ended."""
     if t is None:
         return None
-    return (f"nova clip {cid} --from {_arg(float(t))}" + (f" --to {_arg(values['to'])}" if values.get("to") else "")
+    return (f"sara clip {cid} --from {_arg(float(t))}" + (f" --to {_arg(values['to'])}" if values.get("to") else "")
             + (f" --as {values['as']}" if values["as"] != "copy" else ""))
 
 
@@ -1497,7 +1512,7 @@ def _folder(values, default):
     return default()
 
 
-# ------------------------------------------------------------------ nova cameras
+# ------------------------------------------------------------------ sara cameras
 
 def events_since(folder):
     """The moment of the oldest record in a camera's event files; None without any."""
@@ -1511,7 +1526,7 @@ def events_since(folder):
 
 
 def camera_line(r, w):
-    """What `nova cameras` prints for one camera."""
+    """What `sara cameras` prints for one camera."""
     from api import stamp
     parts = [f"{r['camera']:<{w}}", "running" if r["running"] else "not running"]
     if r["running"]:
@@ -1541,7 +1556,7 @@ def camera_line(r, w):
 
 
 def _recorded(cam, defaults, st):
-    """`recorded` of nova cameras: the camera's recording folder by its files' names (none is opened)."""
+    """`recorded` of sara cameras: the camera's recording folder by its files' names (none is opened)."""
     folder = recordings_folder(cam, defaults, st)
     if not folder:
         return None
@@ -1585,10 +1600,10 @@ def cmd_cameras(values, defaults, env, cams, as_json):
     return 0
 
 
-# ------------------------------------------------------------------ nova look
+# ------------------------------------------------------------------ sara look
 
 def look_dir():
-    """Where `nova look` writes when no place is named: memory on Linux, and gone with the session.  What is
+    """Where `sara look` writes when no place is named: memory on Linux, and gone with the session.  What is
     older than LOOK_KEPT_S there is removed, so a program that asks every minute does not fill it."""
     d = os.path.join(runtime_dir(), "look")
     os.makedirs(d, mode=0o700, exist_ok=True)
@@ -1603,7 +1618,7 @@ def look_dir():
 
 
 def look_line(cid, w, reply, asked_now):
-    """What `nova look` prints for one camera."""
+    """What `sara look` prints for one camera."""
     if not reply.get("ok"):
         return failure_line(reply, w)
     pics = reply.get("stills") or []
@@ -1645,7 +1660,7 @@ def cmd_look(values, defaults, env, cams, as_json):
     ids = values["camera"] or [c.id for c in cams if c.id in running]
     if not ids:
         _put("look", api.failure("not_running", "no camera is running (their owner starts them).",
-                                 hint="nova cameras"), as_json)
+                                 hint="sara cameras"), as_json)
         return 1
     by_id = {c.id: c for c in cams}
     targets = {cid: running[cid] for cid in ids if cid in running}
@@ -1684,7 +1699,7 @@ def cmd_look(values, defaults, env, cams, as_json):
     return api.exit_code(replies.values())
 
 
-# ------------------------------------------------------------------ nova clip
+# ------------------------------------------------------------------ sara clip
 
 def cache_dir():
     """This user's folder for what can be made again: on disk, not in memory (a clip is hundreds of MB)."""
@@ -1694,11 +1709,11 @@ def cache_dir():
         base = os.path.expanduser(os.path.join("~", "Library", "Caches"))
     else:
         base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser(os.path.join("~", ".cache"))
-    return os.path.join(base, "nova")
+    return os.path.join(base, "sara")
 
 
 def clip_dir(now=None):
-    """Where `nova clip` writes when no place is named -> (folder, None), or (None, why not): the user's cache
+    """Where `sara clip` writes when no place is named -> (folder, None), or (None, why not): the user's cache
     folder on disk ($XDG_RUNTIME_DIR, where stills go, is memory on Linux, and a five-minute copy of an 8 Mbit/s
     camera is 300 MB).  Clips older than CLIPS_KEPT_S are removed there, then the oldest while the others take
     more than CLIPS_MAX_MB, and no clip is made while the disk has less than CLIP_FREE_MB free: a program that
@@ -1730,7 +1745,7 @@ def clip_dir(now=None):
         free = shutil.disk_usage(d).free
         if free < CLIP_FREE_MB << 20:
             return None, api.failure("bad_parameter", f"{d} has {free >> 20} MB free: no clip is written there below "
-                                                      f"{CLIP_FREE_MB} MB.", hint="nova clip ... -o FILE or --dir DIR")
+                                                      f"{CLIP_FREE_MB} MB.", hint="sara clip ... -o FILE or --dir DIR")
     return d, None
 
 
@@ -1742,7 +1757,7 @@ def clip_wait(req, now=None):
 
 
 def clip_line(cid, reply):
-    """What `nova clip` prints."""
+    """What `sara clip` prints."""
     if not reply.get("ok"):
         return failure_line(reply)
     a, b = reply["from"]["time"][11:], reply["to"]["time"][11:]
@@ -1792,7 +1807,7 @@ def cmd_clip(values, defaults, env, cams, as_json):
     return api.exit_code([reply])
 
 
-# ------------------------------------------------------------------ nova events, nova samples
+# ------------------------------------------------------------------ sara events, sara samples
 
 def option_value(tokens, name):
     """The last value of `name V` / `name=V` in a command line; None without one."""
@@ -1807,7 +1822,7 @@ def option_value(tokens, name):
 
 def events_folder(cam, defaults, st=None):
     """The folder of a camera's event files: what the running camera says it writes to, else what its options
-    in cameras.ini say (nova.py: --events-dir, or events/ under --output-dir or Nova's folder), else the
+    in cameras.ini say (sara.py: --events-dir, or events/ under --output-dir or Sara's folder), else the
     default folder where one is there from an earlier run; None where there is none."""
     from activity import folder_name
     act = (st or {}).get("activity") or {}
@@ -1822,9 +1837,9 @@ def events_folder(cam, defaults, st=None):
 
 
 def event_line(cid, w, rec, today=None):
-    """What `nova events` prints for one record."""
+    """What `sara events` prints for one record."""
     import activity
-    today = today or time.strftime("%Y-%m-%d")
+    today = today or time.strftime("%Y-%m-%d", time.localtime(time.time()))    # time.time: the clock a test sets
     kind, state = rec.get("kind"), rec.get("state")
     when = str(rec.get("time") or "")
     if activity.is_note(rec):
@@ -1897,7 +1912,7 @@ def cmd_events(values, defaults, env, cams, as_json):
             reply = api.failure("not_recorded", (f"{', '.join(missing)} write{'s' if len(missing) == 1 else ''} no "
                                                  f"event files" if named else "no camera writes event files")
                                 + ": --follow and --wait read them, and a camera writes them with --events.", cid,
-                                hint=_hint("events", cid, "not_recorded", values) if cid else "nova cameras")
+                                hint=_hint("events", cid, "not_recorded", values) if cid else "sara cameras")
             _put("events", reply, as_json)
             return 1
         folders = have
@@ -1917,7 +1932,7 @@ def cmd_events(values, defaults, env, cams, as_json):
                                                         f"events since {api.stamp(begins)} only.", cid,
                                         hint=_hint("events", cid, "not_recorded", values))
                 elif kinds and not set(kinds) & set(activity.KINDS):
-                    # notes alone: memory holds Nova's own records, never a note (and a camera of an older Nova
+                    # notes alone: memory holds Sara's own records, never a note (and a camera of an older Sara
                     # would refuse a kind it does not know)
                     reply = _limited({"ok": True, "camera": cid, "from": api.moment(max(start, begins)),
                                       "to": api.moment(to or now), "source": "memory", "events": [], "notes": []},
@@ -1935,10 +1950,10 @@ def cmd_events(values, defaults, env, cams, as_json):
                                           "to": api.moment(to or now), "source": "memory",
                                           "events": reply.get("events") or [], "notes": notes}, values)
             elif cid in running:
-                reply = api.failure("timeout", f"{cid} runs and does not answer.", cid, hint="nova cameras")
+                reply = api.failure("timeout", f"{cid} runs and does not answer.", cid, hint="sara cameras")
             elif named:
                 reply = api.failure("not_recorded", f"{cid} is not running and writes no event files (--events).", cid,
-                                    hint="nova cameras")
+                                    hint="sara cameras")
             else:
                 continue
             replies.append(reply)
@@ -1972,7 +1987,7 @@ def cmd_events(values, defaults, env, cams, as_json):
     if rc:
         cid = named[0] if len(named) == 1 else None
         _put("events", api.failure("timeout", f"no new record in {values['wait']:g} s.", cid,
-                                   hint=f"nova events {' '.join(named) + ' ' if named else ''}--wait {values['wait']:g}"),
+                                   hint=f"sara events {' '.join(named) + ' ' if named else ''}--wait {values['wait']:g}"),
              as_json)
     return rc
 
@@ -1987,7 +2002,7 @@ def _limited(reply, values):
         cut = recs[-limit]["t"]
         kept = [r for r in recs if r["t"] >= cut]
         reply["events"] = kept
-        words = [f"nova events {reply['camera']}", f"--from {values['from']:.3f}", f"--to {cut - 0.001:.3f}"]
+        words = [f"sara events {reply['camera']}", f"--from {values['from']:.3f}", f"--to {cut - 0.001:.3f}"]
         if values.get("kind"):
             words.append(f"--kind {','.join(values['kind'])}")
         if "limit" in values.given:
@@ -2042,7 +2057,7 @@ def tail_events(folders, kinds, wait, show, clock=time.time, sleep=time.sleep):
 
 
 def sample_lines(r):
-    """What `nova samples` prints."""
+    """What `sara samples` prints."""
     rows = r["samples"]
     if not rows:
         return f"{r['camera']}  no samples from {r['from']['time']} to {r['to']['time'][11:]}"
@@ -2071,10 +2086,10 @@ def cmd_samples(values, defaults, env, cams, as_json):
     now, start, to = time.time(), values["from"], values["to"]
     reply, notes = None, []
     if not on_disk and entry and st is None:
-        reply = api.failure("timeout", f"{cid} runs and does not answer.", cid, hint="nova cameras")
+        reply = api.failure("timeout", f"{cid} runs and does not answer.", cid, hint="sara cameras")
     elif not on_disk and st is None:
         reply = api.failure("not_recorded", f"{cid} is not running and writes no sample files (--events).", cid,
-                            hint="nova cameras")
+                            hint="sara cameras")
     else:
         rows = activity.read_samples(folder, start, to) if on_disk else []
         if not on_disk and (to or now) < _memory_from(st, now):
@@ -2102,10 +2117,10 @@ def cmd_samples(values, defaults, env, cams, as_json):
     return api.exit_code([reply])
 
 
-# ------------------------------------------------------------------ nova stream
+# ------------------------------------------------------------------ sara stream
 
 def stream_line(cid, reply):
-    """What `nova stream` says on standard error for a person: when it begins and when it ends."""
+    """What `sara stream` says on standard error for a person: when it begins and when it ends."""
     if not reply.get("ok"):
         return failure_line(reply)
     if "ended" in reply:
@@ -2122,20 +2137,20 @@ CLOSED = "the reader closed its end of the stream"
 
 
 class _Leave(Exception):
-    """nova stream is to end now: its reader told it so (SIGINT, SIGTERM)."""
+    """sara stream is to end now: its reader told it so (SIGINT, SIGTERM)."""
 
 
 class _Closed(Exception):
-    """The reader closed its end of nova stream's standard output."""
+    """The reader closed its end of sara stream's standard output."""
 
 
 class _Stopper:
-    """SIGINT and SIGTERM end `nova stream` as its reader means them: between two pictures, never inside one (a
+    """SIGINT and SIGTERM end `sara stream` as its reader means them: between two pictures, never inside one (a
     reader of the Matroska stream sees it end after a whole picture), with its last line.  A signal that comes
     while a picture is being written lets that write finish; one that the reader does not take within LEAVE_S
     (it has stopped reading) is cut off then.  A SIGINT that the caller had ignored (a background job of a
     script) stays ignored.  Signals after the first change nothing: Ctrl-C in a terminal reaches a reader and its
-    `nova stream` at once, and a reader that ends its stream with SIGTERM then sends a second."""
+    `sara stream` at once, and a reader that ends its stream with SIGTERM then sends a second."""
     LEAVE_S = 2.0
 
     def __init__(self):
@@ -2149,7 +2164,7 @@ class _Stopper:
             f.s.shutdown(socket.SHUT_RD)
 
     def when(self, event, f, message):
-        """(A thread of its own) nova serve: when `event` (its stop) is set, the stream ends."""
+        """(A thread of its own) sara serve: when `event` (its stop) is set, the stream ends."""
         while not self.done:
             if event.wait(0.25):
                 return self.leave(f, message)
@@ -2209,7 +2224,7 @@ class _Stopper:
             if self.writing:
                 raise _Leave()
             return
-        if self.asked:      # a second one (a terminal's Ctrl-C reaches the reader and nova stream, and the reader
+        if self.asked:      # a second one (a terminal's Ctrl-C reaches the reader and sara stream, and the reader
             return          # sends SIGTERM too): the first ends the stream (a traceback and no last line, 2026-12-12)
         self.asked = signal.Signals(sig).name
         self.message = f"the reader ended the stream ({self.asked})"
@@ -2249,7 +2264,7 @@ def _cut_off(cid):
 
 
 def cmd_stream(values, defaults, env, cams, as_json):
-    """The camera's video on standard output (or where DOOR.video writes: nova serve), its first and last line
+    """The camera's video on standard output (or where DOOR.video writes: sara serve), its first and last line
     on standard error (or DOOR.emit).  However it ends, it ends with its last line and exit 0: the camera ended it
     (its reason), or its reader did (`closed`: SIGINT, SIGTERM, or the reader closed its end of the pipe)."""
     import api
@@ -2264,9 +2279,9 @@ def cmd_stream(values, defaults, env, cams, as_json):
     if stdout:
         out = sys.stdout.buffer
         if out.isatty():
-            say(api.failure("bad_parameter", "nova stream writes video to standard output: give it to a program "
-                                             "(`nova stream ID | ffplay -`) or a file (`> ID.mkv`), not a terminal.",
-                            cid, hint=f"nova api stream"))
+            say(api.failure("bad_parameter", "sara stream writes video to standard output: give it to a program "
+                                             "(`sara stream ID | ffplay -`) or a file (`> ID.mkv`), not a terminal.",
+                            cid, hint=f"sara api stream"))
             return 2
     stop = _Stopper().install() if stdout else _Stopper()
     f, end, start, pictures, last_ms = None, None, None, 0, None
@@ -2288,8 +2303,8 @@ def cmd_stream(values, defaults, env, cams, as_json):
             say({"ok": True, "camera": cid, "start": api.moment(start),
                  **{k: reply[k] for k in ("codec", "width", "height", "notes")}})
             stopping = getattr(DOOR, "stopping", None)
-            if stopping is not None:            # nova serve: its stop ends the stream as a reader's signal does
-                threading.Thread(target=stop.when, args=(stopping, f, "nova serve was stopped"), daemon=True).start()
+            if stopping is not None:            # sara serve: its stop ends the stream as a reader's signal does
+                threading.Thread(target=stop.when, args=(stopping, f, "sara serve was stopped"), daemon=True).start()
             elif stdout and _fileno(out) is not None:
                 threading.Thread(target=stop.watch, args=(_fileno(out), f), daemon=True).start()
             first = True
@@ -2341,7 +2356,7 @@ def cmd_stream(values, defaults, env, cams, as_json):
     return 0
 
 
-# ------------------------------------------------------------------ nova note
+# ------------------------------------------------------------------ sara note
 
 def note_folder(cam, defaults, st=None):
     """The folder a note of this camera goes into: the one the running camera writes its events to, else the one
@@ -2357,7 +2372,7 @@ def note_folder(cam, defaults, st=None):
 
 
 def note_line(cid, reply):
-    """What `nova note` prints for a person: the record as `nova events` prints it."""
+    """What `sara note` prints for a person: the record as `sara events` prints it."""
     return "written: " + event_line(cid, len(cid), reply["note"]).strip()
 
 
@@ -2373,7 +2388,7 @@ def cmd_note(values, defaults, env, cams, as_json, config=None):
     now = time.time()
     if not folder:
         reply = api.failure("not_recorded", f"{cid} writes no event files, and a note goes into them: its owner turns "
-                                            f"them on with --events in its opts.", cid, hint="nova cameras")
+                                            f"them on with --events in its opts.", cid, hint="sara cameras")
         _put("note", reply, as_json)
         return api.exit_code([reply])
     if values["at"] is not None:
@@ -2386,7 +2401,7 @@ def cmd_note(values, defaults, env, cams, as_json, config=None):
     rec, why = activity.make_note(values["kind"], values["by"], start, end, now, region=values["region"],
                                   text=values["text"], data=values["data"], days=(rule or {}).get("days"))
     if rec is None:
-        reply = api.failure("bad_parameter", why[0].upper() + why[1:] + ".", cid, hint="nova api note")
+        reply = api.failure("bad_parameter", why[0].upper() + why[1:] + ".", cid, hint="sara api note")
     else:
         trouble = activity.write_note(folder, rec)
         if trouble == "busy":
@@ -2400,12 +2415,12 @@ def cmd_note(values, defaults, env, cams, as_json, config=None):
     return api.exit_code([reply])
 
 
-# ------------------------------------------------------------------ nova keep
+# ------------------------------------------------------------------ sara keep
 
 def keep_folders(cam, defaults, st=None):
     """{"recording folder": path, "events folder": path or None} of a camera, absolute, there or not yet: what the
-    running camera says it uses, else what nova.py makes of its options in cameras.ini (recordings_folder,
-    events_folder).  What `nova keep` and its rule act on (keep.py)."""
+    running camera says it uses, else what sara.py makes of its options in cameras.ini (recordings_folder,
+    events_folder).  What `sara keep` and its rule act on (keep.py)."""
     from activity import folder_name
     rec = (st or {}).get("recordings")
     if not rec:
@@ -2424,7 +2439,7 @@ def _stored_text(what, s):
 
 
 def _bytes_text(n):
-    """As `nova cameras` says it (gigabytes and megabytes of 2^30 and 2^20 bytes, keep.GB)."""
+    """As `sara cameras` says it (gigabytes and megabytes of 2^30 and 2^20 bytes, keep.GB)."""
     return f"{n / 1073741824:.1f} GB" if n >= 1073741824 else f"{n / 1048576:.1f} MB" if n >= 1048576 else \
         f"{max(1, round(n / 1024))} kB"
 
@@ -2436,7 +2451,7 @@ def _rule_text(r):
 
 
 def keep_line(cid, w, r):
-    """What `nova keep` prints for a person."""
+    """What `sara keep` prints for a person."""
     gone = ", ".join(x for x in (_stored_text("recordings", r.get("recordings_deleted")),
                                  _stored_text("event files", r.get("event_files_deleted"))) if x)
     step = r["step"]
@@ -2460,7 +2475,7 @@ def keep_line(cid, w, r):
 def keep_hint(values):
     """The same call with --yes (what a confirm's hint says)."""
     import api
-    words = ["nova", "keep", *values["camera"]]
+    words = ["sara", "keep", *values["camera"]]
     for name in ("days", "gb"):
         if values[name] is not None:
             words += [api.flag_text(api.param("keep", name)), f"{values[name]:g}"]
@@ -2468,7 +2483,7 @@ def keep_hint(values):
 
 
 def _event_files(folder):
-    """`event_files` of nova keep: what a camera's day files hold."""
+    """`event_files` of sara keep: what a camera's day files hold."""
     import keep
     items = keep.event_items(keep._real(folder))[0] if folder else []
     s = keep.held(items)
@@ -2499,8 +2514,8 @@ def cmd_keep(values, defaults, env, cams, as_json, config=None):
         why = keep.refusal(cam.id, f, others)
         rule = (keep.valid(asked) if asked else None) if setting else keep.rule_of(config, cam.id)
         if setting and why and not values["none"]:
-            lines.append(api.failure("refused", f"Nova will not delete {cam.id}'s files: {why}; no rule is set.",
-                                     cam.id, hint="nova keep"))
+            lines.append(api.failure("refused", f"Sara will not delete {cam.id}'s files: {why}; no rule is set.",
+                                     cam.id, hint="sara keep"))
             continue
         todo = keep.plan(rule, f["recording folder"], f["events folder"], now) \
             if rule and not why and (setting or values["dry"]) else []
@@ -2537,7 +2552,7 @@ def cmd_keep(values, defaults, env, cams, as_json, config=None):
         days = [i for i, _ in todo if i.kind == "events"]
         notes = list(x.get("notes", []))
         if rule and rule.get("days") is None:
-            notes.append("event files are kept 30 days (NOVA_EVENTS_DAYS) without a rule by days")
+            notes.append("event files are kept 30 days (SARA_EVENTS_DAYS) without a rule by days")
         reply = {"ok": True, "camera": x["camera"], "step": step,
                  "days": (rule or {}).get("days"), "gb": (rule or {}).get("gb"),
                  "recorded": recordings.summary(recordings.index(f["recording folder"])),
@@ -2561,10 +2576,10 @@ def _write_rules(config, ok, asked, now):
 
 
 def _deleted(config, x, now):
-    """Enforce a rule just set, for `nova keep --yes`: [(Item, why)] of what went (failures in the notes)."""
+    """Enforce a rule just set, for `sara keep --yes`: [(Item, why)] of what went (failures in the notes)."""
     import keep
     run = keep.enforce(config, x["camera"], x["folders"], x["others"], now=now, rule=x["rule"],
-                       who=f"nova keep: {x['camera']}")
+                       who=f"sara keep: {x['camera']}")
     x["done"] = True
     if run.failed:
         x.setdefault("notes", []).append(f"{len(run.failed)} files could not be deleted: {keep.LOG} says why")
@@ -2575,8 +2590,8 @@ def _deleted(config, x, now):
 
 
 def keep_unattended(config, now=None, log=None):
-    """nova serve's hourly run: every rule of this cameras.ini whose camera does not enforce it itself (it does not
-    run, or runs a Nova before `nova keep`) -> {camera id: keep.Run}."""
+    """sara serve's hourly run: every rule of this cameras.ini whose camera does not enforce it itself (it does not
+    run, or runs a Sara before `sara keep`) -> {camera id: keep.Run}."""
     import keep
     try:
         defaults, env, cams = load(config, quiet=True)
@@ -2594,7 +2609,7 @@ def keep_unattended(config, now=None, log=None):
             continue
         out[cam.id] = keep.enforce(config, cam.id, folders[cam.id],
                                    {k: v for k, v in folders.items() if k != cam.id}, now=now,
-                                   who=f"nova serve: {cam.id}", log=log)
+                                   who=f"sara serve: {cam.id}", log=log)
     return out
 
 
@@ -2604,7 +2619,7 @@ WITH_CONFIG = ("note", "keep")          # (they read the rules of this cameras.i
 
 
 def api_command(cmd, tokens, config):
-    """`nova cameras|events|samples|look|clip ...`: read the request by the table, then run it."""
+    """`sara cameras|events|samples|look|clip ...`: read the request by the table, then run it."""
     import api
     if any(t in ("-h", "--help") for t in tokens):
         print(api.command_text(cmd), end="")
@@ -2618,7 +2633,7 @@ def api_command(cmd, tokens, config):
 
 
 def answer(cmd, values, config, as_json=True):
-    """Run a request read by the table (api.parse_cli, or api.parse_query in nova serve) -> its exit code; the
+    """Run a request read by the table (api.parse_cli, or api.parse_query in sara serve) -> its exit code; the
     replies go to standard output, or where DOOR.emit sends them."""
     import api
     defaults, env, cams = load(config, quiet=True)
@@ -2627,7 +2642,7 @@ def answer(cmd, values, config, as_json=True):
         if cid not in known:
             _put(cmd, api.failure("unknown_camera", f"no camera has the id {cid!r}; there are: "
                                                     f"{', '.join(c.id for c in cams) or 'none'}.", cid,
-                                  hint="nova cameras"), as_json)
+                                  hint="sara cameras"), as_json)
             return 2
     extra = {"config": config} if cmd in WITH_CONFIG else {}
     return API_COMMANDS[cmd](values, defaults, env, cams, as_json, **extra)
@@ -2655,12 +2670,12 @@ def cmd_run(defaults, env, cams, args):
                          cwd=HERE, env=process_env(env, gpu))
     try:
         code = p.wait()
-        if code < 0 or code == ILLEGAL_INSTRUCTION:       # a signal: nova.py could not say anything itself
+        if code < 0 or code == ILLEGAL_INSTRUCTION:       # a signal: sara.py could not say anything itself
             print(f"{cam.id}: {how_it_ended(code)}", file=sys.stderr)
         return code
     except KeyboardInterrupt:
-        # Ctrl-C from the terminal reaches nova.py as well; a SIGINT aimed only at the launcher is
-        # forwarded.  Either way nova.py gets time to save its state (subprocess.call would kill it
+        # Ctrl-C from the terminal reaches sara.py as well; a SIGINT aimed only at the launcher is
+        # forwarded.  Either way sara.py gets time to save its state (subprocess.call would kill it
         # after 0.25 s).
         if p.poll() is None:
             try:
@@ -2676,11 +2691,11 @@ def cmd_run(defaults, env, cams, args):
 
 # ------------------------------------------------------------------ desktop entry (Linux)
 # A window hands its icon to an X11 panel itself.  The task bar of a Wayland desktop (and GNOME's dash) is
-# told an application id and looks the icon up in a desktop entry of that name: without one Nova's windows
+# told an application id and looks the icon up in a desktop entry of that name: without one Sara's windows
 # had a blank icon on a Raspberry Pi's desktop, and Qt logged "Failed to register with host portal ... App
-# info not found for 'nova'" at every start.  The ids are those of nova.py (util.NATIVE_APP_ID).
-DESKTOP_IDS = (("nova", False), ("nova.wayland", True))      # (application id, hidden from the menu)
-DESKTOP_ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)          # icons/nova-N.png
+# info not found for 'sara'" at every start.  The ids are those of sara.py (util.NATIVE_APP_ID).
+DESKTOP_IDS = (("sara", False), ("sara.wayland", True))      # (application id, hidden from the menu)
+DESKTOP_ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)          # icons/sara-N.png
 
 
 def data_home():
@@ -2696,9 +2711,9 @@ def _exec_arg(text):
 
 
 def desktop_entry(app_id, hidden):
-    lines = ["[Desktop Entry]", "Type=Application", "Version=1.0", "Name=Nova",
+    lines = ["[Desktop Entry]", "Type=Application", "Version=1.0", "Name=Sara",
              "Comment=Camera windows: every enabled camera of cameras.ini",
-             f"Exec={_exec_arg(os.path.join(HERE, 'nova'))} start", "Icon=nova", "Terminal=false",
+             f"Exec={_exec_arg(os.path.join(HERE, 'sara'))} start", "Icon=sara", "Terminal=false",
              "Categories=AudioVideo;Video;", f"StartupWMClass={app_id}"]
     if hidden:
         lines.append("NoDisplay=true")
@@ -2712,9 +2727,9 @@ def desktop_files(home=None):
              for app_id, hidden in DESKTOP_IDS}
     icons = os.path.join(HERE, "icons")
     for size in DESKTOP_ICON_SIZES:
-        files[os.path.join(home, "icons", "hicolor", f"{size}x{size}", "apps", "nova.png")] = \
-            os.path.join(icons, f"nova-{size}.png")
-    files[os.path.join(home, "icons", "hicolor", "scalable", "apps", "nova.svg")] = os.path.join(icons, "nova.svg")
+        files[os.path.join(home, "icons", "hicolor", f"{size}x{size}", "apps", "sara.png")] = \
+            os.path.join(icons, f"sara-{size}.png")
+    files[os.path.join(home, "icons", "hicolor", "scalable", "apps", "sara.svg")] = os.path.join(icons, "sara.svg")
     return files
 
 
@@ -2722,24 +2737,37 @@ def desktop_installed(home=None):
     return os.path.exists(os.path.join(home or data_home(), "applications", f"{DESKTOP_IDS[0][0]}.desktop"))
 
 
+def old_desktop_files(files):
+    """The same files under the name before 2.0 (nova.desktop, nova.png ...) that are there: `sara desktop`
+    takes them away, their menu entry starts a launcher that no longer exists."""
+    old = []
+    for path in files:
+        folder, name = os.path.split(path)
+        if name.startswith("sara"):
+            p = os.path.join(folder, "nova" + name[4:])
+            if os.path.lexists(p):
+                old.append(p)
+    return old
+
+
 def cmd_desktop(tokens):
     import shutil
     sub = tokens[0] if tokens else ""
     if sub not in ("install", "remove") or len(tokens) > 1:
-        sys.exit("usage: nova desktop install | remove")
+        sys.exit("usage: sara desktop install | remove")
     if not sys.platform.startswith("linux"):
-        sys.exit("nova desktop is for Linux desktops: on Windows and macOS the task bar and the Dock take the "
+        sys.exit("sara desktop is for Linux desktops: on Windows and macOS the task bar and the Dock take the "
                  "icon from the window itself")
     files = desktop_files()
     shown = data_home().replace(os.path.expanduser("~"), "~", 1)
     if sub == "remove":
         gone = 0
-        for path in files:
+        for path in list(files) + old_desktop_files(files):
             with contextlib.suppress(FileNotFoundError):
                 os.remove(path)
                 gone += 1
-        print(f"removed {gone} file(s) of Nova's desktop entry and icon from {shown}" if gone else
-              f"nothing of Nova's in {shown}")
+        print(f"removed {gone} file(s) of Sara's desktop entry and icon from {shown}" if gone else
+              f"nothing of Sara's in {shown}")
         return 0
     for path, source in files.items():
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -2749,10 +2777,16 @@ def cmd_desktop(tokens):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(source)
         os.chmod(path, 0o644)
+    old = old_desktop_files(files)
+    for path in old:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+    if old:
+        print(f"removed {len(old)} file(s) of the entry under the old name (Nova)")
     print(f"wrote {shown}/applications/{DESKTOP_IDS[0][0]}.desktop (and {DESKTOP_IDS[1][0]}.desktop for native "
           f"Wayland windows) and the icon under {shown}/icons/hicolor.\n"
-          f"Windows opened from now on have Nova's icon on the task bar; the menu has Nova, which runs `nova start`.\n"
-          f"`nova desktop remove` takes them away. They name this folder: run install again after moving it.")
+          f"Windows opened from now on have Sara's icon on the task bar; the menu has Sara, which runs `sara start`.\n"
+          f"`sara desktop remove` takes them away. They name this folder: run install again after moving it.")
     return 0
 
 
@@ -2761,7 +2795,7 @@ def cmd_layout(defaults, env, cams, args):
     if sub == "list" and len(args.ids) <= 1:
         names = layout_names()
         if not names:
-            print("no layouts yet: arrange the windows, then `nova layout save NAME`")
+            print("no layouts yet: arrange the windows, then `sara layout save NAME`")
             return
         for n in names:
             lay = load_layout(n)
@@ -2770,21 +2804,21 @@ def cmd_layout(defaults, env, cams, args):
         return
     if sub == "apply":
         if len(args.ids) != 2:
-            sys.exit("usage: nova layout apply NAME")
+            sys.exit("usage: sara layout apply NAME")
         return layout_apply(load_layout(args.ids[1]), args.ids[1])
     if sub == "export":
         if len(args.ids) != 3:
-            sys.exit(f"usage: nova layout export NAME {'|'.join(EXPORT_FORMATS)}")
+            sys.exit(f"usage: sara layout export NAME {'|'.join(EXPORT_FORMATS)}")
         sys.stdout.write(export_rules(load_layout(args.ids[1]), args.ids[1], cams, args.ids[2]))
         return
     if sub != "save" or len(args.ids) != 2:
-        sys.exit("usage: nova layout save NAME | nova layout list | nova layout apply NAME"
-                 " | nova layout export NAME sway|kwin|hyprland|hyprlang")
+        sys.exit("usage: sara layout save NAME | sara layout list | sara layout apply NAME"
+                 " | sara layout export NAME sway|kwin|hyprland|hyprlang")
     name = args.ids[1]
     path = layout_path(name)
     qs = window_settings()
     if qs is None:
-        sys.exit("layout save needs PySide6: run it as ./nova (or nova.bat) so the project venv is used")
+        sys.exit("layout save needs PySide6: run it as ./sara (or sara.bat) so the project venv is used")
     pids = read_pids()
     running = [c for c in cams if c.id in pids and alive(pids[c.id]["pid"])
                and not pids[c.id].get("mode", "").startswith("headless")]
@@ -2798,7 +2832,7 @@ def cmd_layout(defaults, env, cams, args):
             continue
         entries[c.id] = {"geometry": str(geom), **({"zoom": str(zoom)} if zoom else {})}
     if not entries:
-        sys.exit("no window positions on record yet: open the cameras once (nova start), then save")
+        sys.exit("no window positions on record yet: open the cameras once (sara start), then save")
     os.makedirs(LAYOUTS, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump({"saved": time.strftime("%Y-%m-%dT%H:%M:%S"), "cameras": entries}, f, indent=2)
@@ -2824,7 +2858,7 @@ def layout_apply(layout, name):
             print(f"  {cid:<20} {e.get('geometry')}")
         else:
             rc = 1
-            why = (reply or {}).get("error") or "no control channel (started by an older Nova: restart it)"
+            why = (reply or {}).get("error") or "no control channel (started by an older Sara: restart it)"
             print(f"  {cid:<20} not moved: {why}")
     print(f"layout {name!r}: {moved} window(s) moved")
     return rc
@@ -2835,7 +2869,7 @@ COMMANDS = {"list": cmd_list, "start": cmd_start, "record": cmd_record, "stop": 
 
 
 def take_option(extra, name):
-    """Remove `--name VALUE` / `--name=VALUE` from extra (launcher option, not for nova.py); return VALUE or None."""
+    """Remove `--name VALUE` / `--name=VALUE` from extra (launcher option, not for sara.py); return VALUE or None."""
     for i, t in enumerate(extra):
         if t == name:
             if i + 1 >= len(extra):
@@ -2849,7 +2883,7 @@ def take_option(extra, name):
 
 def split_ids(tokens):
     """Leading words that do not start with '-' are camera ids; the rest (or everything after a
-    literal --) is passed to nova.py untouched."""
+    literal --) is passed to sara.py untouched."""
     ids, extra = [], []
     for i, t in enumerate(tokens):
         if t == "--":
@@ -2862,9 +2896,10 @@ def split_ids(tokens):
 
 def main(argv=None):
     import util
-    util.utf8_stdio()        # log tails and `nova doctor` print emoji and check marks, also into a file or pipe
+    util.utf8_stdio()        # log tails and `sara doctor` print emoji and check marks, also into a file or pipe
+    adopt_old_pids()
     if not WINDOWS:
-        os.umask(umask())        # logs, pid file and layouts are the user's own (nova.py does the same)
+        os.umask(umask())        # logs, pid file and layouts are the user's own (sara.py does the same)
     argv = list(sys.argv[1:] if argv is None else argv)
     config = INI
     while argv and argv[0] in ("-c", "--config"):
@@ -2874,6 +2909,13 @@ def main(argv=None):
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(USAGE.rstrip()); return 0
     cmd, tokens = argv[0], argv[1:]
+    # What an installation under the old name left is taken over before a camera starts; the notes about it go
+    # to a person, never into the standard error of a command a program reads (sara stream's reply lines).
+    global NOTES
+    NOTES = cmd not in API_COMMANDS and cmd not in ("serve", "api")
+    util.config_dir(say=NOTES)
+    if NOTES and util.OLD_ENV:
+        print(util.old_names_note(util.OLD_ENV), file=sys.stderr)
     if cmd == "doctor":
         child = doctor_child(config)
         if child:                                    # the machine as the cameras see it: [env], [defaults] python
@@ -2903,11 +2945,11 @@ def main(argv=None):
         sys.exit(f"unknown command '{cmd}'\n\n{USAGE.rstrip()}")
     if cmd in ("start", "record", "run", "restart", "layout") and util.cpu_message():
         # the launcher reads window places through PySide6, and every camera would end as this would
-        sys.exit("nova: " + util.cpu_message())
+        sys.exit("sara: " + util.cpu_message())
     head = tokens[:tokens.index("--")] if "--" in tokens else tokens
     if "-h" in head or "--help" in head:
-        # `nova record --help` used to hand --help to every camera: each one printed nova.py's help into
-        # its log and exited. Help is asked of the launcher here; nova.py --help lists the camera options.
+        # `sara record --help` used to hand --help to every camera: each one printed sara.py's help into
+        # its log and exited. Help is asked of the launcher here; sara.py --help lists the camera options.
         print(USAGE.rstrip()); return 0
 
     args = Args(*split_ids(tokens), config=config)

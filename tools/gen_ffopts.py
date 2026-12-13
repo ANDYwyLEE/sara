@@ -3,20 +3,20 @@
 
     python tools/gen_ffopts.py --ffmpeg ~/deps/bin/ffmpeg [--source ~/deps/ffmpeg] > ffopts_tables.py
 
-Nova routes every "-key value" of --ffmpeg to the place where FFmpeg defines an option of that
+Sara routes every "-key value" of --ffmpeg to the place where FFmpeg defines an option of that
 name: the AVCodecContext class (generic codec options, with their encoding/decoding and
 video/audio flags), the private class of a decoder or encoder, the AVFormatContext class, the
 private class of a demuxer, muxer or protocol, or the hardware-device constructors.  The ffmpeg
 program itself has options that are not AVOptions ("-t", "-map", "-re", ...); they are listed
-so that Nova can say so instead of passing them to an encoder.
+so that Sara can say so instead of passing them to an encoder.
 
 Everything is read from `ffmpeg -h ...`, which prints the AVOption tables of the build it was
 made from, so the tables match the FFmpeg version they were generated from (the PyPI wheel's
 bundled FFmpeg and a custom build of the same major version share them).  Components that this
 ffmpeg lacks (dshow on Linux, say) are read from the FFmpeg source tree when --source is given.
 
-The components are limited to what Nova can meet: camera demuxers and capture devices, the
-decoders and encoders Nova picks between, the containers it writes, input protocols.
+The components are limited to what Sara can meet: camera demuxers and capture devices, the
+decoders and encoders Sara picks between, the containers it writes, input protocols.
 """
 import argparse
 import datetime
@@ -25,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-# ---------------------------------------------------------------- components Nova can meet
+# ---------------------------------------------------------------- components Sara can meet
 DEMUXERS = [
     "rtsp", "sdp", "rtp", "hls", "mpegts", "mpegtsraw", "mov", "matroska", "flv", "live_flv",
     "h264", "hevc", "mjpeg", "mpjpeg", "image2",
@@ -271,11 +271,11 @@ def main():
     print(f"\nFFMPEG_VERSION = {version!r}")
     print(f"LIBAVCODEC = {lavc!r}          # av.library_versions['libavcodec'] of the same build")
     dump("CODEC_GENERIC", codec_generic, "AVCodecContext options (every decoder and encoder): name -> flags")
-    dump("DECODER_PRIVATE", dec, "private options of the decoders Nova chooses between")
-    dump("ENCODER_PRIVATE", enc, "private options of the encoders Nova chooses between")
+    dump("DECODER_PRIVATE", dec, "private options of the decoders Sara chooses between")
+    dump("ENCODER_PRIVATE", enc, "private options of the encoders Sara chooses between")
     dump("FORMAT_GENERIC", format_generic, "AVFormatContext options (every demuxer and muxer): D input, E output")
     dump("DEMUXER_PRIVATE", demux, "private options of camera demuxers and capture devices")
-    dump("MUXER_PRIVATE", mux, "private options of the containers Nova writes")
+    dump("MUXER_PRIVATE", mux, "private options of the containers Sara writes")
     dump("PROTOCOL", proto, "input protocol options (an output's protocol gets none: PyAV opens it without options)")
     print("\n# options read by av_hwdevice_ctx_create() (libavutil/hwcontext_*.c): device type -> names")
     print("HWDEVICE = {")

@@ -1,4 +1,4 @@
-"""The launcher end to end, with a fake nova.py: start/status/stop through the control channel, stale pid
+"""The launcher end to end, with a fake sara.py: start/status/stop through the control channel, stale pid
 entries, the lock, restart, list masking, cameras.ini edge cases, and no secrets on the command line."""
 import json
 import os
@@ -15,11 +15,11 @@ import pytest
 
 import cams
 
-FAKE_NOVA = r'''
+FAKE_SARA = r'''
 import json, os, signal, socket, sys, threading, time
 argv = sys.argv[1:]
 addr = argv[argv.index("--control") + 1] if "--control" in argv else None
-print("fake nova", " ".join(argv), flush=True)
+print("fake sara", " ".join(argv), flush=True)
 stop = threading.Event()
 signal.signal(signal.SIGINT, lambda *a: stop.set())
 srv = None
@@ -40,7 +40,7 @@ while not stop.is_set():
     if req["cmd"] == "stop":
         reply = {"ok": True}; stop.set()
     c.sendall((json.dumps(reply) + "\n").encode()); c.close()
-print("fake nova: bye", flush=True)
+print("fake sara: bye", flush=True)
 '''
 
 INI = """\
@@ -62,14 +62,14 @@ posix_only = pytest.mark.skipif(os.name == "nt", reason="the fake camera serves 
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    """A launcher directory of its own: fake nova.py, cameras.ini, pid file, logs, sockets."""
-    (tmp_path / "nova.py").write_text(FAKE_NOVA)
+    """A launcher directory of its own: fake sara.py, cameras.ini, pid file, logs, sockets."""
+    (tmp_path / "sara.py").write_text(FAKE_SARA)
     ini = tmp_path / "cameras.ini"
     ini.write_text(INI)
     if os.name != "nt":
         os.chmod(ini, 0o600)
-    for name, value in (("HERE", tmp_path), ("INI", ini), ("PIDS", tmp_path / ".nova-pids.json"),
-                        ("PIDS_LOCK", tmp_path / ".nova-pids.lock"), ("LOGDIR", tmp_path / "logs"),
+    for name, value in (("HERE", tmp_path), ("INI", ini), ("PIDS", tmp_path / ".sara-pids.json"),
+                        ("PIDS_LOCK", tmp_path / ".sara-pids.lock"), ("LOGDIR", tmp_path / "logs"),
                         ("LAYOUTS", tmp_path / "layouts")):
         monkeypatch.setattr(cams, name, str(value))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
@@ -111,21 +111,21 @@ def test_start_refuses_xmeye_without_python_dvr(home, capsys, monkeypatch):
 
 @posix_only
 def test_start_without_a_display_says_so_and_record_still_runs(home, capsys, monkeypatch):
-    """`nova start` over ssh on a server: every camera aborted inside Qt, and the log tail advised
+    """`sara start` over ssh on a server: every camera aborted inside Qt, and the log tail advised
     installing libxcb-cursor0 (which was there) and reinstalling the application."""
     import util
     monkeypatch.setattr(cams, "no_display", lambda env: util.no_display(env))
     monkeypatch.setattr(util, "LINUX", True)
     monkeypatch.delenv("DISPLAY"); monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    monkeypatch.delenv("QT_QPA_PLATFORM", raising=False); monkeypatch.delenv("NOVA_QT_PLATFORM", raising=False)
+    monkeypatch.delenv("QT_QPA_PLATFORM", raising=False); monkeypatch.delenv("SARA_QT_PLATFORM", raising=False)
     assert run(home, "start", "a", "b") == 1
     out = capsys.readouterr().out
     assert "a: refused - no display in this session (DISPLAY and WAYLAND_DISPLAY are not set)" in out
-    assert "`nova record`" in out and "b: refused - no display in this session\n" in out and not cams.read_pids()
+    assert "`sara record`" in out and "b: refused - no display in this session\n" in out and not cams.read_pids()
     assert run(home, "record", "a") == 0 and set(cams.read_pids()) == {"a"}       # no window: nothing to refuse
     run(home, "stop")
     assert util.no_display({}) and not util.no_display({"DISPLAY": ":0"}) and not util.no_display({"WAYLAND_DISPLAY": "wayland-0"})
-    assert not util.no_display({"QT_QPA_PLATFORM": "eglfs"}) and not util.no_display({"NOVA_QT_PLATFORM": "offscreen"})
+    assert not util.no_display({"QT_QPA_PLATFORM": "eglfs"}) and not util.no_display({"SARA_QT_PLATFORM": "offscreen"})
     assert util.no_display({"QT_QPA_PLATFORM": "xcb"})
     monkeypatch.setattr(util, "LINUX", False)
     assert not util.no_display({})                        # Windows and macOS always have a window system
@@ -133,7 +133,7 @@ def test_start_without_a_display_says_so_and_record_still_runs(home, capsys, mon
 
 def test_has_module_asks_the_interpreter():
     assert cams.has_module(sys.executable, "sys")
-    assert not cams.has_module(sys.executable, "no_such_module_for_nova")
+    assert not cams.has_module(sys.executable, "no_such_module_for_sara")
     assert not cams.has_module(os.path.join(os.sep, "no", "such", "python"), "sys")
 
 
@@ -156,7 +156,7 @@ def test_start_status_stop_through_the_control_channel(home, capsys):
     assert run(home, "stop") == 0
     assert all(wait_gone(e["pid"]) for e in pids.values())
     assert cams.read_pids() == {}
-    assert "fake nova: bye" in (home / "logs" / "a.log").read_text()     # stopped, not killed
+    assert "fake sara: bye" in (home / "logs" / "a.log").read_text()     # stopped, not killed
 
 
 @posix_only
@@ -164,7 +164,7 @@ def test_a_stale_pid_is_not_a_camera(home, capsys):
     other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
         cams.write_pids({"a": {"pid": other.pid, "mode": "window", "started": 1}})
-        assert not cams.alive(other.pid)                    # alive, but not nova.py
+        assert not cams.alive(other.pid)                    # alive, but not sara.py
         run(home, "stop", "a")
         assert "a: not running" in capsys.readouterr().out
         assert other.poll() is None                         # left alone
@@ -183,7 +183,7 @@ def test_a_kernel_thread_with_a_camera_s_old_pid_is_not_a_camera(monkeypatch):
     import io
     proc = {"/proc/4242/stat": b"4242 (kworker/3:1) I 2 0 0 0 -1 69238880 0 0 0 0 0 0", "/proc/4242/cmdline": b"",
             "/proc/4243/stat": b"4243 (python) S 1 0 0 0 -1 4194304 0 0 0 0 0 0",
-            "/proc/4243/cmdline": b"/usr/bin/python3\0-u\0/home/u/nova/nova.py\0--camera\0a\0"}
+            "/proc/4243/cmdline": b"/usr/bin/python3\0-u\0/home/u/sara/sara.py\0--camera\0a\0"}
 
     def fake_open(path, mode="r", *a, **k):
         if path in proc:
@@ -191,14 +191,14 @@ def test_a_kernel_thread_with_a_camera_s_old_pid_is_not_a_camera(monkeypatch):
         raise FileNotFoundError(path)
     monkeypatch.setattr(cams, "open", fake_open, raising=False)
     monkeypatch.setattr(cams.os, "kill", lambda pid, sig: None)
-    assert cams.cmdline(4242) == cams.NO_CMDLINE and not cams.alive(4242)      # read, and not Nova's
-    assert "nova.py" in cams.cmdline(4243) and cams.alive(4243)
+    assert cams.cmdline(4242) == cams.NO_CMDLINE and not cams.alive(4242)      # read, and not Sara's
+    assert "sara.py" in cams.cmdline(4243) and cams.alive(4243)
     assert cams.cmdline(4244) is None and not cams.alive(4244)                 # no such process
 
 
 def test_windows_asks_tasklist_in_bytes(monkeypatch):
     """On a Windows in another language than English, with Python in UTF-8 mode (PYTHONUTF8=1, the default from
-    3.15 on), `nova stop` ended in a traceback the moment the camera was gone, and so did every start and stop of
+    3.15 on), `sara stop` ended in a traceback the moment the camera was gone, and so did every start and stop of
     that camera after it: tasklist answers "no such task" in the console's code page, subprocess could not read that
     as text and handed None back."""
     # tasklist /FI "PID eq 99999" /NH on a Korean Windows 11, as it came
@@ -218,13 +218,13 @@ def test_windows_asks_tasklist_in_bytes(monkeypatch):
 
 
 def test_unreadable_pid_file_stops_instead_of_starting_everything_again(home):
-    (home / ".nova-pids.json").write_text("{not json")
+    (home / ".sara-pids.json").write_text("{not json")
     with pytest.raises(SystemExit) as e:
         cams.read_pids()
     assert "unreadable" in str(e.value)
     cams.write_pids({"x": {"pid": 1, "mode": "window"}})
-    assert json.loads((home / ".nova-pids.json").read_text())["x"]["pid"] == 1
-    assert not (home / ".nova-pids.json.tmp").exists()
+    assert json.loads((home / ".sara-pids.json").read_text())["x"]["pid"] == 1
+    assert not (home / ".sara-pids.json.tmp").exists()
 
 
 def test_one_command_at_a_time(home):
@@ -280,7 +280,7 @@ def test_config_edge_cases(tmp_path, capsys):
                                   ("run", "a", "--help"), ("stop", "-h")])
 def test_help_after_a_command_starts_nothing(home, capsys, argv):
     assert run(home, *argv) == 0                    # was: every camera started with --help passed on
-    assert "nova record [ID ...]" in capsys.readouterr().out and not cams.read_pids()
+    assert "sara record [ID ...]" in capsys.readouterr().out and not cams.read_pids()
     assert not (home / "logs").exists()
 
 
@@ -301,7 +301,7 @@ def test_launch_argv_carries_no_secrets(home):
 
 @posix_only
 def test_stop_and_restart_without_ids_leave_another_configuration_s_cameras_alone(home, capsys):
-    """A second configuration's cameras were started for a test next to the wall; `nova -c test.ini stop`
+    """A second configuration's cameras were started for a test next to the wall; `sara -c test.ini stop`
     then stopped the wall as well: every launched camera was in one list."""
     other = home / "test.ini"
     other.write_text(INI.replace("[a]", "[t1]").replace("[b]", "[t2]"))
@@ -346,16 +346,16 @@ def test_cameras_launched_before_the_list_named_a_configuration_are_cameras_ini_
 @posix_only
 def test_a_camera_that_dies_while_it_loads_did_not_start(home, capsys, monkeypatch):
     """On an Atom of 2010 Python and Qt took three seconds to load: a camera that an illegal instruction
-    ended after two was "1 running" for the launcher, whose 1.5 s were over, and `exited` in nova status."""
+    ended after two was "1 running" for the launcher, whose 1.5 s were over, and `exited` in sara status."""
     monkeypatch.setattr(cams, "START_ANSWER_S", 20)
-    (home / "nova.py").write_text("import sys, time\ntime.sleep(1.0)\nsys.exit(3)\n")       # dies after the grace period
+    (home / "sara.py").write_text("import sys, time\ntime.sleep(1.0)\nsys.exit(3)\n")       # dies after the grace period
     t0 = time.time()
     assert run(home, "start", "a") == 1
     out = capsys.readouterr().out
     assert "a: exited with code 3 right after start" in out and "0 running, 1 failed" in out, out
     assert time.time() - t0 < 10 and not cams.read_pids()
 
-    (home / "nova.py").write_text(FAKE_NOVA)              # one that answers is running as soon as it does
+    (home / "sara.py").write_text(FAKE_SARA)              # one that answers is running as soon as it does
     t0 = time.time()
     assert run(home, "start", "a") == 0
     assert "1 running" in capsys.readouterr().out and time.time() - t0 < 10
@@ -374,7 +374,7 @@ def wait_dead(pid, timeout=10):
 
 @posix_only
 def test_a_killed_camera_s_socket_goes_when_the_camera_is_started_again(home, capsys):
-    """kill -9, or the kernel when memory runs out: the camera cannot remove its socket.  `nova start` gave
+    """kill -9, or the kernel when memory runs out: the camera cannot remove its socket.  `sara start` gave
     the camera a new one, and no entry named the old file any more: 13 cameras killed and started again
     left 13 sockets that nothing would ever remove."""
     assert run(home, "start", "b") == 0
@@ -443,7 +443,7 @@ def test_sockets_nobody_listens_on_are_swept_and_the_others_are_left(home):
 
 def test_a_headless_camera_that_keeps_its_last_pictures_is_started(home, capsys):
     """--headless without -r or -t shows and saves nothing and is refused; with --recent it has something to
-    do: `nova look` asks it for stills."""
+    do: `sara look` asks it for stills."""
     assert run(home, "start", "b", "--headless") == 1
     out = capsys.readouterr().out
     assert "b: refused - headless without -r or -t" in out and "--recent TIME keeps its last pictures" in out

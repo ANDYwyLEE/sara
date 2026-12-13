@@ -1,9 +1,9 @@
-# novaargs.py
-"""nova.py's command line, in one place: nova.py parses it, the help overlay (helper.py) and the manual
+# saraargs.py
+"""sara.py's command line, in one place: sara.py parses it, the help overlay (helper.py) and the manual
 (docs/gen_keys.py) list the same options with the same words, so the manual cannot drift from --help."""
 import argparse
 
-from ffparser import NovaParser
+from ffparser import SaraParser
 
 
 def log_level_type(value):
@@ -14,8 +14,8 @@ def log_level_type(value):
 
 
 def build_parser():
-    parser = NovaParser(
-        description='Nova: High-performance RTSP Player',
+    parser = SaraParser(
+        description='Sara: High-performance RTSP Player',
         formatter_class=argparse.ArgumentDefaultsHelpFormatter
     )
 
@@ -32,7 +32,7 @@ def build_parser():
         "-n", "--name", "--camera-name",
         dest="camera_name",
         type=str,
-        help="Camera name: the window title becomes 'Nova - NAME', recordings go to videos/NAME/ and snapshots are named NAME_<time>.png."
+        help="Camera name: the window title becomes 'Sara - NAME', recordings go to videos/NAME/ and snapshots are named NAME_<time>.png."
     )
     parser.add_argument(
         "--opengl",
@@ -51,9 +51,9 @@ def build_parser():
         type=str,
         default=None,
         help="GPU index for hardware decoding/encoding (e.g. 1; a list 0,1 picks one at random). "
-             "Default: NOVA_GPU_DEVICES, else 0. It counts NVIDIA cards for cuda and NVENC, DRM render nodes "
+             "Default: SARA_GPU_DEVICES, else 0. It counts NVIDIA cards for cuda and NVENC, DRM render nodes "
              "for vaapi (N is /dev/dri/renderD(128+N); without --gpu, the first node that is not an NVIDIA "
-             "card) and, on Windows, the GPUs in the order nova doctor lists them for d3d11va and d3d12va "
+             "card) and, on Windows, the GPUs in the order sara doctor lists them for d3d11va and d3d12va "
              "(0 is the GPU of the main display, which decodes without --gpu) and the monitors for dxva2. An "
              "NVIDIA or Windows index that does not open falls back to 0. Quick Sync and AMF use their "
              "maker's GPU whatever it says."
@@ -78,7 +78,7 @@ def build_parser():
     parser.add_argument(
         "--geometry",
         type=str,
-        help="Initial window placement x,y,w,h; overrides the remembered one (nova start --layout uses it)."
+        help="Initial window placement x,y,w,h; overrides the remembered one (sara start --layout uses it)."
     )
     parser.add_argument(
         "--zoom",
@@ -89,7 +89,7 @@ def build_parser():
         "--tile",
         type=str,
         metavar="I/N",
-        help="Where a window without a remembered place opens: cell I of N in a grid on the primary screen (nova start gives it to such windows)."
+        help="Where a window without a remembered place opens: cell I of N in a grid on the primary screen (sara start gives it to such windows)."
     )
     parser.add_argument(
         "-a", "--audio", "--enable-audio",
@@ -141,17 +141,17 @@ def build_parser():
         "--recent",
         type=str,
         metavar="TIME",
-        help="Keep the camera's last TIME of video in memory (e.g. 90s, 5m, 1h), as it came: `nova look` makes "
-             "stills of any moment in it, `nova clip` video files of any stretch. Without it the pictures since the last key picture are kept, enough for "
-             "the still of now. NOVA_RECENT_MB (512) limits the memory of one camera."
+        help="Keep the camera's last TIME of video in memory (e.g. 90s, 5m, 1h), as it came: `sara look` makes "
+             "stills of any moment in it, `sara clip` video files of any stretch. Without it the pictures since the last key picture are kept, enough for "
+             "the still of now. SARA_RECENT_MB (512) limits the memory of one camera."
     )
     parser.add_argument(
         "--events",
         action="store_true",
         help="Write what happens at the camera to disk: numbers for every second (picture bytes, sound level) and "
-             "motion, sound and connection events by Nova's simple rule, in events/NAME/ (under --output-dir), for "
-             "`nova events` and `nova samples`. Without it the last hour is kept in memory. NOVA_EVENTS_DAYS (30) "
-             "days are kept, or what the camera's `nova keep` rule by days says."
+             "motion, sound and connection events by Sara's simple rule, in events/NAME/ (under --output-dir), for "
+             "`sara events` and `sara samples`. Without it the last hour is kept in memory. SARA_EVENTS_DAYS (30) "
+             "days are kept, or what the camera's `sara keep` rule by days says."
     )
     parser.add_argument(
         "--events-dir",
@@ -180,7 +180,7 @@ def build_parser():
 
     parser.add_argument(
         "--camera", metavar="ID",
-        help="Read URL, name and options of camera ID from cameras.ini (what the nova launcher passes)."
+        help="Read URL, name and options of camera ID from cameras.ini (what the sara launcher passes)."
     )
     parser.add_argument("--config", metavar="FILE", help="The cameras.ini that --camera reads.")
     parser.add_argument("--control", help=argparse.SUPPRESS)      # control channel address (control.py)

@@ -20,9 +20,9 @@ HPUX = (_system == "hp-ux")
 
 def utf8_stdio():
     """stdout and stderr in UTF-8 when they go to a file or a pipe (and on Windows always). Windows
-    writes those in the ANSI code page (cp1252, cp949), which has no emoji: under `nova start` every
+    writes those in the ANSI code page (cp1252, cp949), which has no emoji: under `sara start` every
     log line with one was lost behind a "--- Logging error ---" traceback in logs/ID.log, and
-    `nova doctor > report.txt` died at its first check mark. A Windows console is UTF-8 already."""
+    `sara doctor > report.txt` died at its first check mark. A Windows console is UTF-8 already."""
     for s in (sys.stdout, sys.stderr):
         if s is None or not hasattr(s, "reconfigure"):
             continue
@@ -49,10 +49,10 @@ def is_wsl():
     return False
 WSL = is_wsl()
 
-# The app id of a native Wayland window. Distinct from the XWayland window's class ("nova") so that
-# window rules from `nova layout export NAME kwin` place native windows only: XWayland windows place
+# The app id of a native Wayland window. Distinct from the XWayland window's class ("sara") so that
+# window rules from `sara layout export NAME kwin` place native windows only: XWayland windows place
 # themselves (their remembered place, or the layout's with --layout) and a rule would override that.
-NATIVE_APP_ID = "nova.wayland"
+NATIVE_APP_ID = "sara.wayland"
 
 
 def window_platform(env):
@@ -60,15 +60,15 @@ def window_platform(env):
     (None, None) anywhere else, where QT_QPA_PLATFORM is left as it is.
 
     A Wayland compositor does not let a window place itself; under XWayland GNOME, KDE and labwc (Xfce) put it
-    where Nova asks, and on sway and Hyprland Nova places it through their IPC. So the platform is Nova's
+    where Sara asks, and on sway and Hyprland Sara places it through their IPC. So the platform is Sara's
     choice: XWayland. A QT_QPA_PLATFORM the desktop exports for every application (startxfce4 --wayland sets
     "wayland") is ignored, or every camera opened native, wherever the compositor liked. Another platform is
-    asked for with NOVA_QT_PLATFORM, which the launcher sets from QT_QPA_PLATFORM in cameras.ini [env]."""
+    asked for with SARA_QT_PLATFORM, which the launcher sets from QT_QPA_PLATFORM in cameras.ini [env]."""
     if not LINUX or not env.get("WAYLAND_DISPLAY") or not env.get("DISPLAY"):
         return None, None
-    want = env.get("NOVA_QT_PLATFORM", "").strip()
+    want = env.get("SARA_QT_PLATFORM", "").strip()
     if want:
-        return want, f"Wayland session: Qt platform {want} (NOVA_QT_PLATFORM)"
+        return want, f"Wayland session: Qt platform {want} (SARA_QT_PLATFORM)"
     session = env.get("QT_QPA_PLATFORM", "").strip()
     note = (f"; the desktop's QT_QPA_PLATFORM={session} is for other applications" if session and session != "xcb"
             else "")
@@ -80,12 +80,12 @@ def no_display(env):
     (eglfs, linuxfb, vnc, offscreen). Qt then aborts with advice about libxcb-cursor0 and reinstalling."""
     if not LINUX or env.get("DISPLAY") or env.get("WAYLAND_DISPLAY"):
         return False
-    platform = (env.get("NOVA_QT_PLATFORM") or env.get("QT_QPA_PLATFORM") or "").split(":")[0].strip()
+    platform = (env.get("SARA_QT_PLATFORM") or env.get("QT_QPA_PLATFORM") or "").split(":")[0].strip()
     return platform in ("", "xcb", "wayland", "wayland-egl")
 
 
 NO_DISPLAY = ("no display in this session (DISPLAY and WAYLAND_DISPLAY are not set): a camera window cannot open. "
-              "`nova record` (nova.py --headless) runs cameras without windows; a window on the machine's own "
+              "`sara record` (sara.py --headless) runs cameras without windows; a window on the machine's own "
               "screen is started from its desktop session, or with that session's DISPLAY")
 
 
@@ -172,7 +172,7 @@ _CLOCK = re.compile(r"(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d+)?))?")
 _AGO_UNIT = {"": 1.0, "s": 1.0, "m": 60.0, "h": 3600.0}
 
 def parse_when(text, now=None):
-    """A moment, as `nova look --at` takes it -> seconds as time.time() counts them; None for "now".
+    """A moment, as `sara look --at` takes it -> seconds as time.time() counts them; None for "now".
       -10, -10s, -2m, -1h      that long ago
       14:03, 14:03:20.5        the last time the clock here showed that (today's, or yesterday's)
       2026-12-12 02:13:20      a day and a time, with a space or a T between them
@@ -290,10 +290,10 @@ DRM_ROOT = "/sys/class/drm"
 
 # hardware decoding APIs FFmpeg knows by name, whether the build in use was made with them or not
 # An --opengl window asks for OpenGL 3.3 core ('#version 330 core' shaders) and draws from 2.1 on, with the
-# same shaders in GLSL 1.40 (novagl.glsl_140: a Raspberry Pi 4 and 5 offer OpenGL 3.1) or in GLSL 1.20
-# (novagl.glsl_120: a Raspberry Pi 3 offers 2.1).
+# same shaders in GLSL 1.40 (saragl.glsl_140: a Raspberry Pi 4 and 5 offer OpenGL 3.1) or in GLSL 1.20
+# (saragl.glsl_120: a Raspberry Pi 3 offers 2.1).
 # A window hands its picture over without waiting for the screen's vertical sync.  Qt waits for it inside the
-# buffer swap, on the window's thread, and that swap is reached through Nova's own event handler: Python's
+# buffer swap, on the window's thread, and that swap is reached through Sara's own event handler: Python's
 # interpreter lock is held for as long as it waits, and the decoder's thread, which needs the lock after
 # every picture, waits with it.  Measured inside a camera on a Raspberry Pi 3 B+ (its desktop puts the
 # screen together on the CPU, and a window that fills it waited 140 ms a picture): the window's thread
@@ -332,7 +332,7 @@ def opaque_windows(gl=None, environ=None):
 
 
 def opengl_needs(have):
-    """The sentence for `have` (opengl_shortfall), the same in the log and in nova doctor."""
+    """The sentence for `have` (opengl_shortfall), the same in the log and in sara doctor."""
     return (f"--opengl needs OpenGL {OPENGL_NEEDED[0]}.{OPENGL_NEEDED[1]}, and the GPU's driver here offers "
             f"{have}")
 
@@ -570,7 +570,7 @@ NO_GPU_OF = {"NVIDIA": "this machine has no NVIDIA GPU",
 
 def accel_obstacle(accel, gpus=None):
     """What stands between --accel and this machine whatever is installed in Python, in words for the log
-    and for nova doctor; None when nothing is known to (always on a Mac; for a GPU's API also where the
+    and for sara doctor; None when nothing is known to (always on a Mac; for a GPU's API also where the
     system shows no display controller at all: a container, an ARM board).  `gpus`: pci_gpus(), on
     Windows windows_gpus()."""
     a = (accel or "").lower()
@@ -608,7 +608,7 @@ def nvidia_driver_missing(gpus=None):
     if not nvidia or any(g[2] != "no driver" for g in nvidia):
         return None
     return ("the NVIDIA card has no kernel driver: NVIDIA's driver is not installed, or its module is not "
-            "loaded; nova doctor says which")
+            "loaded; sara doctor says which")
 
 
 _ERR_LOG = re.compile(r"last error log:\s*(?:\[[^\]]*\]\s*)?(.+)$", re.S)
@@ -645,7 +645,7 @@ def hw_err(e) -> str:
 _POLICY_BLOCK = "Application Control policy has blocked"
 POLICY_HELP = ("Windows refused the file: Smart App Control (Windows Security, App & browser control) or a policy "
                "of an administrator loads only program files that are signed or widely known, and what MSYS2 "
-               "packages or a compiler on this PC made is neither. Nova on python.org's Python with the wheels "
+               "packages or a compiler on this PC made is neither. Sara on python.org's Python with the wheels "
                "from PyPI (docs/install.md, Option A) runs with Smart App Control on")
 
 
@@ -752,7 +752,7 @@ def av_import_help(e):
 # instruction at import, before Python can say a word (PySide6: in libshiboken6).
 CPU_V2_WHEELS = (("PySide6", (6, 10), "6.9.3"), ("numpy", (2, 4), "2.3.5"))
 # The distribution pip knows a package by, where that is not the package's name: requirements.txt asks for
-# PySide6_Essentials (the Qt modules Nova uses: QtCore, QtGui, QtNetwork, QtOpenGL, QtSvg), not for the PySide6 that
+# PySide6_Essentials (the Qt modules Sara uses: QtCore, QtGui, QtNetwork, QtOpenGL, QtSvg), not for the PySide6 that
 # brings Qt's add-ons and its web engine along (350 MB more to download, which a board with 1 GB of memory
 # could not even hold in its /tmp while pip worked: Raspberry Pi 3 B+).
 WHEEL_DISTRIBUTIONS = {"PySide6": "PySide6_Essentials"}
@@ -835,7 +835,7 @@ def driver_own_libgl():
 
 def vaapi_node(gpu_idx=None, root=None):
     """The DRM render node --accel vaapi and the *_vaapi encoders use.  An index (--gpu N, or the launcher's
-    NOVA_GPU_DEVICES) names /dev/dri/renderD(128+N).  None, nothing asked for, is the first node that is
+    SARA_GPU_DEVICES) names /dev/dri/renderD(128+N).  None, nothing asked for, is the first node that is
     not an NVIDIA card, whose driver has no VAAPI: next to NVIDIA cards the integrated Intel or AMD GPU is
     renderD128 on one machine and renderD129 on the next.  renderD128 when the kernel tells nothing."""
     try:
@@ -914,31 +914,100 @@ def tile_rect(i, n, area, grid=20, ratio=16 / 9):
 
 
 def window_title(name):
-    """Title of a camera window: 'Nova - NAME' (NAME as given with -n).  Unique per camera, so the
-    taskbar tells the windows apart and compositor rules (nova layout export) can match them."""
+    """Title of a camera window: 'Sara - NAME' (NAME as given with -n).  Unique per camera, so the
+    taskbar tells the windows apart and compositor rules (sara layout export) can match them."""
     name = printable(name)
-    return f"Nova - {name}" if name else "Nova"
+    return f"Sara - {name}" if name else "Sara"
 
 
-def config_dir():
-    """Nova's configuration folder of this user, where its window settings are too (settings_dir, which asks Qt;
-    the launcher and the server do not load Qt): ~/.config/nova on Linux and macOS (XDG_CONFIG_HOME),
-    %APPDATA%\\nova on Windows.  nova serve's token and nova keep's rules live here."""
+# ---- Sara was called Nova until 2.0 ---------------------------------------------------------------------------
+# What an installation under the old name left is taken over, so that an upgrade changes nothing for its user:
+# the settings folder (copied once, below), variables that begin NOVA_ (old_env_names), the launcher's record of running
+# cameras (cams.PIDS). Nothing of the old name is removed: a Nova that still runs goes on using its own.
+OLD_NAME = "nova"
+
+
+def old_env_names(env=None):
+    """A variable under its name before 2.0 (NOVA_ and a name) counts as the same name after SARA_ where that is not set itself
+    -> the old names taken over, sorted (the launcher names them once)."""
+    env = os.environ if env is None else env
+    taken = []
+    for old in [k for k in env if k.startswith(OLD_NAME.upper() + "_")]:
+        new = "SARA_" + old[len(OLD_NAME) + 1:]
+        if new not in env:
+            env[new] = env[old]
+            taken.append(old)
+    return sorted(taken)
+
+
+OLD_ENV = old_env_names()           # at the first import: before a module reads its SARA_ variable
+
+
+def old_names_note(names, where="the environment"):
+    """The line that says which old names were read, or None."""
+    if not names:
+        return None
+    return (f"note: {', '.join(names)} in {where} "
+            f"{'is' if len(names) == 1 else 'are'} read as SARA_... (Sara was called Nova until 2.0): rename "
+            f"{'it' if len(names) == 1 else 'them'}")
+
+
+_ADOPTED = set()
+
+
+def adopt_old_folder(old, new, files=(), say=True):
+    """Copy the folder an installation under the old name left (`old`) to `new`, once, when `new` is not there;
+    `files` are (old name, new name) inside it. The old folder stays: a Nova that still runs reads it.
+    `say` False: without the line on standard error (a command whose standard error a program reads).
+    -> True when it was copied now."""
+    if new in _ADOPTED:
+        return False
+    _ADOPTED.add(new)
+    if os.path.lexists(new) or not os.path.isdir(old):
+        return False
+    import shutil
+    tmp = f"{new}.{os.getpid()}.tmp"
+    try:
+        shutil.copytree(old, tmp, symlinks=True)
+        for a, b in files:
+            if os.path.exists(os.path.join(tmp, a)) and not os.path.exists(os.path.join(tmp, b)):
+                os.replace(os.path.join(tmp, a), os.path.join(tmp, b))
+        os.rename(tmp, new)                     # another Sara that started with this one may have made it first
+    except OSError as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        if not os.path.isdir(new):
+            print(f"sara: the settings in {old} (the name before 2.0) were not taken over: {e}", file=sys.stderr)
+        return False
+    if say:
+        print(f"sara: settings taken over from {old} (Sara was called Nova until 2.0); that folder is no longer "
+              f"read and can be removed", file=sys.stderr)
+    return True
+
+
+def config_dir(say=True):
+    """Sara's configuration folder of this user, where its window settings are too (settings_dir, which asks Qt;
+    the launcher and the server do not load Qt): ~/.config/sara on Linux and macOS (XDG_CONFIG_HOME),
+    %APPDATA%\\sara on Windows.  sara serve's token and sara keep's rules live here. A folder left under the
+    old name (nova) is copied to it the first time."""
     if os.name == "nt":
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
     else:
         base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser(os.path.join("~", ".config"))
-    return os.path.join(base, "nova")
+    path = os.path.join(base, "sara")
+    adopt_old_folder(os.path.join(base, OLD_NAME), path,
+                     [(f"{OLD_NAME}.conf", "sara.conf"), (f"{OLD_NAME}.ini", "sara.ini")], say)
+    return path
 
 
 def settings_dir():
-    """Where Nova keeps its per-window files: the folder Qt gives user settings (~/.config/nova on Linux
-    and macOS, %APPDATA%\\nova on Windows); None without PySide6."""
+    """Where Sara keeps its per-window files: the folder Qt gives user settings (~/.config/sara on Linux
+    and macOS, %APPDATA%\\sara on Windows); None without PySide6."""
     try:
         from PySide6.QtCore import QSettings
     except ImportError:
         return None
-    return os.path.dirname(QSettings(QSettings.IniFormat, QSettings.UserScope, "nova", "nova").fileName())
+    config_dir()                                # a folder left under the old name is taken over before Qt reads
+    return os.path.dirname(QSettings(QSettings.IniFormat, QSettings.UserScope, "sara", "sara").fileName())
 
 
 class WindowStore:

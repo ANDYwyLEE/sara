@@ -1,5 +1,5 @@
 """Logging setup shared by every module: the VERBOSE and TRACE levels, the masking filter, the
-excepthooks, and FFmpeg's log through PyAV (threshold per Nova level, known noise demoted)."""
+excepthooks, and FFmpeg's log through PyAV (threshold per Sara level, known noise demoted)."""
 import collections
 import logging
 import os
@@ -17,14 +17,14 @@ except ImportError as e:
     sys.exit(1)
 
 
-# Nova's two extra levels, between the standard ones (CRITICAL 50, ERROR 40, WARNING 30, INFO 20, DEBUG 10)
+# Sara's two extra levels, between the standard ones (CRITICAL 50, ERROR 40, WARNING 30, INFO 20, DEBUG 10)
 VERBOSE_LEVEL = 15
 TRACE_LEVEL = 5
 
 
 def install_custom_levels():
     """Add logging.verbose()/logging.trace() (idempotent). Imported by every module via logsync."""
-    if getattr(logging, "_nova_levels_installed", False):
+    if getattr(logging, "_sara_levels_installed", False):
         return
     def verbose(self, message, *args, **kws):
         if self.isEnabledFor(VERBOSE_LEVEL): self._log(VERBOSE_LEVEL, message, args, **kws)
@@ -38,7 +38,7 @@ def install_custom_levels():
     logging.addLevelName(logging.INFO, "INFO ")
     logging.addLevelName(TRACE_LEVEL, "TRACE")
     logging.addLevelName(VERBOSE_LEVEL, "VERBO")
-    logging._nova_levels_installed = True
+    logging._sara_levels_installed = True
 
 install_custom_levels()
 
@@ -83,16 +83,16 @@ def install_excepthooks():
 # WARNING -> WARNING, INFO -> INFO, VERBOSE -> DEBUG (10), DEBUG -> 5, TRACE -> 1.  Below the
 # threshold nothing is even formatted; above it every line costs a vsnprintf and the GIL (one line
 # per NAL unit at FFmpeg DEBUG).  The threshold is therefore the most verbose FFmpeg level whose
-# lines the Nova level would still show.  PyAV collapses identical consecutive lines by itself
+# lines the Sara level would still show.  PyAV collapses identical consecutive lines by itself
 # ("... (repeated N more times)").
-AV_THRESHOLDS = (                              # (Nova level, FFmpeg threshold), most severe first
+AV_THRESHOLDS = (                              # (Sara level, FFmpeg threshold), most severe first
     (logging.CRITICAL, av.logging.FATAL),
     (logging.ERROR, av.logging.ERROR),
     (logging.WARNING, av.logging.WARNING),
     (logging.INFO, av.logging.INFO),
     (VERBOSE_LEVEL, av.logging.INFO),          # FFmpeg VERBOSE arrives as Python DEBUG: hidden at 15 anyway
     (logging.DEBUG, av.logging.VERBOSE),
-    (TRACE_LEVEL, av.logging.DEBUG),           # FFmpeg TRACE (bit level) only through NOVA_AV_LOG
+    (TRACE_LEVEL, av.logging.DEBUG),           # FFmpeg TRACE (bit level) only through SARA_AV_LOG
 )
 AV_LEVEL_NAMES = {"quiet": None, "panic": av.logging.PANIC, "fatal": av.logging.FATAL, "error": av.logging.ERROR,
                   "warning": av.logging.WARNING, "info": av.logging.INFO, "verbose": av.logging.VERBOSE,
@@ -100,18 +100,18 @@ AV_LEVEL_NAMES = {"quiet": None, "panic": av.logging.PANIC, "fatal": av.logging.
 
 
 def av_threshold(level):
-    """The FFmpeg threshold for a Nova log level (any number: 25 is treated like WARNING)."""
+    """The FFmpeg threshold for a Sara log level (any number: 25 is treated like WARNING)."""
     chosen = av.logging.FATAL
-    for nova_level, threshold in AV_THRESHOLDS:
-        if level <= nova_level:
+    for sara_level, threshold in AV_THRESHOLDS:
+        if level <= sara_level:
             chosen = threshold
     return chosen
 
 
 DEMOTE, DROP = "demote", "drop"
-# FFmpeg lines Nova knows to be noise for a live camera viewer: demoted to DEBUG (still there with
+# FFmpeg lines Sara knows to be noise for a live camera viewer: demoted to DEBUG (still there with
 # -l DEBUG) or dropped.  Each with its source file and FFmpeg level, so the list can be checked
-# against a new FFmpeg.  What matters is reported by Nova itself: packets that keep failing to
+# against a new FFmpeg.  What matters is reported by Sara itself: packets that keep failing to
 # decode, a stream that stops, an encoder that does not open.
 AV_NOISE = (
     # joining a live H.264 stream between two keyframes: errors until the first keyframe arrives
@@ -148,7 +148,7 @@ AV_NOISE = (
 class AVNoiseFilter(logging.Filter):
     """AV_NOISE applied to PyAV's libav.* records.  A handler filter: a filter on the "libav" logger
     never sees the records of its children (libav.h264, ...).  PyAV's own "Some options were not
-    used" warning is kept at DEBUG when every unused option is one Nova gives the output protocol on
+    used" warning is kept at DEBUG when every unused option is one Sara gives the output protocol on
     purpose (avwriter.RTMP_PROTOCOL_OPTIONS): PyAV before 19.0.2 cannot pass them on."""
     def filter(self, record):
         if record.name == "av.container.output":
@@ -204,7 +204,7 @@ def libva_level(level, raw=False):
     """libva's own messages follow -l too. VAAPI, and Quick Sync on Linux, which runs on it, print
     "libva info: VA-API version ..." and three more lines straight to stderr at every device open
     (36 lines for one recording camera): LIBVA_MESSAGING_LEVEL is 2 (info) from DEBUG down and with
-    NOVA_AV_LOG, 1 (errors) up to ERROR, 0 at CRITICAL.  A value the user set stays."""
+    SARA_AV_LOG, 1 (errors) up to ERROR, 0 at CRITICAL.  A value the user set stays."""
     global _libva_level_ours
     if "LIBVA_MESSAGING_LEVEL" in os.environ and not _libva_level_ours:
         return
@@ -248,15 +248,15 @@ PYOPENGL_LOADER = "OpenGL.platform.ctypesloader"
 
 
 def setup_av_logging():
-    """FFmpeg's log follows -l: the threshold from AV_THRESHOLDS, the libav logger at the Nova level
+    """FFmpeg's log follows -l: the threshold from AV_THRESHOLDS, the libav logger at the Sara level
     (PyAV pins it to WARNING at import), AVNoiseFilter and CredentialMaskFilter on every root
-    handler.  NOVA_AV_LOG=panic|fatal|error|warning|info|verbose|debug|trace|quiet sets the FFmpeg
+    handler.  SARA_AV_LOG=panic|fatal|error|warning|info|verbose|debug|trace|quiet sets the FFmpeg
     threshold directly and switches the noise rules off: FFmpeg raw, for a bug report."""
     root = logging.getLogger()
     level = root.getEffectiveLevel()
-    raw = os.environ.get("NOVA_AV_LOG", "").strip().lower()
+    raw = os.environ.get("SARA_AV_LOG", "").strip().lower()
     if raw and raw not in AV_LEVEL_NAMES:
-        logging.warning(f"[LogSync] ⚠️ NOVA_AV_LOG={raw!r} is not one of {' '.join(AV_LEVEL_NAMES)}; ignored")
+        logging.warning(f"[LogSync] ⚠️ SARA_AV_LOG={raw!r} is not one of {' '.join(AV_LEVEL_NAMES)}; ignored")
         raw = ""
     threshold = AV_LEVEL_NAMES[raw] if raw else av_threshold(level)
     for handler in root.handlers:
@@ -278,4 +278,4 @@ def setup_av_logging():
     if _recent not in libav.handlers:
         libav.addHandler(_recent)
     logging.debug(f"[LogSync] FFmpeg log threshold {threshold} for level {level}"
-                  + (f" (NOVA_AV_LOG={raw}: raw)" if raw else ""))
+                  + (f" (SARA_AV_LOG={raw}: raw)" if raw else ""))

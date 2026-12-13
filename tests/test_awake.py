@@ -19,7 +19,7 @@ WINDOWS = os.name == "nt"
 @pytest.fixture
 def asked(monkeypatch):
     """awake._hold replaced: the list of reasons it was asked with, and of what was given back."""
-    monkeypatch.delenv("NOVA_KEEP_AWAKE", raising=False)
+    monkeypatch.delenv("SARA_KEEP_AWAKE", raising=False)
     log = {"held": [], "released": []}
 
     def hold(reason):
@@ -36,7 +36,7 @@ def test_it_is_asked_once_and_given_back_once(asked, caplog):
     k = awake.KeepAwake("lounge")
     assert not k.held()
     k.set(True); k.set(True); k.set(1)
-    assert asked["held"] == ["Nova: lounge is recording or streaming"] and k.held()
+    assert asked["held"] == ["Sara: lounge is recording or streaming"] and k.held()
     k.set(False); k.set(False)
     assert asked["released"] == asked["held"] and not k.held()
     k.set(True)
@@ -66,18 +66,18 @@ def test_the_second_look_is_taken_once_and_only_while_held(asked, caplog):
 
 
 @pytest.mark.parametrize("no", ["0", "no", "off", "False", " 0 "])
-def test_nova_keep_awake_0_leaves_the_computer_alone(asked, monkeypatch, no):
-    monkeypatch.setenv("NOVA_KEEP_AWAKE", no)
+def test_sara_keep_awake_0_leaves_the_computer_alone(asked, monkeypatch, no):
+    monkeypatch.setenv("SARA_KEEP_AWAKE", no)
     k = awake.KeepAwake("lounge")
     k.set(True)
     assert asked["held"] == [] and not k.held()
     k.set(False)
     assert asked["released"] == []
-    assert awake.wanted({}) and awake.wanted({"NOVA_KEEP_AWAKE": "1"}) and not awake.wanted({"NOVA_KEEP_AWAKE": no})
+    assert awake.wanted({}) and awake.wanted({"SARA_KEEP_AWAKE": "1"}) and not awake.wanted({"SARA_KEEP_AWAKE": no})
 
 
 def test_a_system_that_cannot_be_asked_is_one_line_and_the_recording_goes_on(monkeypatch, caplog):
-    monkeypatch.delenv("NOVA_KEEP_AWAKE", raising=False)
+    monkeypatch.delenv("SARA_KEEP_AWAKE", raising=False)
     caplog.set_level(logging.INFO)
 
     def hold(reason):
@@ -93,21 +93,21 @@ def test_a_system_that_cannot_be_asked_is_one_line_and_the_recording_goes_on(mon
 
 
 def test_a_camera_asks_while_it_records_or_streams(asked, qapp, monkeypatch):
-    """NovaCore: the recorder's and the streamer's switches are what the computer is held awake by."""
-    import novacore
-    core = novacore.NovaCore("rtsp://127.0.0.1:9/none", 0, False, None, True, False, None, False, "Front door", None, None,
+    """SaraCore: the recorder's and the streamer's switches are what the computer is held awake by."""
+    import saracore
+    core = saracore.SaraCore("rtsp://127.0.0.1:9/none", 0, False, None, True, False, None, False, "Front door", None, None,
                     None, None, None)
     on = {"rec": False, "stream": False}
     core.recorder.is_on = lambda: on["rec"]
     core.streamer.is_on = lambda: on["stream"]
     looks = []
     asked["check"] = lambda: looks.append(1)
-    monkeypatch.setattr(novacore, "AWAKE_CHECK_MS", 0)
+    monkeypatch.setattr(saracore, "AWAKE_CHECK_MS", 0)
     core._bt_stat(False)
     assert asked["held"] == []
     on["rec"] = True
     core._bt_stat(True)
-    assert asked["held"] == ["Nova: Front door is recording or streaming"] and looks == []
+    assert asked["held"] == ["Sara: Front door is recording or streaming"] and looks == []
     qapp.processEvents()
     assert looks == [1]                                      # the second look, a moment after the request
     on["stream"] = True
@@ -143,9 +143,9 @@ def test_the_socket_in_a_bus_address():
 
 
 def test_a_call_as_the_bus_reads_it():
-    """The bytes of org.gnome.SessionManager.Inhibit("nova", 0, "r", 4) against the D-Bus specification's layout."""
+    """The bytes of org.gnome.SessionManager.Inhibit("sara", 0, "r", 4) against the D-Bus specification's layout."""
     b = awake._call_bytes(7, "org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager",
-                          "Inhibit", "susu", ("nova", 0, "r", 4))
+                          "Inhibit", "susu", ("sara", 0, "r", 4))
     assert b[:4] == b"l\x01\x02\x01"                         # little-endian, METHOD_CALL, NO_AUTO_START, version 1
     body_len, serial, fields_len = (int.from_bytes(b[i:i + 4], "little") for i in (4, 8, 12))
     assert serial == 7
@@ -153,7 +153,7 @@ def test_a_call_as_the_bus_reads_it():
     assert len(b) == start + body_len and start % 8 == 0
     assert awake._fields(b[16:16 + fields_len], "<") == {
         1: "/org/gnome/SessionManager", 2: "org.gnome.SessionManager", 3: "Inhibit", 6: "org.gnome.SessionManager", 8: "susu"}
-    assert b[start:] == (b"\x04\0\0\0nova\0" + b"\0\0\0" + b"\0\0\0\0" + b"\x01\0\0\0r\0" + b"\0\0" + b"\x04\0\0\0")
+    assert b[start:] == (b"\x04\0\0\0sara\0" + b"\0\0\0" + b"\0\0\0\0" + b"\x01\0\0\0r\0" + b"\0\0" + b"\x04\0\0\0")
     hello = awake._call_bytes(1, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello")
     assert int.from_bytes(hello[4:8], "little") == 0 and 8 not in awake._fields(hello[16:], "<")
 
@@ -182,14 +182,14 @@ def private_bus(tmp_path):
 def test_calls_on_a_real_bus(private_bus):
     """A dbus-daemon is the judge of the bytes: strings and uint32 go out, a uint32 comes back, an error has its
     name, and what a connection held is gone when the connection is."""
-    name = "io.github.andywylee.nova.Test"
+    name = "io.github.andywylee.sara.Test"
     bus = awake._Bus(private_bus)
     dbus = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
     assert bus.uint(bus.call(*dbus, "RequestName", "su", (name, 4))) == 1          # the primary owner
     assert bus.uint(bus.call(*dbus, "NameHasOwner", "s", (name,))) == 1
     with pytest.raises(OSError, match="org.freedesktop.DBus.Error.NameHasNoOwner"):     # and nothing is started for it
         bus.call("org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager", "Inhibit",
-                 "susu", ("nova", 0, "Nova: 현관 is recording or streaming", 4))
+                 "susu", ("sara", 0, "Sara: 현관 is recording or streaming", 4))
     other = awake._Bus(private_bus)
     assert other.uint(other.call(*dbus, "NameHasOwner", "s", (name,))) == 1
     bus.close()
@@ -277,7 +277,7 @@ def _list_bytes(rows):
 def test_logind_s_list_of_locks_is_read():
     rows = [("sleep", "NetworkManager", "NetworkManager needs to turn off networks", "delay", 0, 2136),
             ("shutdown:sleep", "someone", "user session inhibited", "block", 1000, 2393),
-            ("idle", "Nova", "Nova: 현관 is recording or streaming", "block", 1000, 229129),
+            ("idle", "Sara", "Sara: 현관 is recording or streaming", "block", 1000, 229129),
             ("sleep", "x", "", "block-weak", 1000, 7)]
     assert awake._locks(_list_bytes(rows), "<") == rows
     assert awake._locks(_list_bytes([]), "<") == []
@@ -297,13 +297,13 @@ def fake_bus(monkeypatch):
 
 def test_linux_asks_logind_and_the_desktop_s_session(fake_bus):
     FakeBus.there = ("org.freedesktop.login1", "org.gnome.SessionManager")
-    names, releases, check = awake._linux_hold("Nova: lounge is recording or streaming")
+    names, releases, check = awake._linux_hold("Sara: lounge is recording or streaming")
     assert names == ["logind", "org.gnome.SessionManager"]
     assert FakeBus.log[0] == ("org.freedesktop.login1", "Inhibit", "ssss",
-                              ("idle", "Nova", "Nova: lounge is recording or streaming", "block"))
+                              ("idle", "Sara", "Sara: lounge is recording or streaming", "block"))
     assert FakeBus.log[1] == ("closed", "system", (41,))     # logind's lock is the descriptor, not the connection
     assert FakeBus.log[2] == ("org.gnome.SessionManager", "Inhibit", "susu",
-                              ("nova", 0, "Nova: lounge is recording or streaming", 4))
+                              ("sara", 0, "Sara: lounge is recording or streaming", 4))
     assert len(FakeBus.log) == 3 and fake_bus == []          # the session's connection stays open: it is the hold
     for release in releases:
         release()
@@ -314,7 +314,7 @@ def test_a_desktop_that_locks_the_menu_s_suspend_and_shut_down_gets_its_request_
     """Cinnamon 6.4 on systemd 259: the session manager takes "shutdown:sleep" in logind for an application's
     request not to suspend, and logind then asks the user for a password at Shut Down."""
     FakeBus.there = ("org.freedesktop.login1", "org.gnome.SessionManager")
-    mine = ("idle", "Nova", "r", "block", 1000, 229129)
+    mine = ("idle", "Sara", "r", "block", 1000, 229129)
     FakeBus.locks = (mine, ("shutdown:sleep", "someone", "user session inhibited", "block", 1000, 2393))
     FakeBus.can = {"CanSuspend": "no", "CanPowerOff": "challenge"}      # a PC that cannot suspend at all
     names, releases, check = awake._linux_hold("r")
@@ -354,7 +354,7 @@ def test_linux_kde_and_xfce_are_asked_where_no_session_manager_answers(fake_bus)
     assert names == ["logind", "org.freedesktop.PowerManagement"]
     assert [c[0] for c in FakeBus.log if c[0].startswith("org.") and c[1] == "Inhibit"] == [
         "org.freedesktop.login1", "org.gnome.SessionManager", "org.freedesktop.PowerManagement"]
-    assert FakeBus.log[-1] == ("org.freedesktop.PowerManagement", "Inhibit", "ss", ("Nova", "r"))
+    assert FakeBus.log[-1] == ("org.freedesktop.PowerManagement", "Inhibit", "ss", ("Sara", "r"))
 
 
 def test_on_kde_only_the_desktop_is_asked(fake_bus):
@@ -426,10 +426,10 @@ UNREAD = "asked and let go without an error, but the system's list cannot be rea
 
 
 def test_this_system_is_asked_and_let_go(monkeypatch):
-    monkeypatch.delenv("NOVA_KEEP_AWAKE", raising=False)
+    monkeypatch.delenv("SARA_KEEP_AWAKE", raising=False)
     word = f"awake-test-{os.getpid()}"
     try:
-        names, releases, _check = awake._hold(f"Nova: {word} is recording or streaming")
+        names, releases, _check = awake._hold(f"Sara: {word} is recording or streaming")
     except OSError as e:
         if util.MAC or WINDOWS:
             raise
@@ -448,15 +448,15 @@ def test_this_system_is_asked_and_let_go(monkeypatch):
         pytest.skip(UNREAD)
 
 
-def test_a_recording_nova_holds_the_computer_awake_and_lets_go_at_its_end(test_clip, tmp_path):
-    """End to end: `nova.py --headless -r` is in the system's list while it runs, and out of it after."""
+def test_a_recording_sara_holds_the_computer_awake_and_lets_go_at_its_end(test_clip, tmp_path):
+    """End to end: `sara.py --headless -r` is in the system's list while it runs, and out of it after."""
     word = f"awake-e2e-{os.getpid()}"
-    cmd = [sys.executable, "-u", os.path.join(ROOT, "nova.py"), "--headless", "-r", "-i", str(test_clip), "-n", word,
+    cmd = [sys.executable, "-u", os.path.join(ROOT, "sara.py"), "--headless", "-r", "-i", str(test_clip), "-n", word,
            "--recording-dir", str(tmp_path / "rec"), "-e", "libx264", "--ffmpeg", "-preset ultrafast", "-l", "INFO"]
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {}
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=ROOT)
-    env.pop("NOVA_KEEP_AWAKE", None)
-    log = tmp_path / "nova.log"
+    env.pop("SARA_KEEP_AWAKE", None)
+    log = tmp_path / "sara.log"
     with open(log, "wb") as f:
         p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT, **kw)
     try:

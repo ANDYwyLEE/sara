@@ -29,7 +29,7 @@ def test_write_read_remove(store, tmp_path):
 def test_settings_dir_is_qts_user_settings_folder():
     """Under the tests conftest points Qt's user settings at a temp dir; the store's folder follows it."""
     d = settings_dir()
-    assert d and os.path.basename(d) == "nova" and not d.startswith(os.path.expanduser("~/.config"))
+    assert d and os.path.basename(d) == "sara" and not d.startswith(os.path.expanduser("~/.config"))
     assert WindowStore().dir == os.path.join(d, "windows")
 
 

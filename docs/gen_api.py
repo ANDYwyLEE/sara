@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Write docs/agents.md, the manual of Nova's commands for programs and AI agents, from api.py's table: it is what
-`nova api` prints, so the page and the program never drift apart.
+"""Write docs/agents.md, the manual of Sara's commands for programs and AI agents, from api.py's table: it is what
+`sara api` prints, so the page and the program never drift apart.
 
     python docs/gen_api.py              (run from the repository root with the venv active)
     python docs/gen_api.py --check      exit 1 when docs/agents.md is out of date (used by CI)
@@ -32,11 +32,11 @@ def run_examples():
         for cmd in api.ORDER:
             for args, _ in api.COMMANDS[cmd]["examples"]:
                 got = world.run(f"{cmd} {args}")
-                got.pop("file", None)               # (where nova stream's video went: a scratch folder)
+                got.pop("file", None)               # (where sara stream's video went: a scratch folder)
                 out[f"{cmd} {args}".strip()] = got
     with tempfile.TemporaryDirectory() as d:
         world = api_world.World(d)                  # (afresh: the notes the examples above wrote are not in it)
-        with world.serving(notes=True):             # the examples over HTTP: a real nova serve on a free port
+        with world.serving(notes=True):             # the examples over HTTP: a real sara serve on a free port
             for ex in api.HTTP_EXAMPLES:
                 out[api.http_example_key(ex)] = world.example(ex[0], ex[2], *ex[3:])
     return out

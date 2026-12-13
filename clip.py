@@ -1,4 +1,4 @@
-"""A clip of a camera's video, made when one is asked for (`nova clip`): a stretch of the packets a camera
+"""A clip of a camera's video, made when one is asked for (`sara clip`): a stretch of the packets a camera
 keeps in memory (recent.py) written to a file, as they came or made small for whoever has to read it.
 
     copy    the camera's packets from the key picture before the stretch on, written the way `-e copy`
@@ -112,7 +112,7 @@ def stretch(kept, start, end, notes, held_s=0.0):
     """The packets of the clip: from the key picture at or before `start` to the last that came by `end`,
     of that key picture's connection, MAX_S at most.  What was cut is said in `notes`."""
     if not kept:
-        raise LookError("no picture yet: the camera has not sent one since Nova started")
+        raise LookError("no picture yet: the camera has not sent one since Sara started")
     keys = [i for i, k in enumerate(kept) if k.key]
     if not keys:
         raise LookError("no key picture in memory yet: a clip begins with one")
@@ -227,7 +227,7 @@ def _copy(run, path, fmt, notes):
 def _remux(run, o, path, fmt):
     """--as copy of a recording: the file's own packets from the run's first picture (a key picture) to its
     last, and the file's sound of that stretch, their times less the first picture's.  Nothing is decoded or
-    encoded: the recording's pictures (the camera's where it recorded with -e copy, Nova's encoder's
+    encoded: the recording's pictures (the camera's where it recorded with -e copy, Sara's encoder's
     otherwise) and its sound as they are in it."""
     first, last = run[0], run[-1]
     t0, t1 = float(first.pts * o.tb), float(max(k.pts for k in run) * o.tb)
@@ -405,7 +405,7 @@ def answer(recent, request):
         return failure("bad_parameter", "a copy is the camera's packets as they came: width, fps and speed are for "
                                         "as keys and as video.")
     try:
-        threads = request.get("threads")             # (not an option of nova clip: for measuring THREADS)
+        threads = request.get("threads")             # (not an option of sara clip: for measuring THREADS)
         threads = None if threads is None else max(1, min(16, int(threads)))
     except (TypeError, ValueError):
         threads = None

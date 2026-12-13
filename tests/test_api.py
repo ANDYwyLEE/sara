@@ -1,5 +1,5 @@
-"""api.py: the one table of `nova cameras`, `nova events`, `nova samples`, `nova look`, `nova clip`, `nova stream`,
-`nova note` and `nova keep`, and that
+"""api.py: the one table of `sara cameras`, `sara events`, `sara samples`, `sara look`, `sara clip`, `sara stream`,
+`sara note` and `sara keep`, and that
 everything an agent reads agrees with it: the parsing, the replies, the examples, docs/agents.md, the speed."""
 import ast
 import glob
@@ -23,7 +23,7 @@ FIVE = ("cameras", "events", "samples", "look", "clip", "stream", "note", "keep"
 @pytest.fixture(autouse=True)
 def notes_unlimited(monkeypatch):
     """The cases write notes faster than a camera takes them (10 a second): the rate has a test of its own."""
-    monkeypatch.setenv("NOVA_NOTES_PER_S", "100000")
+    monkeypatch.setenv("SARA_NOTES_PER_S", "100000")
 
 
 @pytest.fixture(scope="module")
@@ -33,7 +33,7 @@ def world(tmp_path_factory):
 
 
 def replies(out):
-    """The JSON lines a command printed (nova stream's on standard error: its standard output is the video)."""
+    """The JSON lines a command printed (sara stream's on standard error: its standard output is the video)."""
     return [json.loads(line) for line in out.get("stdout", out.get("stderr", "")).splitlines() if line.strip()]
 
 
@@ -87,11 +87,11 @@ def test_every_option_of_the_table_is_taken_and_any_other_refused():
             assert p.name in values.given
         values, bad = api.parse_cli(cmd, ["gate", "--fast"], now)
         assert values is None and bad["error"] == "bad_parameter" and "does not know `--fast`" in bad["message"]
-        assert bad["hint"] == f"nova api {cmd}"
+        assert bad["hint"] == f"sara api {cmd}"
 
 
 def test_a_query_string_is_read_by_the_same_rules_as_a_command_line():
-    """`nova serve` reads `?from=-10s&width=640` with the function the launcher reads `--from -10s --width 640`
+    """`sara serve` reads `?from=-10s&width=640` with the function the launcher reads `--from -10s --width 640`
     with: the same values, the same refusals in the same words, and what is for the command line alone refused."""
     now = 1_797_000_000.0
     cases = [("look", "gate", "at=-10s&width=640&zoom=0.5,0.5,0.25,0.25", ["--at", "-10s", "--width", "640", "--zoom",
@@ -215,7 +215,7 @@ SUCCESS_CASES = {
 
 
 def with_json(line):
-    """`line --json`, before a `> FILE` of nova stream."""
+    """`line --json`, before a `> FILE` of sara stream."""
     words, _, target = line.partition(" > ")
     return f"{words} --json" + (f" > {target}" if target else "")
 
@@ -297,7 +297,7 @@ def test_a_new_field_or_error_outside_the_table_is_found():
     assert api.check_reply("look", dict(good, width="2")) == ["reply.width is str, not integer"]
     assert api.check_reply("look", dict(good, stills=[{"t": 1.0}])) == ["reply.stills[0].time is missing"]
     bad = api.failure("busy", "x", "gate")
-    assert "not one of nova look's errors" in api.check_reply("look", bad)[0]
+    assert "not one of sara look's errors" in api.check_reply("look", bad)[0]
     with pytest.raises(ValueError):
         api.failure("on_fire", "x")
     rec = {"kind": "lost", "t": 1.0, "time": "x", "reason": "r", "peak_ratio": 2.0}
@@ -320,7 +320,7 @@ def test_every_error_code_in_the_code_is_one_of_the_table():
 
 
 def test_no_reply_carries_a_camera_s_address_password_or_options(world):
-    """Not on the command line, with --json and without, and not over HTTP (nova serve), where the table, the
+    """Not on the command line, with --json and without, and not over HTTP (sara serve), where the table, the
     manual and the OpenAPI document are served too."""
     from api_world import SECRET
 
@@ -354,18 +354,18 @@ def test_the_help_of_a_command_is_its_page_of_the_manual(world, capsys):
     assert cams.main(["api", "--all"]) == 0 and capsys.readouterr().out == api.manual()
     assert cams.main(["api", "--help"]) == 0 and capsys.readouterr().out == api.core()   # (a reader tried it)
     assert cams.main(["api", "--json"]) == 0 and json.loads(capsys.readouterr().out)["api"] == api.API
-    assert cams.main(["api", "look", "--json"]) == 0 and json.loads(capsys.readouterr().out)["cli"].startswith("nova look")
+    assert cams.main(["api", "look", "--json"]) == 0 and json.loads(capsys.readouterr().out)["cli"].startswith("sara look")
     # a page the manual does not have: its pages in the message, the nearest one in the hint
     assert cams.main(["api", "evnets"]) == 2
     r = json.loads(capsys.readouterr().out)
-    assert r["error"] == "not_found" and r["hint"] == "nova api events" and all(p in r["message"] for p in api.PAGES)
-    assert cams.main(["api", "nothing"]) == 2 and json.loads(capsys.readouterr().out)["hint"] == "nova api"
+    assert r["error"] == "not_found" and r["hint"] == "sara api events" and all(p in r["message"] for p in api.PAGES)
+    assert cams.main(["api", "nothing"]) == 2 and json.loads(capsys.readouterr().out)["hint"] == "sara api"
     for words in (["look", "--all"], ["--all", "--json"], ["look", "clip"], ["--nope"]):
         assert cams.main(["api"] + words) == 2, words
         assert json.loads(capsys.readouterr().out)["error"] == "bad_parameter", words
     usage = cams.USAGE
     for cmd in FIVE:
-        assert f"nova {cmd}" in usage
+        assert f"sara {cmd}" in usage
 
 
 def test_the_openapi_document_has_every_command_and_parameter():
@@ -400,7 +400,7 @@ def _masked(cmd, text):
     return out
 
 
-def test_every_example_in_the_manual_is_what_nova_prints(tmp_path):
+def test_every_example_in_the_manual_is_what_sara_prints(tmp_path):
     """Each example of the table run again against the made-up cameras on the fixed clock prints what the manual
     shows (`python docs/gen_api.py --examples` writes them)."""
     import api_world
@@ -412,11 +412,11 @@ def test_every_example_in_the_manual_is_what_nova_prints(tmp_path):
         for cmd in FIVE:
             for args, _ in api.COMMANDS[cmd]["examples"]:
                 stored = api.example_output(cmd, args)
-                assert stored is not None, f"no output for `nova {cmd} {args}`: run python docs/gen_api.py --examples"
+                assert stored is not None, f"no output for `sara {cmd} {args}`: run python docs/gen_api.py --examples"
                 got = w.run(f"{cmd} {args}")
                 assert got["exit"] == stored["exit"], args
-                said = "stdout" if "stdout" in stored else "stderr"     # (nova stream's lines: standard error)
-                assert _masked(cmd, got[said]) == _masked(cmd, stored[said]), f"nova {cmd} {args}"
+                said = "stdout" if "stdout" in stored else "stderr"     # (sara stream's lines: standard error)
+                assert _masked(cmd, got[said]) == _masked(cmd, stored[said]), f"sara {cmd} {args}"
         assert set(api.EXAMPLES) == ({f"{c} {a}".strip() for c in FIVE for a, _ in api.COMMANDS[c]["examples"]}
                                      | {api.http_example_key(ex) for ex in api.HTTP_EXAMPLES})
     finally:
@@ -483,7 +483,7 @@ def _units(text):
 
 
 def test_the_manual_says_everything_once_in_the_core_or_on_one_page():
-    """`nova api --all` is the core and the pages one after the other (the test above), so nothing of it is lost
+    """`sara api --all` is the core and the pages one after the other (the test above), so nothing of it is lost
     when a reader reads the core and the pages it needs; and none of its sentences, table rows or lines of code is
     in two places.  The one exception is a page's frame (api.frame): its synopsis and first sentence are the core's
     line of the command, and its heading, the lead-ins of its reply and errors and an example's exit line are the
@@ -518,16 +518,16 @@ def test_a_wrong_option_says_the_options_there_are_and_the_page_to_read():
         one = [] if not any(p.type == "camera" and p.required for p in spec["params"]) else ["gate"]
         for wrong in (["--camera", "gate"], ["--nope", "1"]):
             bad = api.parse_cli(cmd, one + wrong, now)[1]
-            assert bad["error"] == "bad_parameter" and bad["hint"] == f"nova api {cmd}", (cmd, bad)
+            assert bad["error"] == "bad_parameter" and bad["hint"] == f"sara api {cmd}", (cmd, bad)
             assert all(f"`{api.flag_text(p)}`" in bad["message"] for p in spec["params"] if p.type != "camera")
             assert "ID" in bad["message"] and "plain word" in bad["message"], bad["message"]
             over = api.parse_query(cmd, "nope=1", "gate" if one else None, now)[1]
-            assert over["hint"] == f"nova api {cmd}" and api.http_hint(over["hint"]) == f"GET /v1/manual/{cmd}"
+            assert over["hint"] == f"sara api {cmd}" and api.http_hint(over["hint"]) == f"GET /v1/manual/{cmd}"
             assert all(f"`{p.name}`" in over["message"] for p in spec["params"] if p.http and p.type != "camera")
         for p in spec["params"]:
             if p.type in ("int", "float", "when", "choice", "region", "kinds"):
                 bad = api.parse_cli(cmd, one + [p.cli, "?"], now)[1]
-                assert bad["error"] == "bad_parameter" and bad["hint"] == f"nova api {cmd}", (cmd, p.name, bad)
+                assert bad["error"] == "bad_parameter" and bad["hint"] == f"sara api {cmd}", (cmd, p.name, bad)
 
 
 def test_the_user_guide_points_to_the_contract_and_lists_no_reply_fields_of_its_own():
@@ -540,8 +540,8 @@ def test_the_user_guide_points_to_the_contract_and_lists_no_reply_fields_of_its_
 # ---------------------------------------------------------------- (5) fast: no Qt, no PyAV in the launcher
 
 def test_the_launcher_answers_these_commands_without_qt_or_pyav(tmp_path):
-    """`nova api`, `nova cameras`, `nova events` (files and a camera's memory) and the launcher's side of
-    `nova look`, `nova clip` and `nova stream` import neither PySide6 nor av nor numpy: a model waits for each of
+    """`sara api`, `sara cameras`, `sara events` (files and a camera's memory) and the launcher's side of
+    `sara look`, `sara clip` and `sara stream` import neither PySide6 nor av nor numpy: a model waits for each of
     them (and a stream's launcher only copies bytes: the camera's process makes the stream)."""
     ini = tmp_path / "cameras.ini"
     ev = tmp_path / "events" / "gate"

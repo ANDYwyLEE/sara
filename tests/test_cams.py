@@ -18,8 +18,8 @@ python = PYTHON_EXE
 stagger = 0
 
 [env]
-NOVA_TIMEOUT = 5000000
-NOVA_GPU_DEVICES = 0,1
+SARA_TIMEOUT = 5000000
+SARA_GPU_DEVICES = 0,1
 
 [a]
 url = rtsp://admin:pw@10.0.0.1:554/s
@@ -54,7 +54,7 @@ def test_load(tmp_path, capsys):
     defaults, env, cs = cams.load(str(p))
     assert [c.id for c in cs] == ["a", "b", "c", "d"]            # [nourl] skipped with a warning
     assert "no url" in capsys.readouterr().err
-    assert env["NOVA_TIMEOUT"] == "5000000"                       # key case preserved
+    assert env["SARA_TIMEOUT"] == "5000000"                       # key case preserved
     assert "%41$y" in cs[1].url                                   # no interpolation of % and $
     assert cs[0].name == "a" and cs[1].name == "Camera B"
     assert [c.enabled for c in cs] == [True, True, False, True]
@@ -79,7 +79,7 @@ def test_command_and_mode(cfg):
     defaults, env, cs = cfg
     a, b = cs[0], cs[1]
     argv = cams.command(a, defaults, ["-t", "rtmp://x/live2/k"])
-    assert argv[:2] == [sys.executable, "-u"] and argv[2].endswith("nova.py")
+    assert argv[:2] == [sys.executable, "-u"] and argv[2].endswith("sara.py")
     assert argv[3:7] == ["--opengl", "-f", "30", "-l"]
     assert argv[-6:] == ["-n", "a", "-i", a.url, "-t", "rtmp://x/live2/k"]
     assert cams.mode_of(argv) == "window+stream"
@@ -90,18 +90,18 @@ def test_command_and_mode(cfg):
 
 
 def test_gpu_dealing(cfg, monkeypatch):
-    monkeypatch.delenv("NOVA_GPU_DEVICES", raising=False)     # the launcher falls back to it
+    monkeypatch.delenv("SARA_GPU_DEVICES", raising=False)     # the launcher falls back to it
     defaults, env, cs = cfg
     a, b, c, d = cs
     assert cams.gpu_list(env) == ["0", "1"]
-    assert cams.gpu_list({"NOVA_GPU_DEVICES": "x"}) == []
+    assert cams.gpu_list({"SARA_GPU_DEVICES": "x"}) == []
     plan = {cam.id: cams.assign_gpu(cam, cs, env, cams.command(cam, defaults, [])) for cam in cs}
     assert plan == {"a": "0", "b": "1", "c": "0", "d": "0"}       # a,b,d dealt in order; b pinned; c by file order
     assert cams.assign_gpu(a, cs, env, cams.command(a, defaults, ["--gpu=1"])) == "1"
-    assert cams.assign_gpu(a, cs, {"NOVA_GPU_DEVICES": "0"}, cams.command(a, defaults, [])) is None
+    assert cams.assign_gpu(a, cs, {"SARA_GPU_DEVICES": "0"}, cams.command(a, defaults, [])) is None
     assert cams.assign_gpu(a, cs, {}, cams.command(a, defaults, [])) is None
-    e = cams.process_env({"NOVA_GPU_DEVICES": "0,1"}, "1")
-    assert e["NOVA_GPU_DEVICES"] == "1"
+    e = cams.process_env({"SARA_GPU_DEVICES": "0,1"}, "1")
+    assert e["SARA_GPU_DEVICES"] == "1"
 
 
 def test_split_ids_and_take_option():
@@ -136,26 +136,26 @@ def test_layouts(cfg, tmp_path, monkeypatch):
 
 def test_window_title_and_export(cfg):
     defaults, env, cs = cfg
-    assert cams.window_title(" Camera B ") == "Nova - Camera B" and cams.window_title("") == "Nova"
+    assert cams.window_title(" Camera B ") == "Sara - Camera B" and cams.window_title("") == "Sara"
     assert cams.re_literal("a.b (1) [x]|y") == r"a\.b \(1\) \[x\]\|y" and cams.re_literal("front-desk 2") == "front-desk 2"
     lay = {"cameras": {"a": {"geometry": "300,760,391,220", "zoom": "0,0,1,1"}, "b": {"geometry": "0,0,10,10"},
                        "c": {}, "zzz": {"geometry": "1,1,1,1"}, "d": {"geometry": "junk"}}}
     sway = cams.export_rules(lay, "work", cs, "sway")
-    assert ('for_window [title="^Nova - a$"] floating enable, border none, resize set 391 220, '
+    assert ('for_window [title="^Sara - a$"] floating enable, border none, resize set 391 220, '
             'move absolute position 300 760') in sway
-    assert 'for_window [title="^Nova - Camera B$"]' in sway and sway.count("for_window") == 2
-    assert "zzz" not in sway and "junk" not in sway and sway.startswith("# Nova layout 'work'")
+    assert 'for_window [title="^Sara - Camera B$"]' in sway and sway.count("for_window") == 2
+    assert "zzz" not in sway and "junk" not in sway and sway.startswith("# Sara layout 'work'")
     kwin = cams.export_rules(lay, "work", cs, "kwin")
-    assert ("[nova-a]\nDescription=Nova - a\ntitle=Nova - a\ntitlematch=1\nwmclass=nova.wayland\nwmclassmatch=1\n"
+    assert ("[sara-a]\nDescription=Sara - a\ntitle=Sara - a\ntitlematch=1\nwmclass=sara.wayland\nwmclassmatch=1\n"
             "position=300,760\npositionrule=3\n"
             "size=391,220\nsizerule=3\nnoborder=true\nnoborderrule=2\n") in kwin
     hypr = cams.export_rules(lay, "work", cs, "hyprland")
-    assert hypr.startswith("-- Nova layout")
-    assert ('hl.window_rule({ match = { title = "^Nova - a$" }, float = true, border_size = 0, '
+    assert hypr.startswith("-- Sara layout")
+    assert ('hl.window_rule({ match = { title = "^Sara - a$" }, float = true, border_size = 0, '
             'size = {391, 220}, move = {300, 760} })') in hypr
     hl = cams.export_rules(lay, "work", cs, "hyprlang")
-    assert hl.startswith("# Nova layout") and hl.count("windowrule {") == 2
-    assert ("windowrule {\n    name = nova-a\n    match:title = ^Nova - a$\n    float = yes\n    move = 300 200\n"
+    assert hl.startswith("# Sara layout") and hl.count("windowrule {") == 2
+    assert ("windowrule {\n    name = sara-a\n    match:title = ^Sara - a$\n    float = yes\n    move = 300 200\n"
             "    size = 391 220\n    border_size = 0\n}\n").replace("move = 300 200", "move = 300 760") in hl
     with pytest.raises(SystemExit):
         cams.export_rules(lay, "work", cs, "gnome")
@@ -170,22 +170,22 @@ def test_uptime_and_restart_groups():
     assert cams.restart_groups(["a", "b"], pids, "night") == {(False, "night"): ["a"], (True, None): ["b"]}
     a = cams.Args(["x"], ["-r"], "work")
     assert (a.ids, a.extra, a.layout, a.timeout, a.id) == (["x"], ["-r"], "work", None, None)
-    assert cams.stop_timeout({"NOVA_TIMEOUT": "10000000"}) == 25.0       # 2 x a stalled stream's deadline
-    assert cams.stop_timeout({"NOVA_TIMEOUT": "2000000"}) == 15.0
-    assert cams.stop_timeout({"NOVA_TIMEOUT": "x"}) == 25.0
-    assert cams.stop_timeout({"NOVA_TIMEOUT": "10000000"}, streaming=True) == 55.0   # plus a stream's connect
+    assert cams.stop_timeout({"SARA_TIMEOUT": "10000000"}) == 25.0       # 2 x a stalled stream's deadline
+    assert cams.stop_timeout({"SARA_TIMEOUT": "2000000"}) == 15.0
+    assert cams.stop_timeout({"SARA_TIMEOUT": "x"}) == 25.0
+    assert cams.stop_timeout({"SARA_TIMEOUT": "10000000"}, streaming=True) == 55.0   # plus a stream's connect
     a1, a2 = cams.control_address("x y"), cams.control_address("x y")
     assert a1 != a2 and " " not in os.path.basename(a1)      # unique per launch, a usable socket name
 
 
 def test_url_hash_matches_the_view_key():
-    import novacore
+    import saracore
     url = "rtsp://admin:pw@10.0.0.1:554/s"
-    assert cams.url_hash(url) == novacore.settings_key(url) == hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+    assert cams.url_hash(url) == saracore.settings_key(url) == hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
 
 
 def test_pids_file_compat(tmp_path, monkeypatch):
-    p = tmp_path / ".nova-pids.json"
+    p = tmp_path / ".sara-pids.json"
     monkeypatch.setattr(cams, "PIDS", str(p))
     assert cams.read_pids() == {}
     p.write_text(json.dumps({"old": 123, "new": {"pid": 5, "mode": "window", "gpu": "1"}}))
@@ -202,19 +202,19 @@ def test_log_tail(tmp_path, monkeypatch):
     assert cams.log_tail("missing") == []
 
 
-def test_a_qt_platform_in_env_reaches_nova_py_as_novas_own(monkeypatch):
-    """nova.py ignores a QT_QPA_PLATFORM the desktop exports on a Wayland session; one in cameras.ini [env] is the
-    user's choice and is handed on as NOVA_QT_PLATFORM."""
+def test_a_qt_platform_in_env_reaches_sara_py_as_saras_own(monkeypatch):
+    """sara.py ignores a QT_QPA_PLATFORM the desktop exports on a Wayland session; one in cameras.ini [env] is the
+    user's choice and is handed on as SARA_QT_PLATFORM."""
     monkeypatch.setenv("QT_QPA_PLATFORM", "wayland")            # the desktop's
-    monkeypatch.delenv("NOVA_QT_PLATFORM", raising=False)
-    assert "NOVA_QT_PLATFORM" not in cams.child_env({})
+    monkeypatch.delenv("SARA_QT_PLATFORM", raising=False)
+    assert "SARA_QT_PLATFORM" not in cams.child_env({})
     e = cams.child_env({"QT_QPA_PLATFORM": "wayland"})
-    assert e["NOVA_QT_PLATFORM"] == "wayland" and e["QT_QPA_PLATFORM"] == "wayland"
-    assert cams.child_env({"QT_QPA_PLATFORM": "wayland", "NOVA_QT_PLATFORM": "xcb"})["NOVA_QT_PLATFORM"] == "xcb"
+    assert e["SARA_QT_PLATFORM"] == "wayland" and e["QT_QPA_PLATFORM"] == "wayland"
+    assert cams.child_env({"QT_QPA_PLATFORM": "wayland", "SARA_QT_PLATFORM": "xcb"})["SARA_QT_PLATFORM"] == "xcb"
 
 
 def test_windows_without_a_place_are_numbered_for_a_grid(cfg, tmp_path, monkeypatch):
-    """Thirteen cameras started for the first time on Windows opened as one pile of 320x180 windows: nova
+    """Thirteen cameras started for the first time on Windows opened as one pile of 320x180 windows: sara
     start now gives every window that has no place its cell (--tile I/N); the others are not counted."""
     defaults, env, cs = cfg
     chosen = [c for c in cs if c.id in "abd"]
@@ -233,7 +233,7 @@ def test_windows_without_a_place_are_numbered_for_a_grid(cfg, tmp_path, monkeypa
     lay = {"cameras": {"a": {"geometry": "0,0,640,360"}}}
     assert cams.tile_flags(chosen, {}, defaults, [], False, lay) == {"d": ["--tile", "1/1"]}
     assert cams.tile_flags(chosen, {}, defaults, ["--geometry=-10,0,640,360"], False, None) == {}
-    assert cams.tile_flags(chosen, {}, defaults, [], True, None) == {}                  # nova record
+    assert cams.tile_flags(chosen, {}, defaults, [], True, None) == {}                  # sara record
     # a camera that is already running is not started, so it takes no cell
     monkeypatch.setattr(cams, "window_settings", lambda: Store(set()))
     monkeypatch.setattr(cams, "alive", lambda pid: pid == 4242)
@@ -252,28 +252,28 @@ def test_a_camera_that_a_signal_ended_is_put_in_words():
     assert cams.how_it_ended(-signal.SIGTERM) == "was ended by SIGTERM"
     for code in (-signal.SIGILL, cams.ILLEGAL_INSTRUCTION):
         said = cams.how_it_ended(code)
-        assert "illegal instruction" in said and "built for a newer CPU" in said and "nova doctor" in said, said
+        assert "illegal instruction" in said and "built for a newer CPU" in said and "sara doctor" in said, said
     assert cams.how_it_ended(-signal.SIGILL).startswith("was ended by SIGILL (")
     assert cams.how_it_ended(-250) == "was ended by signal 250"
 
 
 def test_commands_that_need_qt_say_so_on_a_cpu_that_cannot_run_it(monkeypatch, capsys):
-    """`nova record` on a CPU without SSE4.2 with the pinned PySide6: the launcher itself was ended by an
+    """`sara record` on a CPU without SSE4.2 with the pinned PySide6: the launcher itself was ended by an
     illegal instruction when it read the window places, and printed nothing."""
     import util
     monkeypatch.setattr(util, "cpu_message", lambda wheels=None: "this CPU has no SSE4.2, and PySide6 6.12.0 is built for it")
     for cmd in ("start", "record", "run", "restart", "layout"):
         with pytest.raises(SystemExit) as e:
             cams.main([cmd])
-        assert str(e.value) == "nova: this CPU has no SSE4.2, and PySide6 6.12.0 is built for it"
-    assert cams.main(["-h"]) == 0 and "nova start" in capsys.readouterr().out      # what needs no Qt still answers
+        assert str(e.value) == "sara: this CPU has no SSE4.2, and PySide6 6.12.0 is built for it"
+    assert cams.main(["-h"]) == 0 and "sara start" in capsys.readouterr().out      # what needs no Qt still answers
 
 
 def test_a_mac_starts_cameras_that_answer_for_themselves():
     """macOS 15 and later take the local network from a camera when the Terminal it was started in quits:
     the launcher starts cameras through macself.py there, as the Python.app whose signature macOS can match to
-    the user's "allow", and NOVA_MAC_SELF=0 keeps the old way."""
-    run = ["/v/python", "-u", "/n/nova.py", "--camera", "yard"]
+    the user's "allow", and SARA_MAC_SELF=0 keeps the old way."""
+    run = ["/v/python", "-u", "/n/sara.py", "--camera", "yard"]
     copy = lambda python: ("/c/Python.app/Contents/MacOS/Python", None)
     asis = lambda python: ("", None)
     never = lambda python: (_ for _ in ()).throw(AssertionError("not to be asked"))
@@ -282,19 +282,19 @@ def test_a_mac_starts_cameras_that_answer_for_themselves():
     for macos in (15, 27):
         out, why = cams.answering_for_itself(run, {}, macos=macos, app=copy)
         assert why is None and out[0] == run[0] and os.path.basename(out[1]) == "macself.py" and os.path.isfile(out[1])
-        assert out[2:] == ["--venv", "/v/python", "/c/Python.app/Contents/MacOS/Python", "-u", "/n/nova.py", "--camera", "yard"]
+        assert out[2:] == ["--venv", "/v/python", "/c/Python.app/Contents/MacOS/Python", "-u", "/n/sara.py", "--camera", "yard"]
     out, why = cams.answering_for_itself(run, {}, macos=27, app=asis)                       # a Python.app signed as itself
     assert why is None and out[2:] == run and os.path.basename(out[1]) == "macself.py"
     # no Python.app that macOS could match: answering for itself, the camera would never get a picture
     assert cams.answering_for_itself(run, {}, macos=27, app=lambda python: (None, "not a framework build")) == \
         (run, "not a framework build")
     for no in ("0", "no", "off", "False", " 0 "):
-        assert cams.answering_for_itself(run, {"NOVA_MAC_SELF": no}, macos=27, app=never) == (run, None)
-    assert cams.answering_for_itself(run, {"NOVA_MAC_SELF": "1"}, macos=27, app=copy)[0] != run
+        assert cams.answering_for_itself(run, {"SARA_MAC_SELF": no}, macos=27, app=never) == (run, None)
+    assert cams.answering_for_itself(run, {"SARA_MAC_SELF": "1"}, macos=27, app=copy)[0] != run
     assert (cams.mac_version("15.8.3"), cams.mac_version("27.0"), cams.mac_version(""), cams.mac_version("x.1")) == (15, 27, 0, 0)
     if sys.platform != "darwin":
         assert cams.mac_version() == 0 and cams.answering_for_itself(run, {}) == (run, None)
-    assert "nova.py" in " ".join(cams.answering_for_itself(run, {}, macos=27, app=copy)[0])    # `alive` knows a camera by that
+    assert "sara.py" in " ".join(cams.answering_for_itself(run, {}, macos=27, app=copy)[0])    # `alive` knows a camera by that
 
 
 class _Mac:
@@ -372,10 +372,10 @@ def test_a_mac_python_app_that_fits_is_used_as_it_is_and_one_that_cannot_be_made
     assert binary is None and "not the interpreter itself" in why
 
 
-# ---------------------------------------------------------------- nova look
+# ---------------------------------------------------------------- sara look
 
-def nova(monkeypatch, listed):
-    """`nova CMD WORDS...` of the launcher against these cameras (no cameras.ini): its exit code."""
+def sara(monkeypatch, listed):
+    """`sara CMD WORDS...` of the launcher against these cameras (no cameras.ini): its exit code."""
     monkeypatch.setattr(cams, "load", lambda config, quiet=False: ({}, {}, listed))
     return lambda cmd, *words: cams.api_command(cmd, list(words), "cameras.ini")
 
@@ -428,13 +428,13 @@ def test_look_asks_every_running_camera_or_the_ones_named(tmp_path, monkeypatch,
     monkeypatch.setattr(cams, "control", control)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     listed = [cams.Camera(i, {"url": "rtsp://x/1"}) for i in ("a", "b", "c", "gone", "never")]
-    look = lambda *words: nova(monkeypatch, listed)("look", *words)      # noqa: E731
+    look = lambda *words: sara(monkeypatch, listed)("look", *words)      # noqa: E731
 
     assert look("a", "b", "--width", "640") == 0
     out = capsys.readouterr().out.splitlines()
     assert [line.split()[0] for line in out] == ["a", "b"] and set(asked) == {"sock-a", "sock-b"}
     req, timeout = asked["sock-a"]
-    folder = tmp_path / "nova" / "look"
+    folder = tmp_path / "sara" / "look"
     assert req["cmd"] == "look" and req["width"] == 640 and timeout == cams.LOOK_ANSWER_S
     assert os.path.dirname(req["path"]) == str(folder) and os.path.basename(req["path"]).startswith("a-")
     assert sorted(os.listdir(folder)) == sorted(os.path.basename(asked[s][0]["path"]) for s in ("sock-a", "sock-b"))
@@ -460,15 +460,15 @@ def test_look_asks_every_running_camera_or_the_ones_named(tmp_path, monkeypatch,
     assert look() == 1 and "no camera is running" in capsys.readouterr().out
 
 
-def test_a_camera_of_an_older_nova_is_told_to_be_restarted(monkeypatch, capsys):
+def test_a_camera_of_an_older_sara_is_told_to_be_restarted(monkeypatch, capsys):
     monkeypatch.setattr(cams, "read_pids", lambda: {"a": {"pid": 11, "control": "s"}})
     monkeypatch.setattr(cams, "alive", lambda pid: True)
     monkeypatch.setattr(cams, "control", lambda *a, **k: {"ok": False, "error": "unknown command 'look'"})
-    assert nova(monkeypatch, [cams.Camera("a", {"url": "rtsp://x/1"})])("look", "a", "--json") == 1
+    assert sara(monkeypatch, [cams.Camera("a", {"url": "rtsp://x/1"})])("look", "a", "--json") == 1
     r = json.loads(capsys.readouterr().out)
     assert r["error"] == "not_running" and "restart" in r["message"]
     monkeypatch.setattr(cams, "control", lambda *a, **k: {"ok": False, "error": "it went wrong"})   # its words alone
-    assert nova(monkeypatch, [cams.Camera("a", {"url": "rtsp://x/1"})])("look", "a", "--json") == 1
+    assert sara(monkeypatch, [cams.Camera("a", {"url": "rtsp://x/1"})])("look", "a", "--json") == 1
     r = json.loads(capsys.readouterr().out)
     assert (r["error"], r["message"]) == ("failed", "it went wrong")
 
@@ -486,7 +486,7 @@ def test_old_stills_leave_the_launcher_s_folder(tmp_path, monkeypatch):
     assert cams.look_dir().startswith(tempfile.gettempdir())
 
 
-# ---------------------------------------------------------------- nova events, nova samples
+# ---------------------------------------------------------------- sara events, sara samples
 
 def test_events_s_options():
     import api
@@ -528,7 +528,7 @@ def test_events_s_line_for_each_kind_of_record():
     assert cams.event_line("gate", 4, pictures, today).endswith("motion 9.4 s, found by pictures, region "
                                                                 "0.25,0.4444,0.375,0.2222")
     assert cams.event_line("gate", 4, dict(motion, more=True), today).endswith(", goes on (cut at its longest)")
-    assert cams.event_line("gate", 4, dict(motion, notes=["Nova stopped"]), today).endswith(" (Nova stopped)")
+    assert cams.event_line("gate", 4, dict(motion, notes=["Sara stopped"]), today).endswith(" (Sara stopped)")
     assert stamp(t)[:10] in cams.event_line("gate", 4, motion, "2027-01-01")          # another day: with its date
     sound = {"kind": "sound", "state": "end", "t": t + 2, "from": moment(t), "seconds": 2.0, "peak_dbfs": -12.0,
              "base_dbfs": -52.4}
@@ -551,7 +551,7 @@ def test_a_camera_s_event_folder_comes_from_what_it_runs_with(tmp_path, monkeypa
     assert cams.events_folder(cam(""), {"opts": "--events-dir /data/ev"}) == "/data/ev/Front_door"     # [defaults]
     st = {"ok": True, "activity": {"dir": "/run/it/says"}}
     assert cams.events_folder(cam(""), {}, st) == "/run/it/says"
-    os.makedirs(tmp_path / "events" / "Front_door")                                 # an earlier `nova start gate --events`
+    os.makedirs(tmp_path / "events" / "Front_door")                                 # an earlier `sara start gate --events`
     assert cams.events_folder(cam(""), {}) == os.path.join(str(tmp_path), "events", "Front_door")
 
 
@@ -583,7 +583,7 @@ def events_setup(tmp_path, monkeypatch):
 def test_events_come_from_the_files_and_from_a_running_camera_s_memory(tmp_path, monkeypatch, capsys):
     from test_activity import T0
     listed, folder = events_setup(tmp_path, monkeypatch)
-    ev = lambda *words: nova(monkeypatch, listed)("events", *words)                   # noqa: E731
+    ev = lambda *words: sara(monkeypatch, listed)("events", *words)                   # noqa: E731
     assert ev("--from", str(T0), "--json") == 0
     out = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
     assert [(r["camera"], r["source"], [(e["kind"], e.get("state")) for e in r["events"]]) for r in out] == [
@@ -626,7 +626,7 @@ def test_wait_prints_the_first_new_record_and_follow_every_one(tmp_path, monkeyp
 def test_samples_one_line_a_second(tmp_path, monkeypatch, capsys):
     from test_activity import T0
     listed, folder = events_setup(tmp_path, monkeypatch)
-    sm = lambda *words: nova(monkeypatch, listed)("samples", *words)                  # noqa: E731
+    sm = lambda *words: sara(monkeypatch, listed)("samples", *words)                  # noqa: E731
     assert sm("gate", "--from", str(T0 + 59), "--to", str(T0 + 61)) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0].startswith("gate  ") and lines[0].endswith("3 s") and len(lines) == 5

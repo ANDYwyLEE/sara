@@ -107,7 +107,7 @@ MAY_HANG_DECODERS = ("_v4l2m2m",)
 # FFmpeg gives a V4L2 decoder 20 buffers for its pictures and 16 for the packets, all in the memory a
 # board has for graphics: 86 MB for a 1080p camera, of the 256 MB a Raspberry Pi 3 has for that in all.
 # With a full-screen OpenGL window beside it the GPU found no memory there, and the window lost its
-# display.  Nova holds two or three pictures at a time: a 25 fps stream ran with 10 and 4 without
+# display.  Sara holds two or three pictures at a time: a 25 fps stream ran with 10 and 4 without
 # FFmpeg's "All capture buffers returned to userspace" (with 8 it came once).  --ffmpeg names others.
 V4L2_DECODER_BUFFERS = {"num_capture_buffers": "12", "num_output_buffers": "4"}
 HW_ANSWER_S = 5.0            # less than the 10 s without a picture that end a connection
@@ -182,10 +182,10 @@ def _queue_nowait_put(q, i):
         return False
 
 def _pick_gpu_index(spec=None, default_idx=0):
-    """GPU index from --gpu (spec) or NOVA_GPU_DEVICES: one index, or a comma list to pick from at random.
+    """GPU index from --gpu (spec) or SARA_GPU_DEVICES: one index, or a comma list to pick from at random.
     The launcher (cams.py) deals the cameras over a list deterministically before they get here."""
-    v = spec if spec not in (None, "") else os.getenv("NOVA_GPU_DEVICES")
-    logging.trace(f"[VideoWorker] --gpu={spec!r} NOVA_GPU_DEVICES={os.getenv('NOVA_GPU_DEVICES')!r}")
+    v = spec if spec not in (None, "") else os.getenv("SARA_GPU_DEVICES")
+    logging.trace(f"[VideoWorker] --gpu={spec!r} SARA_GPU_DEVICES={os.getenv('SARA_GPU_DEVICES')!r}")
     if not v:
         return default_idx
     try:
@@ -196,8 +196,8 @@ def _pick_gpu_index(spec=None, default_idx=0):
         return default_idx
 
 def _audio_stall_s() -> float:
-    """NOVA_AUDIO_STALL in seconds (default 30; 0 never reconnects for missing audio)."""
-    v = os.getenv("NOVA_AUDIO_STALL", "")
+    """SARA_AUDIO_STALL in seconds (default 30; 0 never reconnects for missing audio)."""
+    v = os.getenv("SARA_AUDIO_STALL", "")
     try:
         return max(0.0, float(v)) if v.strip() else AUDIO_STALL_S
     except ValueError:
@@ -207,20 +207,20 @@ def _audio_stall_s() -> float:
 _bad_timeout_warned = False
 
 def _timeout_us() -> int:
-    """NOVA_TIMEOUT in microseconds (default 5 s for camera input); a malformed value warns once."""
+    """SARA_TIMEOUT in microseconds (default 5 s for camera input); a malformed value warns once."""
     global _bad_timeout_warned
-    v = os.getenv("NOVA_TIMEOUT", "5000000")
+    v = os.getenv("SARA_TIMEOUT", "5000000")
     try:
         return max(1, int(v))
     except ValueError:
         if not _bad_timeout_warned:
             _bad_timeout_warned = True
-            logging.warning(f"[VideoWorker] NOVA_TIMEOUT={v!r} is not a number of microseconds; using 5 s")
+            logging.warning(f"[VideoWorker] SARA_TIMEOUT={v!r} is not a number of microseconds; using 5 s")
         return 5_000_000
 
 def _build_conn_options(url):
     s = str(_timeout_us())
-    logging.trace(f"[VideoWorker] NOVA_TIMEOUT={s}")
+    logging.trace(f"[VideoWorker] SARA_TIMEOUT={s}")
     options = {}
     if not url: return options
     if url.startswith('rtsp'):
@@ -235,7 +235,7 @@ def _timeout_seconds() -> float:
     return max(1.0, _timeout_us() / 1_000_000)
 
 def accel_supported(accel: str) -> bool:
-    """A name Nova knows how to try (an unknown one ends the camera). Whether this FFmpeg build can do it
+    """A name Sara knows how to try (an unknown one ends the camera). Whether this FFmpeg build can do it
     is accel_in_build's question; a known backend the build lacks falls back to software decoding."""
     a = (accel or "").lower()
     return (not a) or a in HWACCELS or a in SEPARATE_DECODER_SUFFIX or a in KNOWN_HWACCELS
@@ -244,7 +244,7 @@ def accel_supported(accel: str) -> bool:
 def accel_in_build(accel: str) -> bool:
     """Can this FFmpeg build decode with --accel at all: its device type (vaapi, d3d11va, ...) is in the
     build, or at least one of its dedicated decoders (h264_cuvid, hevc_qsv, ...). The arm64 wheel has
-    neither NVIDIA's nor Intel's decoders; nova doctor said `--accel cuda has a decoder` there."""
+    neither NVIDIA's nor Intel's decoders; sara doctor said `--accel cuda has a decoder` there."""
     a = (accel or "").lower()
     if not a or a in HWACCELS:
         return True
@@ -405,7 +405,7 @@ class _NoAnswer(Exception):
 def _in_time(packets, limit):
     """The packets of a connection, as long as each comes within `limit` seconds (None: no limit).
 
-    A read that waits that long is cut (PyAV's timeout, NOVA_TIMEOUT), and a connection that has gone
+    A read that waits that long is cut (PyAV's timeout, SARA_TIMEOUT), and a connection that has gone
     silent ended there with FFmpeg's words for it, "Immediate exit requested".  Not always at the first
     cut: when part of a picture had arrived before the silence, FFmpeg's RTSP reader answers the cut with
     that part as a packet and the next one with the error, and the connection was given up after twice
@@ -642,7 +642,7 @@ class _VideoDecode:
         in its main branch since, issue 2440) frees a decoder while it holds the interpreter lock, and
         FFmpeg waits there for the decoder's frame threads: a thread that is still decoding a picture
         and has a line for the log waits for that same lock, and the process stands still for good,
-        Ctrl-C and `nova stop` included.  So the pictures in flight are decoded out first, with the lock
+        Ctrl-C and `sara stop` included.  So the pictures in flight are decoded out first, with the lock
         released as in every decode call; threads that have no work left say nothing when they are ended."""
         for guard in (self.guard, self.trial_guard):
             if guard is not None:
@@ -774,7 +774,7 @@ class _VideoDecode:
         except _NoAnswer as e:
             self.guard = None                       # left to its thread, with its decoder (_LEFT_BEHIND)
             if self.got:
-                # It was attached and delivered pictures: not Nova's to take the camera off it.  The
+                # It was attached and delivered pictures: not Sara's to take the camera off it.  The
                 # connection ends, and the next one asks the device for a decoder again.
                 raise _Reconnect(f"{e}; it had been decoding this camera, and is asked again") from None
             self.fallback_sw(str(e), key, never=True)
@@ -925,7 +925,7 @@ class VideoWorker(QThread):
         self.last_frame_time = 0.0      # time.monotonic() of the last decoded video frame (0.0: none yet)
         self.sample_rate = 0
         self.channels = 0
-        self.audio_codec = None         # 'pcm_alaw 8000 Hz mono' once connected (nova status, the log)
+        self.audio_codec = None         # 'pcm_alaw 8000 Hz mono' once connected (sara status, the log)
         self.audio_q = queue.Queue(maxsize=10)
         # ~1.6 s at 25 fps: audio frames (~50/s) share the queues. When a writer cannot keep up the
         # oldest items are dropped and counted (_put); larger queues would hold GBs of decoded 4K frames.
@@ -945,7 +945,7 @@ class VideoWorker(QThread):
         self._a_stall_wait = _audio_stall_s()   # how long audio may be missing before a reconnect (0: never)
         self.run_flag = True
         self.gpu_idx = _pick_gpu_index(gpu)
-        self._gpu_given = gpu not in (None, "") or bool(os.getenv("NOVA_GPU_DEVICES"))
+        self._gpu_given = gpu not in (None, "") or bool(os.getenv("SARA_GPU_DEVICES"))
         self._gpu_warned = False
         self._unreachable = None        # last probe failure, to log state changes once
         self._answers_for = answers_for()   # macOS: (pid, name) of the Terminal or ssh login behind this process, or itself
@@ -954,7 +954,7 @@ class VideoWorker(QThread):
         self._url_hint = ""             # appended to a failure overlay when the URL cannot be parsed
         self._fps_warned = False
         self._hw_fail = None            # why the last hardware decoder failed; None: use hardware
-        self.decoder, self.decoder_hw = "", False       # the decoder of the connection, for `nova status`
+        self.decoder, self.decoder_hw = "", False       # the decoder of the connection, for `sara status`
         self._hw_retry_at = 0.0         # monotonic time after which hardware is tried again
         self._hw_never_codec = None     # the codec --accel was found not to be for (_accel_not_for)
         self._hw_backoff = HW_RETRY_S
@@ -964,16 +964,16 @@ class VideoWorker(QThread):
         self._fail_streak = 0           # connection attempts in a row that gave no picture
         self.codec_name = "h264"
         self._clone_warned = False
-        # the last video packets as they came, for the stills of `nova look` (recent.py); None once it failed
+        # the last video packets as they came, for the stills of `sara look` (recent.py); None once it failed
         self.recent = Recent(recent)
         # --headless --recent with neither a recording nor a stream: nothing takes this camera's pictures until
-        # a still is asked for, which is made of the packets kept; they are not decoded as they come (NovaCore)
+        # a still is asked for, which is made of the packets kept; they are not decoded as they come (SaraCore)
         self.kept_only = False
         # what happened, written down as it happens: sizes of the packets, sound levels, the connection
-        # (activity.py); on disk where NovaCore gives it a folder (--events).  None once it failed
+        # (activity.py); on disk where SaraCore gives it a folder (--events).  None once it failed
         self.activity = Activity()
         # motion by pictures: each key picture made small and compared with the one before, on a thread of its
-        # own (keypictures.py); None where NOVA_MOTION_PICTURES=0
+        # own (keypictures.py); None where SARA_MOTION_PICTURES=0
         self.key_pictures = KeyPictures(lambda t, cells, region: self._note("pictures", t, cells, region)) \
             if key_pictures_enabled() else None
 
@@ -1016,7 +1016,7 @@ class VideoWorker(QThread):
         """Something uses this camera's sound: it is played, or a recording or stream carries it."""
         return self.audio_on or ((self.rec_on or self.stream_on) and not getattr(self.ffopts, "no_audio", False))
     def get_gpu_idx(self): return self.gpu_idx
-    def gpu_given(self): return self._gpu_given     # --gpu or NOVA_GPU_DEVICES named one
+    def gpu_given(self): return self._gpu_given     # --gpu or SARA_GPU_DEVICES named one
     def get_stream_codec(self): return self.codec_name
     def get_ffopts(self): return self.ffopts
 
@@ -1026,7 +1026,7 @@ class VideoWorker(QThread):
 
         if self.accel and not accel_supported(self.accel):
             names = sorted(set(KNOWN_HWACCELS) | set(SEPARATE_DECODER_SUFFIX) | set(HWACCELS))
-            logging.critical(f"[VideoWorker] ❌ --accel={self.accel} is not a hardware decoder Nova knows "
+            logging.critical(f"[VideoWorker] ❌ --accel={self.accel} is not a hardware decoder Sara knows "
                              f"(a typing error?). The names: {', '.join(names)}; this FFmpeg build has "
                              f"{', '.join(HWACCELS) or 'none of them'}")
             self.stat_sig.emit(f"Unsupported --accel={self.accel}")
@@ -1078,7 +1078,7 @@ class VideoWorker(QThread):
 
     def stop(self) -> bool:
         """Stop and wait for the thread.  False: it is still blocked in I/O (av.open() and the stream
-        analysis cannot be interrupted and may take up to 2 x NOVA_TIMEOUT); the caller must not
+        analysis cannot be interrupted and may take up to 2 x SARA_TIMEOUT); the caller must not
         destroy the thread object then."""
         if self.run_flag:
             self.run_flag = False
@@ -1156,7 +1156,7 @@ class VideoWorker(QThread):
     def _warn_gpu_ignored(self, what):
         if self._gpu_given and not self._gpu_warned:
             self._gpu_warned = True
-            logging.warning(f"[VideoWorker] ⚠️ {what} has no device option; --gpu / NOVA_GPU_DEVICES "
+            logging.warning(f"[VideoWorker] ⚠️ {what} has no device option; --gpu / SARA_GPU_DEVICES "
                             f"(GPU {self.gpu_idx}) does not apply to decoding, the default device is used")
 
     def _open_container(self, src):
@@ -1176,7 +1176,7 @@ class VideoWorker(QThread):
         if not fmt and self.ffopts.in_fmt:
             fmt = self.ffopts.in_fmt            # --ffmpeg "-f mjpeg -i": the input format, as on an ffmpeg command line
         if fmt: kwargs["format"] = fmt
-        # PyAV's interrupt callback: a blocking open()/read() gives up after NOVA_TIMEOUT so that
+        # PyAV's interrupt callback: a blocking open()/read() gives up after SARA_TIMEOUT so that
         # stop() and reconnects never hang forever (UDP sources, dead cameras, ...)
         t_s = _timeout_seconds()
         self._read_limit_s = None
@@ -1188,7 +1188,7 @@ class VideoWorker(QThread):
         # The decoder is chosen once the stream is known (_VideoDecode).
 
         # av.open() cannot be interrupted before its timeout, so a camera that is down would hold
-        # stop() for up to NOVA_TIMEOUT.  Probe the host first in 0.5 s slices that honour run_flag.
+        # stop() for up to SARA_TIMEOUT.  Probe the host first in 0.5 s slices that honour run_flag.
         if not device and t_s > 0:
             reason = self._probe_host(file, t_s)
             if not self.run_flag:
@@ -1230,7 +1230,7 @@ class VideoWorker(QThread):
         None = the host answers (or the probe does not apply: devices, udp, srt, files, a URL it cannot
         parse); otherwise a short reason.  Every address of the host is tried at once, so a dead IPv6
         address does not hide a working IPv4 one.  A host whose addresses all refuse or are unroutable
-        is reported immediately, a silent one after budget_s (the NOVA_TIMEOUT av.open() would spend)."""
+        is reported immediately, a silent one after budget_s (the SARA_TIMEOUT av.open() would spend)."""
         self._url_hint = ""
         try:
             p = urlparse(url)
@@ -1271,9 +1271,9 @@ class VideoWorker(QThread):
         if not process_gone(who[0]):
             return "", ""
         name = "the ssh login" if who[1].startswith("sshd") else who[1] or "the program"
-        return (f"\n(macOS: {name}, where Nova was started,\nis gone: nova stop, then nova start)",
-                f"macOS keeps this process off the local network: {name}, where Nova was started, has ended, and "
-                f"no camera will answer this process again. `nova stop`, then `nova start`")
+        return (f"\n(macOS: {name}, where Sara was started,\nis gone: sara stop, then sara start)",
+                f"macOS keeps this process off the local network: {name}, where Sara was started, has ended, and "
+                f"no camera will answer this process again. `sara stop`, then `sara start`")
 
     def _warn_bad_url(self, url):
         self._url_hint = "\n(check the URL: percent-encode\n/ ? # @ [ ] in the password)"
@@ -1295,7 +1295,7 @@ class VideoWorker(QThread):
                 box["e"] = e
             finally:
                 done.set()
-        threading.Thread(target=lookup, name="nova-dns", daemon=True).start()
+        threading.Thread(target=lookup, name="sara-dns", daemon=True).start()
         while not done.wait(0.25):
             if not self.run_flag:
                 return None, None
@@ -1412,7 +1412,7 @@ class VideoWorker(QThread):
         self._hw_fail = reason
 
     def accel_note(self):
-        """For `nova status`: a camera that was given --accel and is decoded on the CPU, and why; None when
+        """For `sara status`: a camera that was given --accel and is decoded on the CPU, and why; None when
         there is nothing of the kind to say.  The line that said so in the log is a warning, which a camera
         started with -l ERROR or CRITICAL does not write: whoever names a decoder has to be able to see
         that it is not the one in use."""
@@ -1454,8 +1454,8 @@ class VideoWorker(QThread):
                 reason = None
                 lists = ("nvidia-smi lists the cards there are" if self.accel in NVIDIA_ACCELS else
                          "with dxva2 the index counts the monitors" if self.accel == "dxva2" else
-                         f"with {self.accel} the index counts Windows' GPUs, nova doctor lists them")
-                logging.warning(f"[VideoWorker] ⚠️ GPU {asked} (--gpu / NOVA_GPU_DEVICES) does not open on this "
+                         f"with {self.accel} the index counts Windows' GPUs, sara doctor lists them")
+                logging.warning(f"[VideoWorker] ⚠️ GPU {asked} (--gpu / SARA_GPU_DEVICES) does not open on this "
                                 f"machine; using GPU 0 ({lists})")
         return ctx, label, reason
 
@@ -1557,7 +1557,7 @@ class VideoWorker(QThread):
         (every core in use already, or --ffmpeg names the threads), one line in the log about what
         needs less, and None.  A GPU's decoder that is the slow one (an old card on a camera of today,
         a board's one decoder with too many cameras on it) stays in use: it was asked for, it opened and
-        it delivers pictures, and whether the CPU would do better is not Nova's to decide (on a small
+        it delivers pictures, and whether the CPU would do better is not Sara's to decide (on a small
         board the software decoder is the costlier one by far).  One line says so, once, with what
         helps; not for one late stretch (`row`: how many have followed one another), and not while every
         picture the camera sends still comes out of the decoder (`short`): cameras that share a decoder
@@ -1783,7 +1783,7 @@ class VideoWorker(QThread):
                         if not undecoded_said:
                             undecoded_said = True
                             self._fail_streak, self._last_fail = 0, None
-                            why = ("its packets are kept for `nova look`, and nothing shows or encodes its pictures"
+                            why = ("its packets are kept for `sara look`, and nothing shows or encodes its pictures"
                                    if self.kept_only else
                                    "-e copy writes the camera's packets, and no window shows its pictures")
                             logging.info(f"[VideoWorker] {'From here on' if passed or first_frame_logged else 'First packet'} "
@@ -1962,7 +1962,7 @@ class VideoWorker(QThread):
         `early`: the connection's packets from its first key picture on, this one the last of them, for as
         long as its next key picture has not come (_Early; the caller keeps them; here they become
         CamPackets once, as they are needed).  Who is switched on in that time begins with the first key
-        picture, not a later one: -r and `nova record` switch the recording on when the first picture is
+        picture, not a later one: -r and `sara record` switch the recording on when the first picture is
         there, by which time the first key picture has gone by.  A recording switched on later begins with
         the next one."""
         def item_of(i):
@@ -1995,7 +1995,7 @@ class VideoWorker(QThread):
             self.recent.take(packet)
         except Exception as e:
             self.recent = None
-            logging.warning(f"[VideoWorker] the last pictures are no longer kept in memory (nova look): "
+            logging.warning(f"[VideoWorker] the last pictures are no longer kept in memory (sara look): "
                             f"{type(e).__name__}: {_short_err(e)}")
 
     def _note(self, what, *args):
@@ -2008,7 +2008,7 @@ class VideoWorker(QThread):
             getattr(act, what)(*args)
         except Exception as e:
             self.activity = None
-            logging.warning(f"[VideoWorker] what happens at this camera is no longer recorded (nova events): "
+            logging.warning(f"[VideoWorker] what happens at this camera is no longer recorded (sara events): "
                             f"{type(e).__name__}: {_short_err(e)}")
 
     def _put(self, q, item, name):

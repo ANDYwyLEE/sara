@@ -1,4 +1,4 @@
-"""NovaCore: the per-camera controller: owns the VideoWorker, the recorder, the streamer and the audio
+"""SaraCore: the per-camera controller: owns the VideoWorker, the recorder, the streamer and the audio
 player, names the camera and its folders, serves the window and the control channel."""
 import re
 import os
@@ -22,11 +22,11 @@ AWAKE_CHECK_MS = 3000       # the second look at what the desktop made of the re
 
 
 def settings_key(url):
-    """The key of a camera's window settings (geom_/zoom_ in Nova.conf); cams.py reads them with it."""
+    """The key of a camera's window settings (geom_/zoom_ in Sara.conf); cams.py reads them with it."""
     return hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
 
 
-class NovaCore(QObject):
+class SaraCore(QObject):
     img_sig = Signal()
     stat_sig = Signal(str)
     sz_sig = Signal(int, int)
@@ -120,7 +120,7 @@ class NovaCore(QObject):
 
     @Slot(bool)
     def _bt_stat(self, stat):
-        logging.trace(f"[NovaCore] button status changed: {stat}")
+        logging.trace(f"[SaraCore] button status changed: {stat}")
         if self.awake.set(self.recorder.is_on() or self.streamer.is_on()):
             QTimer.singleShot(AWAKE_CHECK_MS, self.awake.check)
         self.bt_sig.emit()
@@ -140,7 +140,7 @@ class NovaCore(QObject):
         if self.pending_auto_streamer:
             self.pending_auto_streamer = False
             if launched_rec:
-                logging.debug("[NovaCore] Delaying auto-streamer to avoid GPU race condition.")
+                logging.debug("[SaraCore] Delaying auto-streamer to avoid GPU race condition.")
                 QTimer.singleShot(500, self._auto_start_streamer)
                 return
             self.toggle_streamer()
@@ -154,7 +154,7 @@ class NovaCore(QObject):
     def _stat_sig(self, text):
         self.last_status = text           # for the control channel's status reply
         if self.headless:
-            logging.info("[NovaCore] " + re.sub(r'\s+', ' ', text).strip())
+            logging.info("[SaraCore] " + re.sub(r'\s+', ' ', text).strip())
         self.stat_sig.emit(text)
 
     @Slot()
@@ -215,7 +215,7 @@ class NovaCore(QObject):
         try:
             qimg = df.to_qimage()
         except Exception as e:
-            logging.error(f"[NovaCore] snapshot conversion failed: {e}")
+            logging.error(f"[SaraCore] snapshot conversion failed: {e}")
             return
         if qimg is None or qimg.isNull(): return
         qimg = qimg.copy()   # detach from the frame buffer before leaving the GUI thread
@@ -223,7 +223,7 @@ class NovaCore(QObject):
         path = os.path.join(self.snapshot_dir, f"{self.camera_name}_{ts}.png")
         def _save():
             if qimg.save(path):
-                logging.info(f"[NovaCore] snapshot saved: {path}")
+                logging.info(f"[SaraCore] snapshot saved: {path}")
             else:
-                logging.error(f"[NovaCore] snapshot save failed: {path}")
+                logging.error(f"[SaraCore] snapshot save failed: {path}")
         threading.Thread(target=_save, name="snapshot", daemon=True).start()

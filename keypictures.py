@@ -18,7 +18,7 @@ the picture before is mapped to this one by the curve of brightness that fits al
 its levels the median level they have now; learned once, then again without the cells that changed), and only
 what that curve does not explain counts; a change that is left in more than half the cells is the light
 (api.PICTURE_CELLS_WHOLE).  Off with
-NOVA_MOTION_PICTURES=0."""
+SARA_MOTION_PICTURES=0."""
 import logging
 import os
 import threading
@@ -45,7 +45,7 @@ def enabled():
 
 def cell_level():
     try:
-        v = float(os.environ.get("NOVA_MOTION_CELL_LEVEL") or api.PICTURE_CELL_LEVEL)
+        v = float(os.environ.get("SARA_MOTION_CELL_LEVEL") or api.PICTURE_CELL_LEVEL)
     except ValueError:
         return api.PICTURE_CELL_LEVEL
     return v if v > 0 else api.PICTURE_CELL_LEVEL
@@ -207,7 +207,7 @@ class KeyPictures:
     """The thread that makes a camera's key pictures small and compares them.  `found(t, cells, region)` is called
     on that thread for every key picture compared with one before it (activity.Activity.pictures)."""
     def __init__(self, found, looks=None, forget_s=None, pad=None, mute_later=False, alike=None):
-        """looks: how many looks each cell remembers (api.PICTURE_LOOKS, NOVA_MOTION_LOOKS; 0: none), forget_s: how
+        """looks: how many looks each cell remembers (api.PICTURE_LOOKS, SARA_MOTION_LOOKS; 0: none), forget_s: how
         long one unseen is kept, pad: cells the region is widened by, mute_later: a cell that begins to change at
         most key pictures later is muted too (the rule of December 2026 before the looks; tools/picture_replay.py
         --old)."""

@@ -1,4 +1,4 @@
-"""Run by test_opengl_version.py in an environment whose OpenGL is held at a version: a NovaGL window is
+"""Run by test_opengl_version.py in an environment whose OpenGL is held at a version: a SaraGL window is
 given pictures of one colour, as yuv420p and as nv12, and says what colour its framebuffer holds.
 
     python tests/gl_pixels.py  ->  lines "FORMAT R G B",
@@ -26,26 +26,26 @@ import numpy as np                                           # noqa: E402
 from PySide6.QtGui import QGuiApplication                    # noqa: E402
 
 app = QGuiApplication(sys.argv[:1])
-# as nova.py: PyOpenGL has to use the context API of the window Qt makes (it guesses EGL in a Wayland login,
+# as sara.py: PyOpenGL has to use the context API of the window Qt makes (it guesses EGL in a Wayland login,
 # also for an XWayland window, whose context is GLX)
 if app.platformName().startswith("wayland"):
     os.environ.setdefault("PYOPENGL_PLATFORM", "egl")
 elif app.platformName() == "xcb":
     os.environ.setdefault("PYOPENGL_PLATFORM", "egl" if os.environ.get("QT_XCB_GL_INTEGRATION", "") == "xcb_egl" else "glx")
 
-import novagl                                                # noqa: E402
+import saragl                                                # noqa: E402
 from dispframe import DisplayFrame                           # noqa: E402
 from test_gui_window import FakeCore                         # noqa: E402
 
 if os.environ.get("GL_PIXELS_NO_VAO"):                      # a 2.x driver without vertex array objects
-    _extensions = novagl.glGetString
-    novagl.glGetString = lambda name: _extensions(name).replace(b"GL_ARB_vertex_array_object", b"GL_x") \
-        if name == novagl.GL_EXTENSIONS else _extensions(name)
+    _extensions = saragl.glGetString
+    saragl.glGetString = lambda name: _extensions(name).replace(b"GL_ARB_vertex_array_object", b"GL_x") \
+        if name == saragl.GL_EXTENSIONS else _extensions(name)
 
-have = novagl.opengl_offered()
+have = saragl.opengl_offered()
 if have is not None:
     sys.exit(f"no context for --opengl here: {have}")
-class Probe(novagl.NovaGL):
+class Probe(saragl.SaraGL):
     """The window, with the colour in the middle of what it has just drawn (the framebuffer can only be
     read inside paintGL: after the buffers are swapped the back buffer holds nothing in particular)."""
     seen = None

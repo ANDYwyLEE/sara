@@ -16,7 +16,7 @@ on:
       - requirements.txt
       - requirements-dev.txt
       - tools/ci_clip.py
-      - nova
+      - sara
       - .github/workflows/install-guide.yml
 
 jobs:
@@ -89,7 +89,7 @@ jobs:
             $PY --version
             if [ -n "$UV" ]; then
               # the system Python is too old, and the launcher says so of a venv made with it
-              $PY -m venv venv && { ./nova -h 2>&1 || true; } | tee old.txt && grep -q "Nova needs Python 3.12 or newer" old.txt
+              $PY -m venv venv && { ./sara -h 2>&1 || true; } | tee old.txt && grep -q "Sara needs Python 3.12 or newer" old.txt
               rm -rf venv old.txt
               curl -LsSf https://astral.sh/uv/install.sh | sh
               ~/.local/bin/uv venv --seed --python "$UV" venv && . venv/bin/activate
@@ -109,29 +109,29 @@ jobs:
             else
               pip install -r requirements.txt
             fi
-            python nova.py --help > /dev/null
+            python sara.py --help > /dev/null
             cp cameras.example.ini cameras.ini && chmod 600 cameras.ini
-            ./nova -h > /dev/null
-            ./nova list
-            QT_QPA_PLATFORM=offscreen ./nova doctor | tee doctor.txt
+            ./sara -h > /dev/null
+            ./sara list
+            QT_QPA_PLATFORM=offscreen ./sara doctor | tee doctor.txt
             ! grep -q "does not load" doctor.txt'
       - name: A clip read headless and recorded (the wheel's own codecs, no GPU)
         run: |
           runuser -u tester -- bash -ec '
             . venv/bin/activate
             python tools/ci_clip.py clip.mp4
-            timeout -s INT 14 python nova.py -i clip.mp4 --headless -r --recording-dir rec --snapshot-dir snap -l INFO > nova.log 2>&1 || true
-            grep -E "First frame|AVWriter|saved" nova.log
+            timeout -s INT 14 python sara.py -i clip.mp4 --headless -r --recording-dir rec --snapshot-dir snap -l INFO > sara.log 2>&1 || true
+            grep -E "First frame|AVWriter|saved" sara.log
             python tools/ci_clip.py --check rec'
       - name: The same through the launcher (record, status, stop over the control channel = Qt's network module)
         run: |
           runuser -u tester -- bash -ec '
             . venv/bin/activate
             printf "[clip]\nurl = %s/clip.mp4\n" "$PWD" > ci.ini && chmod 600 ci.ini
-            ./nova -c ci.ini record clip --recording-dir "$PWD/rec2" -l INFO
+            ./sara -c ci.ini record clip --recording-dir "$PWD/rec2" -l INFO
             sleep 8
-            ./nova -c ci.ini status | tee status.txt
-            ./nova -c ci.ini stop
+            ./sara -c ci.ini status | tee status.txt
+            ./sara -c ci.ini stop
             cat logs/clip.log | tail -5
             grep -q "record on" status.txt
             python tools/ci_clip.py --check rec2'
@@ -145,12 +145,12 @@ jobs:
             # does not accept and gawk conflicts with; zypper then swaps the two instead of stopping (exit 4)
             zypper install -y --force-resolution xorg-x11-server-Xvfb xauth xvfb-run > /dev/null
           elif dnf install -y xorg-x11-server-Xvfb xauth > /dev/null 2>&1; then :
-          else                    # RHEL 10 has no X server: Xwayland under a headless compositor, as its desktop runs Nova
+          else                    # RHEL 10 has no X server: Xwayland under a headless compositor, as its desktop runs Sara
             dnf install -y xwayland-run mutter mesa-dri-drivers > /dev/null; wrap='xwfb-run -c mutter --'
           fi
           WRAP="$wrap" runuser -u tester -- bash -ec '
             . venv/bin/activate
-            eval "$WRAP timeout -s INT 12 python nova.py -i clip.mp4 --snapshot-dir snap -l INFO" > win.log 2>&1 || true
+            eval "$WRAP timeout -s INT 12 python sara.py -i clip.mp4 --snapshot-dir snap -l INFO" > win.log 2>&1 || true
             tail -4 win.log
             grep -q "First frame" win.log
             ! grep -qE "Could not load the Qt platform plugin|Traceback|CRITICAL" win.log'

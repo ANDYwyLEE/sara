@@ -1,6 +1,6 @@
 """-e copy: the camera's video written as it comes.  The packets (campacket), the writer without an encoder,
 the recorder's files that begin with key pictures, what happens where it cannot be done, the decoder
-thread's hand-over, and nova.py end to end."""
+thread's hand-over, and sara.py end to end."""
 import glob
 import logging
 import os
@@ -600,7 +600,7 @@ def connection(w, pkts, cam, rec_on_at=None, early=None, at_once=1):
 
 
 def test_a_copy_switched_on_before_the_second_key_picture_begins_with_the_first(app, tmp_path):
-    """-r and `nova record` switch the recording on when the first picture is there: the connection's first
+    """-r and `sara record` switch the recording on when the first picture is there: the connection's first
     key picture had gone by, and a recording with -e copy began with the second, one key picture interval
     later (2 s on the cameras here) than an encoded one."""
     c, vs, pkts = raw_packets(camera_file(tmp_path))
@@ -745,11 +745,11 @@ def test_an_accel_that_is_not_in_use_is_not_named_where_nothing_is_decoded(app, 
 
 # ---------------------------------------------------------------- end to end
 
-def test_nova_records_a_camera_as_it_sends(tmp_path):
+def test_sara_records_a_camera_as_it_sends(tmp_path):
     src = camera_file(tmp_path, n=75)
     _, pkts = packets(src)
     outdir = tmp_path / "rec"
-    cmd = [sys.executable, "-u", os.path.join(ROOT, "nova.py"), "--headless", "-r", "-i", src, "-n", "copied",
+    cmd = [sys.executable, "-u", os.path.join(ROOT, "sara.py"), "--headless", "-r", "-i", src, "-n", "copied",
            "--recording-dir", str(outdir), "-e", "copy", "--ffmpeg", "-b:v 4M", "-l", "INFO"]
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {}
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=ROOT)
@@ -758,14 +758,14 @@ def test_nova_records_a_camera_as_it_sends(tmp_path):
                          encoding="utf-8", errors="replace", **kw)
     try:
         time.sleep(7)
-        assert p.poll() is None, "nova.py exited early:\n" + p.stdout.read()
+        assert p.poll() is None, "sara.py exited early:\n" + p.stdout.read()
         p.send_signal(signal.CTRL_BREAK_EVENT if WINDOWS else signal.SIGINT)
         try:
             out, _ = p.communicate(timeout=30)
         except subprocess.TimeoutExpired:
             p.kill()
             out, _ = p.communicate()
-            assert WINDOWS, "nova.py did not quit on SIGINT:\n" + out
+            assert WINDOWS, "sara.py did not quit on SIGINT:\n" + out
     finally:
         if p.poll() is None:
             p.kill()

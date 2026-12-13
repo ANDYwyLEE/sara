@@ -1,4 +1,4 @@
-"""serve.py: `nova serve`, the five commands over HTTP.  A real server on a free port of 127.0.0.1 in front of the
+"""serve.py: `sara serve`, the five commands over HTTP.  A real server on a free port of 127.0.0.1 in front of the
 made-up cameras of tests/api_world.py: its replies are the command line's, its examples in the manual are what it
 answers, its OpenAPI document is what it takes and answers, and it is safe by default."""
 import contextlib
@@ -28,7 +28,7 @@ REAL_TIME = time.time               # the world stops the clock; a few waits her
 @pytest.fixture(autouse=True)
 def notes_unlimited(monkeypatch):
     """The cases write notes faster than a camera takes them (10 a second): the rate has a test of its own."""
-    monkeypatch.setenv("NOVA_NOTES_PER_S", "100000")
+    monkeypatch.setenv("SARA_NOTES_PER_S", "100000")
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +63,7 @@ def camera_trouble(world, line):
 
 
 def as_over_http(cmd, reply):
-    """A command line's --json reply as nova serve gives it: `url` in place of a file's path, the hint as a
+    """A command line's --json reply as sara serve gives it: `url` in place of a file's path, the hint as a
     request."""
     r = dict(reply)
     if r.get("ok") and r.get("path") and cmd in ("look", "clip"):
@@ -335,7 +335,7 @@ def test_keep_only_reads_over_http_and_the_server_enforces_rules_of_cameras_that
         r = lines(got)[0]
         assert got["status"] == 200 and r["step"] == "dry" and r["recordings_deleted"]["files"] > 0
         assert sorted(os.listdir(drive)) == before and keep.read_rules() == rules
-        # the hourly run itself, as nova serve starts it, every 50 ms here
+        # the hourly run itself, as sara serve starts it, every 50 ms here
         keep.write_rules(world.ini, {"drive": {"days": 30, "gb": None}})
         server = type("S", (), {"stopping": threading.Event()})()
         th = threading.Thread(target=serve.keep_rules, args=(server, world.ini, 0.05), daemon=True)
@@ -373,7 +373,7 @@ def test_a_request_without_the_server_s_token_is_refused_and_the_token_is_never_
 
 def test_files_are_served_by_the_names_the_server_handed_out_alone(world):
     """No path from the caller reaches the file system: a name the server never gave, one with the folders of a
-    path in it, a still Nova wrote for the command line, and a handed-out file that Nova removed are not found."""
+    path in it, a still Sara wrote for the command line, and a handed-out file that Sara removed are not found."""
     with world.serving() as server:
         r = lines(world.get("/v1/cameras/gate/look?width=320"))[0]
         name = r["url"].rsplit("/", 1)[1]
@@ -389,7 +389,7 @@ def test_files_are_served_by_the_names_the_server_handed_out_alone(world):
             got = world.get("/v1/files/" + bad)
             assert got["status"] == 404 and lines(got)[0]["error"] == "not_found", bad
         assert world.get("/v1/files/a/b")["status"] == 404
-        with contextlib.suppress(FileNotFoundError):       # (the world's clock is hours ahead: Nova may have)
+        with contextlib.suppress(FileNotFoundError):       # (the world's clock is hours ahead: Sara may have)
             os.remove(server.files[name])
         assert world.get(r["url"])["status"] == 404
 
@@ -410,7 +410,7 @@ def test_the_server_listens_on_this_computer_alone_unless_told_and_warns_beyond_
         finally:
             p.terminate()
             p.wait(10)
-        path = tmp_path / "cfg" / "nova" / serve.TOKEN_FILE
+        path = tmp_path / "cfg" / "sara" / serve.TOKEN_FILE
         token = path.read_text().strip()
         tokens.append(token)
         assert "http://127.0.0.1:" in out[0] and str(path) in out[1] and token not in "".join(out)
@@ -598,7 +598,7 @@ def test_a_stream_over_http_has_its_first_line_in_a_header_and_its_last_in_the_t
         body, trailer = _chunks(f)
         s.close()
     assert status.split()[1] == "200" and headers["content-type"] == "video/x-matroska"
-    first, last = json.loads(headers["x-nova-reply"]), json.loads(trailer["x-nova-end"])
+    first, last = json.loads(headers["x-sara-reply"]), json.loads(trailer["x-sara-end"])
     assert api.check_reply("stream", first, http=True) == [] and api.check_reply("stream", last, http=True) == []
     assert last["ended"] == "stopped" and last["pictures"] > 0 and body[:4] == b"\x1a\x45\xdf\xa3"
     assert "Traceback" not in capfd.readouterr().err
@@ -632,7 +632,7 @@ def test_a_caller_that_leaves_a_stream_over_http_leaves_no_trace_in_the_server_s
 
 
 def test_a_server_stopped_while_a_stream_runs_ends_it_with_its_trailer(world, capfd):
-    """`nova serve` stops (Ctrl-C, SIGTERM) while a caller reads a stream: the stream ends with its trailer,
+    """`sara serve` stops (Ctrl-C, SIGTERM) while a caller reads a stream: the stream ends with its trailer,
     `closed`, and the server's log has no traceback."""
     world.stop_streams = False
     try:
@@ -648,7 +648,7 @@ def test_a_server_stopped_while_a_stream_runs_ends_it_with_its_trailer(world, ca
             s.close()
     finally:
         world.stop_streams = True
-    last = json.loads(got["trailer"]["x-nova-end"])
-    assert last["ended"] == "closed" and last["message"] == "nova serve was stopped"
+    last = json.loads(got["trailer"]["x-sara-end"])
+    assert last["ended"] == "closed" and last["message"] == "sara serve was stopped"
     assert api.check_reply("stream", last, http=True) == [] and got["body"][:4] == b"\x1a\x45\xdf\xa3"
     assert "Traceback" not in capfd.readouterr().err

@@ -1,13 +1,15 @@
-<img src="icons/nova.svg" alt="Nova's icon: two green window outlines behind an orange camera" width="96" align="right">
+<img src="icons/sara.svg" alt="Sara's icon: two green window outlines behind an orange camera" width="96" align="right">
 
-# Nova
+# Sara
 
-**One window per camera.** Nova is a lightweight, GPU-accelerated viewer for RTSP/ONVIF cameras that also records, live-streams and plays audio. It is built for people who keep IP cameras open on an ordinary desktop all day, next to their work: every camera is an independent, frameless, always-sharp window you can drag, snap to a grid, zoom into the part that matters, record and push to YouTube with one keystroke, and a layout brings the whole wall back tomorrow.
+*Sara was called Nova until version 2.0. An installation of Nova updates in place: [Updating](docs/install.md#updating).*
 
-![Nova camera windows spread over a desktop next to a browser and terminals](docs/images/wall.jpg)
+**One window per camera.** Sara is a lightweight, GPU-accelerated viewer for RTSP/ONVIF cameras that also records, live-streams and plays audio. It is built for people who keep IP cameras open on an ordinary desktop all day, next to their work: every camera is an independent, frameless, always-sharp window you can drag, snap to a grid, zoom into the part that matters, record and push to YouTube with one keystroke, and a layout brings the whole wall back tomorrow.
+
+![Sara camera windows spread over a desktop next to a browser and terminals](docs/images/wall.jpg)
 *Part of a 14-camera wall on one PC: every camera is its own frameless window, placed where you want it between your other windows.*
 
-![A live camera window with the control strip](docs/images/nova-window.jpg)
+![A live camera window with the control strip](docs/images/sara-window.jpg)
 *One window at 1:1, a live 1080p camera through the OpenGL path. The mouse is on the control strip at the top left: live stream (on), record (on), audio (on) and help; the thin orange line is the focus border (`-b`).*
 
 Python · PySide6 (Qt 6) · PyAV (FFmpeg) · PyOpenGL · PyAudio — Linux, Windows, macOS · Apache-2.0 licence.
@@ -17,7 +19,7 @@ Python · PySide6 (Qt 6) · PyAV (FFmpeg) · PyOpenGL · PyAudio — Linux, Wind
 | | |
 |---|---|
 | [Installation](docs/install.md) | Linux (Ubuntu, Debian, Fedora, RHEL family, openSUSE, Arch; arm64, WSL2) / Windows / macOS, what the PyPI FFmpeg includes, GPU drivers |
-| [User guide](docs/user-guide.md) | `cameras.ini`, the `nova` launcher, every command-line option, **all keyboard and mouse controls**, layouts, zoom, audio, snapshots, where settings live |
+| [User guide](docs/user-guide.md) | `cameras.ini`, the `sara` launcher, every command-line option, **all keyboard and mouse controls**, layouts, zoom, audio, snapshots, where settings live |
 | [Recording](docs/recording.md) | segments, fragmented MP4, timestamps and A/V sync, encoder selection, tuning, housekeeping |
 | [Live streaming](docs/streaming.md) | YouTube RTMP and HLS (HEVC), Twitch, SRT, MPEG-TS, bitrate/latency, checklist |
 | [FFmpeg options](docs/ffmpeg-options.md) | what `--ffmpeg "…"` can and cannot do, measured per encoder, with recipes |
@@ -28,11 +30,11 @@ Python · PySide6 (Qt 6) · PyAV (FFmpeg) · PyOpenGL · PyAudio — Linux, Wind
 ## Quick start
 
 ```bash
-git clone https://github.com/ANDYwyLEE/nova.git && cd nova
+git clone https://github.com/ANDYwyLEE/sara.git && cd sara
 python3 -m venv venv && . venv/bin/activate        # Windows: py -3.13 -m venv venv && venv\Scripts\activate
 pip install -U pip && pip install -r requirements.txt   # Linux first: your distribution's package line in docs/install.md
 
-python nova.py --opengl --accel cuda -b -i "rtsp://user:pass@192.168.1.10:554/stream_0"
+python sara.py --opengl --accel cuda -b -i "rtsp://user:pass@192.168.1.10:554/stream_0"
 ```
 
 Press **H** in the window for the key map, **R** to record, **A** for audio, **S** for a snapshot. Add `-t rtmp://a.rtmp.youtube.com/live2/YOUR-KEY` and the camera goes live with its first frame; **T** switches the stream off and on.
@@ -40,32 +42,32 @@ Press **H** in the window for the key map, **R** to record, **A** for audio, **S
 More than one camera: put them in `cameras.ini` (git-ignored, so passwords stay on your machine) and use the launcher.
 
 ```bash
-./nova find                             # looks for the cameras on your network and writes cameras.ini for the ones you pick
+./sara find                             # looks for the cameras on your network and writes cameras.ini for the ones you pick
 cp cameras.example.ini cameras.ini && chmod 600 cameras.ini   # or by hand: one [section] per camera (it holds passwords)
-./nova start                            # a window per enabled camera (Windows: nova start)
-./nova record                           # the same without windows, recording from the first frame
-./nova run frontdoor -r                 # one camera in this terminal; extra args go to nova.py
-./nova layout save work                 # remember the whole wall; ./nova start --layout work brings it back
-./nova status                           # what every camera is doing now (recording, stream, picture)
-./nova look gate --from -30s            # a JPEG of the last 30 s in six stills, from the camera's memory (for you, a script, an AI agent)
-./nova clip gate --from -5m --as keys   # those five minutes as a small video, one picture per key picture (--as copy: as the camera sent them)
-./nova events --from 02:00              # what moved, sounded or dropped out since 02:00, with its times (--wait: be woken by the next)
-./nova keep --days 90                   # how long recordings stay: says what would go, deletes after --yes
-./nova api                              # brief an AI agent: give it this (the manual's core); it reads a command's page itself (nova api look)
-./nova serve                            # the same commands over HTTP for an agent on another machine (token; the core at /v1/manual)
-venv/bin/python examples/detector/detector.py gate   # a detector beside Nova: reads nova stream, writes nova note (put your model in)
-./nova restart                          # stop and start again, each camera the way it was launched
-./nova stop
-./nova doctor                           # versions, drivers, FFmpeg build, masked config: what a bug report needs
+./sara start                            # a window per enabled camera (Windows: sara start)
+./sara record                           # the same without windows, recording from the first frame
+./sara run frontdoor -r                 # one camera in this terminal; extra args go to sara.py
+./sara layout save work                 # remember the whole wall; ./sara start --layout work brings it back
+./sara status                           # what every camera is doing now (recording, stream, picture)
+./sara look gate --from -30s            # a JPEG of the last 30 s in six stills, from the camera's memory (for you, a script, an AI agent)
+./sara clip gate --from -5m --as keys   # those five minutes as a small video, one picture per key picture (--as copy: as the camera sent them)
+./sara events --from 02:00              # what moved, sounded or dropped out since 02:00, with its times (--wait: be woken by the next)
+./sara keep --days 90                   # how long recordings stay: says what would go, deletes after --yes
+./sara api                              # brief an AI agent: give it this (the manual's core); it reads a command's page itself (sara api look)
+./sara serve                            # the same commands over HTTP for an agent on another machine (token; the core at /v1/manual)
+venv/bin/python examples/detector/detector.py gate   # a detector beside Sara: reads sara stream, writes sara note (put your model in)
+./sara restart                          # stop and start again, each camera the way it was launched
+./sara stop
+./sara doctor                           # versions, drivers, FFmpeg build, masked config: what a bug report needs
 ```
 
-## Why Nova
+## Why Sara
 
-- **Cameras that live beside your work.** Each camera is a plain frameless window on your normal desktop: drag it between the browser and the terminal, snap it to the grid, move and resize it from the keyboard, park it on the second monitor, go full-screen for a moment and come back to the exact same place. The fixed grid of whole frames that NVR clients give you is the one layout Nova does not impose.
+- **Cameras that live beside your work.** Each camera is a plain frameless window on your normal desktop: drag it between the browser and the terminal, snap it to the grid, move and resize it from the keyboard, park it on the second monitor, go full-screen for a moment and come back to the exact same place. The fixed grid of whole frames that NVR clients give you is the one layout Sara does not impose.
 - **Watch the part that matters.** The zoom is a *region* of the picture, not a magnification: wheel or `I`/`O` into the gate, the till or the nest box, pan it with Ctrl-drag or Shift+arrows, and a right click gives the window the region's own shape. Resizing the window keeps the region and reveals the picture around it instead of black bars; the region survives reconnects and restarts. A 4K camera can show just its door in a 300-pixel window all day.
-- **Layouts.** `nova layout save work` remembers which cameras are open, where every window sits and which part of the picture each one shows; `nova start --layout work` brings the wall back, `nova layout apply work` moves the open windows there without a restart, and `nova layout export` turns it into window rules for sway, KWin or Hyprland. Every window remembers its own place by itself too, monitor changes included.
-- **Independent windows, independent processes.** Each camera is its own OS process. A camera that dies, reconnects or decodes garbage never touches the others; fifteen 1080p cameras on one PC is the normal case. A control channel per camera lets `nova status` show what each one is doing right now and `nova stop` end it cleanly, geometry, zoom and open recordings saved.
-- **Hardware decoding that is honest.** `--accel cuda|qsv|vaapi|videotoolbox|d3d11va|dxva2` uses the dedicated decoder or the platform hwaccel, one hardware context per camera (430–460 MiB of VRAM and 4–11 % of one core per live 1080p H.264 camera on an RTX 4090, the bitrate deciding; measured on a 13-window wall, [install.md](docs/install.md)). If it cannot deliver frames, Nova falls back to multi-threaded software decoding, says so in the log, and tries the hardware again later.
+- **Layouts.** `sara layout save work` remembers which cameras are open, where every window sits and which part of the picture each one shows; `sara start --layout work` brings the wall back, `sara layout apply work` moves the open windows there without a restart, and `sara layout export` turns it into window rules for sway, KWin or Hyprland. Every window remembers its own place by itself too, monitor changes included.
+- **Independent windows, independent processes.** Each camera is its own OS process. A camera that dies, reconnects or decodes garbage never touches the others; fifteen 1080p cameras on one PC is the normal case. A control channel per camera lets `sara status` show what each one is doing right now and `sara stop` end it cleanly, geometry, zoom and open recordings saved.
+- **Hardware decoding that is honest.** `--accel cuda|qsv|vaapi|videotoolbox|d3d11va|dxva2` uses the dedicated decoder or the platform hwaccel, one hardware context per camera (430–460 MiB of VRAM and 4–11 % of one core per live 1080p H.264 camera on an RTX 4090, the bitrate deciding; measured on a 13-window wall, [install.md](docs/install.md)). If it cannot deliver frames, Sara falls back to multi-threaded software decoding, says so in the log, and tries the hardware again later.
 - **Zero-copy OpenGL rendering.** NV12/YUV planes go straight into textures and are converted in a shader (BT.601/BT.709 per stream); overlays are cached. The CPU never touches pixels on the display path.
 - **Recordings you can trust.** Fragmented MP4 segments aligned to your local clock survive crashes, and a segment cut short by a crash or a power cut is kept as a `_recovered` file. Timestamps come from the camera clock, so audio and video stay in sync even when a camera lies about its frame rate, and outages become gaps instead of fast-forward. A full disk or a failed encoder is retried, not given up on.
 - **Streaming that matches the target.** H.264 for RTMP (what YouTube accepts), H.264/HEVC for HLS, 2-second keyframes, a silent audio track when the camera has none, and reconnection with backoff when the server drops the connection. A night of 1080p25 to YouTube with recording on the side ran at a flat 1 GB of memory and a fifth of a core.
@@ -86,7 +88,7 @@ venv/bin/python examples/detector/detector.py gate   # a detector beside Nova: r
 | Streaming | RTMP (YouTube, Twitch), HLS (YouTube HLS ingest incl. HEVC), SRT*, MPEG-TS; silent-audio synthesis |
 | Audio | PortAudio playback with device selection and resampling fallback |
 | Discovery | ONVIF (port probing, vendor-agnostic SOAP), Hikvision ISAPI, Dahua CGI, XMeye DVRIP, Reolink HTTP API, Axis VAPIX; Tapo and Uniview paths; recorder channels |
-| Operations | `nova` launcher (`start`, `record`, `run`, `stop`, `restart`, `status`, `layout`) with a git-ignored camera list and a control channel per camera, layouts (save / apply to running windows / export to Wayland window rules), auto-reconnect, bounded I/O timeouts, clean SIGINT/SIGTERM shutdown, masked passwords, private files, pre-commit secret guard |
+| Operations | `sara` launcher (`start`, `record`, `run`, `stop`, `restart`, `status`, `layout`) with a git-ignored camera list and a control channel per camera, layouts (save / apply to running windows / export to Wayland window rules), auto-reconnect, bounded I/O timeouts, clean SIGINT/SIGTERM shutdown, masked passwords, private files, pre-commit secret guard |
 
 \* SRT and VAAPI need a [custom FFmpeg build](docs/custom-ffmpeg.md); everything else works with the PyPI wheel.
 
@@ -95,27 +97,27 @@ venv/bin/python examples/detector/detector.py gate   # a detector beside Nova: r
 ```mermaid
 flowchart LR
     CAM[("RTSP / ONVIF<br/>camera")] -->|av.open| VW["VideoWorker<br/>QThread: demux + decode"]
-    VW -->|"DisplayFrame, newest frame only"| GL["NovaGL / Nova<br/>QOpenGLWindow"]
+    VW -->|"DisplayFrame, newest frame only"| GL["SaraGL / Sara<br/>QOpenGLWindow"]
     VW -->|"frames, zero-copy"| RQ[rec_q] --> REC["AVRecWorker<br/>AVWriter: MP4 segments"]
     VW -->|frames| SQ[stream_q] --> STR["AVRecWorker<br/>AVWriter: RTMP / HLS / SRT"]
     VW -->|PCM| AQ[audio_q] --> AUD["AudioWorker<br/>PortAudio"]
-    GL -->|"keys, mouse"| CORE["NovaCore<br/>signals, toggles, snapshots"]
+    GL -->|"keys, mouse"| CORE["SaraCore<br/>signals, toggles, snapshots"]
     CORE --> REC & STR & AUD
 ```
 
-One `nova.py` process is one camera. The decoder thread hands frames to the GUI through a one-slot queue (always the newest frame, never a backlog) and to the recorder/streamer queues without copying. Encoders run on their own threads, so a slow disk or a stalled RTMP server never blocks decoding or the window.
+One `sara.py` process is one camera. The decoder thread hands frames to the GUI through a one-slot queue (always the newest frame, never a backlog) and to the recorder/streamer queues without copying. Encoders run on their own threads, so a slow disk or a stalled RTMP server never blocks decoding or the window.
 
 | File | Role |
 |---|---|
-| `nova.py` | command line, logging, Qt application, shutdown |
-| `nova`, `nova.bat`, `cams.py`, `cameras.example.ini` | the launcher (`nova start / record / run / stop / restart / status / list / find / layout`), its implementation and the camera-list template (`cameras.ini` is git-ignored) |
-| `novacore.py` | per-camera controller: worker, recorder, streamer, audio, snapshots |
+| `sara.py` | command line, logging, Qt application, shutdown |
+| `sara`, `sara.bat`, `cams.py`, `cameras.example.ini` | the launcher (`sara start / record / run / stop / restart / status / list / find / layout`), its implementation and the camera-list template (`cameras.ini` is git-ignored) |
+| `saracore.py` | per-camera controller: worker, recorder, streamer, audio, snapshots |
 | `awake.py` | the computer does not go to sleep by itself while a camera records or streams (macOS, Windows, Linux) |
-| `control.py` | the camera's control channel (`nova stop / status / layout apply` talk to a running camera through it) |
-| `camfind.py` | `nova find`: the search for cameras on the network (ONVIF discovery, RTSP), the question to a camera for its stream, the section written to `cameras.ini` |
-| `doctor.py` | `nova doctor`: versions, GPU and OpenGL driver, the FFmpeg build, audio devices, a masked summary of the configuration, checks |
+| `control.py` | the camera's control channel (`sara stop / status / layout apply` talk to a running camera through it) |
+| `camfind.py` | `sara find`: the search for cameras on the network (ONVIF discovery, RTSP), the question to a camera for its stream, the section written to `cameras.ini` |
+| `doctor.py` | `sara doctor`: versions, GPU and OpenGL driver, the FFmpeg build, audio devices, a masked summary of the configuration, checks |
 | `videoworker.py` | connect / decode thread, HW decoder selection, URI resolution, frame fan-out |
-| `view.py`, `novagl.py` | frameless window, OSD, geometry, zoom; OpenGL shader renderer |
+| `view.py`, `saragl.py` | frameless window, OSD, geometry, zoom; OpenGL shader renderer |
 | `avwriter.py` | encoder selection, timestamps, `-vf` graph, muxing to files and live targets |
 | `recorder.py`, `streamer.py`, `recworker.py` | segment rotation, stream lifecycle, encoder threads |
 | `audioworker.py`, `audioplayer.py` | PortAudio playback |
@@ -127,27 +129,27 @@ One `nova.py` process is one camera. The decoder thread hands frames to the GUI 
 ## Development notes
 
 - Any file FFmpeg can open works as `-i`, so a test clip replaces a camera. For realistic timing feed it at real time: `ffmpeg -re -stream_loop -1 -i clip.mp4 -c copy -f mpegts udp://127.0.0.1:5004` and `-i udp://127.0.0.1:5004`.
-- GUI tests without a desktop: `Xvfb :99 -screen 0 1280x800x24 &` then `DISPLAY=:99 python nova.py --opengl …`. `--headless` runs the full decode/record/stream pipeline with no window.
-- After editing the key descriptions in `helper.py` or the command-line options in `novaargs.py`, run `python docs/gen_keys.py` to refresh the manual (`--check` only verifies; CI runs it). `python tools/gen_ffopts.py --ffmpeg PATH --source FFMPEG_SRC > ffopts_tables.py` regenerates the `--ffmpeg` routing tables from another FFmpeg.
+- GUI tests without a desktop: `Xvfb :99 -screen 0 1280x800x24 &` then `DISPLAY=:99 python sara.py --opengl …`. `--headless` runs the full decode/record/stream pipeline with no window.
+- After editing the key descriptions in `helper.py` or the command-line options in `saraargs.py`, run `python docs/gen_keys.py` to refresh the manual (`--check` only verifies; CI runs it). `python tools/gen_ffopts.py --ffmpeg PATH --source FFMPEG_SRC > ffopts_tables.py` regenerates the `--ffmpeg` routing tables from another FFmpeg.
 - Tests: `pip install -r requirements-dev.txt` then `pytest`. They need no camera and no GPU: option parsing, URL masking, the launcher's logic, the timestamp mapper, and a headless decode → libx264 → fragmented-MP4 recording of a generated clip. GitHub Actions runs them on Linux for every push and on Windows and macOS weekly (`.github/workflows/`). `pytest --cov=. --cov-report=term-missing` shows what they leave out (about 30 %: the Qt window, the OpenGL renderer, the hardware decoders and the process entry points, which are checked by hand on a desktop).
 - `git config core.hooksPath .githooks` enables the pre-commit guard against committed credentials.
 
 ## Built with Claude
 
-Nova's design and its original code are Andy (Wonyoung) Lee's: it began in June 2023 as an OpenCV + PySide2 viewer (the first `nova.py` is dated 2023-07-10), moved to PySide6 in 2024, and the PyAV-based sources of 2026-01-30 are what this repository started from. Since 2026-10-11 the work on this repository has been done together with Claude, Anthropic's AI model (Claude Opus 5.5, then Claude Fable 5.1), in Claude Code sessions on the author's machine: as of 2026-10-14, 93 of the 97 commits carry a `Co-Authored-By: Claude` line. The author set the goals and made the design decisions; Claude read the code, proposed, measured and implemented; everything went through the test suite, CI on three platforms and, where it mattered, the author's own camera wall.
+Sara's design and its original code are Andy (Wonyoung) Lee's: it began in June 2023 as an OpenCV + PySide2 viewer (the first `sara.py` is dated 2023-07-10), moved to PySide6 in 2024, and the PyAV-based sources of 2026-01-30 are what this repository started from. Since 2026-10-11 the work on this repository has been done together with Claude, Anthropic's AI model (Claude Opus 5.5, then Claude Fable 5.1), in Claude Code sessions on the author's machine: as of 2026-10-14, 93 of the 97 commits carry a `Co-Authored-By: Claude` line. The author set the goals and made the design decisions; Claude read the code, proposed, measured and implemented; everything went through the test suite, CI on three platforms and, where it mattered, the author's own camera wall.
 
 What Claude did in that time:
 
 - Three full reviews of the code and the fixes that followed: crashes and silent stops, secrets kept out of command lines, logs and files, the launcher's control channel, the recorder's recovery and retries.
-- `--ffmpeg` option routing rebuilt from FFmpeg's own option tables; the brand URL shortcuts checked against the makers' documentation and real devices; FFmpeg's log levels matched to Nova's; a pass over every input Nova parses.
-- The test suite, `nova doctor`, the issue templates, the manual in `docs/`, the changelog, and the measurements quoted in this README.
+- `--ffmpeg` option routing rebuilt from FFmpeg's own option tables; the brand URL shortcuts checked against the makers' documentation and real devices; FFmpeg's log levels matched to Sara's; a pass over every input Sara parses.
+- The test suite, `sara doctor`, the issue templates, the manual in `docs/`, the changelog, and the measurements quoted in this README.
 
 What Claude could not verify is said so in the documentation: Windows was run on two real machines (an AMD PC, with and without an NVIDIA card in it, and an Intel laptop with Quick Sync) and macOS on two (an Intel iMac and a MacBook Pro with an Apple M6; the changelog has the rounds), other GPUs there only as far as CI's tests reach, and camera brands other than the ones on the author's network.
 
 ## License
 
-Nova is released under the [Apache License, Version 2.0](LICENSE): use, copy, modify and redistribute it for any purpose, also commercially; a copy that is passed on keeps the licence and the [NOTICE](NOTICE) and says what was changed, contributors license their patents with their contributions, and the name Nova is not licensed with the code. © 2026 Andy (Wonyoung) Lee, ANDYwyLEE@gmail.com.
+Sara is released under the [Apache License, Version 2.0](LICENSE): use, copy, modify and redistribute it for any purpose, also commercially; a copy that is passed on keeps the licence and the [NOTICE](NOTICE) and says what was changed, contributors license their patents with their contributions, and the name Sara is not licensed with the code. © 2026 Andy (Wonyoung) Lee, ANDYwyLEE@gmail.com.
 
 Versions up to and including v1.0 were published under the BSD Zero Clause License (0BSD) and remain available under it.
 
-The licence covers Nova's own source. Its dependencies keep their own terms: PySide6/Qt (LGPL), PyAV, PyOpenGL, NumPy (BSD), PyAudio (MIT). The FFmpeg bundled in the PyPI `av` wheel is built with GPL components (libx264, libx265), so if you ever redistribute Nova *together with* that wheel as a packaged binary, the GPL applies to that bundle.
+The licence covers Sara's own source. Its dependencies keep their own terms: PySide6/Qt (LGPL), PyAV, PyOpenGL, NumPy (BSD), PyAudio (MIT). The FFmpeg bundled in the PyPI `av` wheel is built with GPL components (libx264, libx265), so if you ever redistribute Sara *together with* that wheel as a packaged binary, the GPL applies to that bundle.

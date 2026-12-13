@@ -1,7 +1,7 @@
 # ffparser.py
 """--ffmpeg "..." -> FFOpts: every "-key value" goes where FFmpeg defines an option of that name.
 
-Nova drives FFmpeg through its libraries (PyAV), not through the ffmpeg program, so an option can
+Sara drives FFmpeg through its libraries (PyAV), not through the ffmpeg program, so an option can
 only take effect where libav has an AVOption of that name:
 
   * the generic codec context (shared by every decoder and encoder): the option's own flags say
@@ -24,8 +24,8 @@ with "-i" between the input and the output options, removes any doubt:
     --ffmpeg "-rtsp_transport udp -threads 2 -i -c:v h264_nvenc -b:v 4M -threads 4"
 
 Options of the ffmpeg program itself (-t, -map, -re, -fps_mode, ...) have no library equivalent:
-they are reported once, with a hint when Nova has something for the purpose, and dropped.  A few
-are re-implemented by Nova because they are too useful to lose: -vf, -r, -s, -pix_fmt, -ar, -ac,
+they are reported once, with a hint when Sara has something for the purpose, and dropped.  A few
+are re-implemented by Sara because they are too useful to lose: -vf, -r, -s, -pix_fmt, -ar, -ac,
 -metadata, -an, -f, -c:v, -c:a, -tag:v, -hwaccel_device.
 """
 import re
@@ -38,7 +38,7 @@ import threading
 import ffopts_tables as T
 
 
-class NovaParser(argparse.ArgumentParser):
+class SaraParser(argparse.ArgumentParser):
     """argparse wrapper that lets '--ffmpeg "-rtsp_transport udp ..."' carry values starting with '-', and
     '--geometry -1500,200,480,270' a negative x or y: a monitor left of or above the primary one (Windows,
     macOS) has negative coordinates, and argparse takes '-1500,...' for an option ('expected one argument')."""
@@ -101,25 +101,25 @@ OUT_SIDES = frozenset(("enc_v", "enc_a", "mux"))
 # Names defined on both the input and the output side whose meaning differs per side.  The other
 # such names (http_persistent, start_number: hls demuxer/muxer, image2) mean the same on both.
 PREFER = {
-    'timeout': 'in',          # rtsp/tcp/udp/srt: socket timeout in us; the HLS muxer's (a duration) comes from NOVA_TIMEOUT
+    'timeout': 'in',          # rtsp/tcp/udp/srt: socket timeout in us; the HLS muxer's (a duration) comes from SARA_TIMEOUT
     'headers': 'in',          # an HTTP camera's Authorization header must not reach an HLS ingest
     'method': 'out',          # HLS muxer: HTTP method of the uploads (YouTube wants PUT); never an HTTP camera's request
 }
 
-# ffmpeg program options Nova users may reach for, with what to use instead.
+# ffmpeg program options Sara users may reach for, with what to use instead.
 CLI_HINTS = {
     't': "use --record-interval", 'to': "use --record-interval",
     'frames': "use --record-interval", 'vframes': "use --record-interval", 'aframes': "use --record-interval",
     'ss': "a live camera cannot be seeked", 'sseof': "a live camera cannot be seeked",
-    're': "Nova reads the camera in real time anyway", 'readrate': "Nova reads the camera in real time anyway",
-    'stream_loop': "Nova reads the camera in real time anyway",
-    'map': "Nova writes the camera's video and audio only", 'vn': "Nova needs the video",
-    'sn': "Nova writes no subtitle streams anyway", 'dn': "Nova writes no data streams anyway",
+    're': "Sara reads the camera in real time anyway", 'readrate': "Sara reads the camera in real time anyway",
+    'stream_loop': "Sara reads the camera in real time anyway",
+    'map': "Sara writes the camera's video and audio only", 'vn': "Sara needs the video",
+    'sn': "Sara writes no subtitle streams anyway", 'dn': "Sara writes no data streams anyway",
     'af': "audio filters are not supported (-ar and -ac are)",
     'filter_complex': "use -vf", 'lavfi': "use -vf",
     'fps_mode': "use -r N (frames are dropped, never duplicated)", 'vsync': "use -r N (frames are dropped, never duplicated)",
     'force_key_frames': "use -g N (keyframe interval in frames)",
-    'hwaccel': "use --accel", 'hwaccel_output_format': "Nova copies decoded frames to system memory",
+    'hwaccel': "use --accel", 'hwaccel_output_format': "Sara copies decoded frames to system memory",
     'init_hw_device': "use --gpu N or -hwaccel_device", 'vaapi_device': "use --gpu N or -hwaccel_device",
     'qsv_device': "use --gpu N or -hwaccel_device", 'filter_hw_device': "use --gpu N or -hwaccel_device",
     'q': "use -crf (libx264/libx265), -cq (nvenc) or -global_quality (qsv)",
@@ -127,20 +127,20 @@ CLI_HINTS = {
     'aq': "use -b:a", 'vq': "use -crf (libx264/libx265), -cq (nvenc) or -global_quality (qsv)",
     'bsf': "bitstream filters are not supported",
     'loglevel': "use -l LEVEL", 'v': "use -l LEVEL", 'report': "use -l DEBUG",
-    'y': "Nova never overwrites a recording", 'n': "Nova never overwrites a recording",
+    'y': "Sara never overwrites a recording", 'n': "Sara never overwrites a recording",
     'shortest': "recordings end with --record-interval or stop",
     'pass': "a live source cannot be encoded twice",
-    'copyts': "timestamps are set by Nova (docs/recording.md)", 'start_at_zero': "timestamps are set by Nova (docs/recording.md)",
-    'itsoffset': "timestamps are set by Nova (docs/recording.md)",
-    'max_muxing_queue_size': "the writer queues are Nova's own", 'thread_queue_size': "the reader queue is Nova's own",
-    'sample_fmt': "Nova converts the audio to the encoder's sample format",
+    'copyts': "timestamps are set by Sara (docs/recording.md)", 'start_at_zero': "timestamps are set by Sara (docs/recording.md)",
+    'itsoffset': "timestamps are set by Sara (docs/recording.md)",
+    'max_muxing_queue_size': "the writer queues are Sara's own", 'thread_queue_size': "the reader queue is Sara's own",
+    'sample_fmt': "Sara converts the audio to the encoder's sample format",
     'channel_layout': "use -ac N", 'atag': "audio codec tags are not supported (-tag:v is)",
     'autorotate': "use -vf transpose=N", 'display_rotation': "use -vf transpose=N",
 }
 
 # Options FFmpeg has removed; they would otherwise be taken for an encoder's private option.
 REMOVED = {
-    'stimeout': "renamed -timeout (microseconds) in FFmpeg 5; Nova sets it from NOVA_TIMEOUT",
+    'stimeout': "renamed -timeout (microseconds) in FFmpeg 5; Sara sets it from SARA_TIMEOUT",
     'vsync': "removed in FFmpeg 9; use -r N",
     'rtmp_tcurl': "an output protocol option; PyAV cannot pass those (docs/ffmpeg-options.md)",
 }
@@ -274,7 +274,7 @@ def _audio_only(flags: str) -> bool:
 
 def destinations(base: str, spec: str = "") -> set:
     """Where FFmpeg defines an option named base, as a subset of {'hw', 'open', 'dec', 'enc_v',
-    'enc_a', 'mux'}; empty when no component Nova uses has it.  spec is the stream specifier
+    'enc_a', 'mux'}; empty when no component Sara uses has it.  spec is the stream specifier
     ('v', 'a' or '')."""
     idx = codec_index()
     d = set()
@@ -371,7 +371,7 @@ class FFmpegParser:
                     o.notes.append("-i given twice; everything after the first one is an output option")
                 saw_i = True
                 if i + 1 < len(tokens) and not tokens[i + 1].startswith('-'):
-                    o.notes.append(f"-i {_mask(tokens[i + 1])}: the camera is Nova's own -i; this URL is ignored")
+                    o.notes.append(f"-i {_mask(tokens[i + 1])}: the camera is Sara's own -i; this URL is ignored")
                     i += 1
                 i += 1
                 continue
@@ -397,7 +397,7 @@ class FFmpegParser:
         base, _, spec = key.partition(':')
         spec = spec.lower()
 
-        # ---- handled by Nova itself ------------------------------------------------------
+        # ---- handled by Sara itself ------------------------------------------------------
         if base in ('c', 'codec'):
             if spec == 'a': o.a_encoder = v
             else: o.v_encoder = v
@@ -449,7 +449,7 @@ class FFmpegParser:
         dests = destinations(base, spec)
         if not dests:
             o.enc_v[base] = v
-            o.warnings.append(f"-{key}: no decoder, encoder, container or protocol Nova uses has this option "
+            o.warnings.append(f"-{key}: no decoder, encoder, container or protocol Sara uses has this option "
                               f"({codec_index().source}); passed to the video encoder, which will report it "
                               f"if it does not know it either")
             return

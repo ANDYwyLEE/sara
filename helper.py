@@ -1,13 +1,13 @@
-"""The help overlay: Nova's options and keys as --help and the key handler describe them
+"""The help overlay: Sara's options and keys as --help and the key handler describe them
 (docs/gen_keys.py builds the manual's tables from the same source)."""
 from typing import Dict
 from player import Player
-from novaargs import option_table
+from saraargs import option_table
 from util import MAC
 from PySide6.QtCore import Signal
 
 
-ARG_DESCRIPTIONS = option_table()       # nova.py's options, as --help describes them (novaargs.py)
+ARG_DESCRIPTIONS = option_table()       # sara.py's options, as --help describes them (saraargs.py)
 
 CONTROL_DESCRIPTIONS = {
     'H / F1': 'Show or hide the help/controls overlay.',

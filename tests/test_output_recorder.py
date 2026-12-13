@@ -150,7 +150,7 @@ def test_one_process_per_camera_folder(app, tmp_path, monkeypatch):
     a = make_recorder(tmp_path, monkeypatch)
     b = make_recorder(tmp_path, monkeypatch)
     a._open_writer()
-    with pytest.raises(recorder.WorkerRefused, match=f"another Nova process \\(pid {os.getpid()}\\)"):
+    with pytest.raises(recorder.WorkerRefused, match=f"another Sara process \\(pid {os.getpid()}\\)"):
         b._open_writer()
     assert b._locked_out
     a._close_writer()                                       # released when a's worker ends
@@ -207,7 +207,7 @@ def test_a_locked_out_recorder_waits_quietly(app, tmp_path, monkeypatch, caplog)
     r.on()
     for _ in range(3):
         r._locked_out = True                                # what the worker's _open_writer found
-        r.worker.failure = "videos/cam is being recorded by another Nova process (pid 4242)"
+        r.worker.failure = "videos/cam is being recorded by another Sara process (pid 4242)"
         r._on_worker_exit(r.worker.failure)
         assert r.state() == "waiting" and r._retry_timer.interval() == 60_000
         r._retry_timer.stop()

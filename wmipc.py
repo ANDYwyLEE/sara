@@ -1,11 +1,11 @@
 """Window placement through the compositor's IPC, for compositors that ignore the positions a window asks
-for: sway (i3 IPC on $SWAYSOCK) and Hyprland (its request socket). There Nova moves and sizes its own
+for: sway (i3 IPC on $SWAYSOCK) and Hyprland (its request socket). There Sara moves and sizes its own
 window by asking the compositor, so a plain start opens at the remembered place, --layout at the layout's,
 the arrow keys move the window, and no window rules are needed. Native Wayland and XWayland windows alike:
-the window is found by the process id (one window per Nova process).
+the window is found by the process id (one window per Sara process).
 
-Placer.for_session() returns None anywhere else (X11, GNOME, KDE, Windows, macOS) and Nova keeps using
-Qt's own setGeometry. NOVA_WM_IPC=0 turns it off (sway/Hyprland then tile Nova windows like any other).
+Placer.for_session() returns None anywhere else (X11, GNOME, KDE, Windows, macOS) and Sara keeps using
+Qt's own setGeometry. SARA_WM_IPC=0 turns it off (sway/Hyprland then tile Sara windows like any other).
 """
 import os
 import json
@@ -145,7 +145,7 @@ class _Hyprland:
             if ws is not None:
                 self.command(f"movetoworkspacesilent {ws},pid:{pid}")
         except (ValueError, RuntimeError, OSError) as e:
-            logging.debug(f"[Nova] Hyprland: the window stays on its workspace ({e})")
+            logging.debug(f"[Sara] Hyprland: the window stays on its workspace ({e})")
 
 
 def _on_monitor(m, x, y):
@@ -191,7 +191,7 @@ def _serves_this_session(ipc_path):
 
 
 def _backend():
-    if os.environ.get("NOVA_WM_IPC", "1") == "0":
+    if os.environ.get("SARA_WM_IPC", "1") == "0":
         return None
     sway = os.environ.get("SWAYSOCK")
     if sway and os.path.exists(sway) and _serves_this_session(sway):
@@ -259,7 +259,7 @@ class Placer:
 
     def settle(self):
         """Called a few times a second after the window got its first place; True when there is nothing more
-        to check. sway and Hyprland map the window tiled before Nova floats it, and sway gives a floating window
+        to check. sway and Hyprland map the window tiled before Sara floats it, and sway gives a floating window
         the size of whatever buffer it draws next: a buffer still on its way for a tiled size (two native
         windows starting at once re-tile each other) arrives after the placement and undoes its size, which
         would then be kept on record. So for SETTLE_S the place is asked for again while the compositor has
@@ -275,7 +275,7 @@ class Placer:
             return True
         if st is not None and st[4] == NORMAL and tuple(st[:4]) != self._want:
             self._settle_left -= 1
-            logging.info(f"[Nova] {self.b.name} has the window at {tuple(st[:4])}, not at {self._want}: placing it again")
+            logging.info(f"[Sara] {self.b.name} has the window at {tuple(st[:4])}, not at {self._want}: placing it again")
             self._apply(*self._want)
         return False
 
@@ -320,11 +320,11 @@ class Placer:
 
     def maximized(self):
         """True while the compositor has the window maximized; False before it is mapped or when IPC fails.
-        Where Nova places the window this, not Qt's window state, says whether it is maximized: Hyprland
+        Where Sara places the window this, not Qt's window state, says whether it is maximized: Hyprland
         tells every native window it is, and an XWayland window it maximizes is never told."""
         return self._read() and self._mode == MAXIMIZED
 
     def _fail(self, e):
         if not self._failed:
             self._failed = True
-            logging.warning(f"[Nova] {self.b.name} IPC: {e}; window placement may not follow")
+            logging.warning(f"[Sara] {self.b.name} IPC: {e}; window placement may not follow")

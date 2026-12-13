@@ -280,7 +280,7 @@ def test_nvenc_on_a_card_without_its_kernel_driver_says_so(monkeypatch, caplog):
     """NVIDIA's module not loaded (Secure Boot refused it on a new mainboard): `-e h264_nvenc does not open
     here (Unknown error occurred); using h264_qsv`."""
     import types
-    said = "the NVIDIA card has no kernel driver: NVIDIA's driver is not installed, or its module is not loaded; nova doctor says which"
+    said = "the NVIDIA card has no kernel driver: NVIDIA's driver is not installed, or its module is not loaded; sara doctor says which"
     def refuse(*a, **k):
         raise OSError("[Errno 1313558101] Unknown error occurred: 'avcodec_open2(\"h264_nvenc\", {})'")
     monkeypatch.setattr(avwriter, "av", types.SimpleNamespace(Codec=lambda name, mode: name,
@@ -381,7 +381,7 @@ def test_the_probe_uses_the_camera_s_gpu(tmp_path, monkeypatch):
 
 
 def test_nvenc_on_a_gpu_that_is_not_there_is_tried_on_gpu_0(tmp_path, monkeypatch, caplog):
-    """--gpu 1 (or NOVA_GPU_DEVICES = 0,1 from a bigger machine) on a machine with one NVIDIA card: every
+    """--gpu 1 (or SARA_GPU_DEVICES = 0,1 from a bigger machine) on a machine with one NVIDIA card: every
     nvenc encoder failed with "Generic error in an external library" and the camera recorded with libx264."""
     monkeypatch.setattr(avwriter.EncoderManager, "_instance", None)
     w = avwriter.AVWriter(None, path=str(tmp_path / "n.mp4"), width=320, height=180, fps=25, encoder="libx264",
@@ -610,7 +610,7 @@ def _noted(accel, asked, used, why=None):
     return w.encoder_note()
 
 
-def test_an_encoder_that_is_not_the_one_asked_for_says_so_for_nova_status(monkeypatch):
+def test_an_encoder_that_is_not_the_one_asked_for_says_so_for_sara_status(monkeypatch):
     """As for decoders: the warning about it is not written by a camera started with -l ERROR."""
     monkeypatch.setattr(avwriter.EncoderManager, "_instance", None)
     monkeypatch.setattr(avwriter, "IS_PI", False)

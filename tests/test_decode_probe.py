@@ -144,8 +144,8 @@ def test_a_starter_that_has_ended_is_named_with_the_macs_refusal(worker, monkeyp
 
     worker._answers_for = (ended_pid, "Terminal")
     assert worker._open_container("rtsp://u:secret@192.168.1.38/x") is None
-    assert shown[-1].startswith(f"Unreachable:\n{no_route}\n(macOS: Terminal, where Nova was started,")
-    assert "nova stop, then nova start" in shown[-1]
+    assert shown[-1].startswith(f"Unreachable:\n{no_route}\n(macOS: Terminal, where Sara was started,")
+    assert "sara stop, then sara start" in shown[-1]
     log = texts()
     assert sum("off the local network: Terminal," in t for t in log) == 1 and not any("secret" in t for t in log)
     assert worker._open_container("rtsp://u:secret@192.168.1.38/x") is None
@@ -154,7 +154,7 @@ def test_a_starter_that_has_ended_is_named_with_the_macs_refusal(worker, monkeyp
     worker._unreachable = None
     worker._answers_for = (ended_pid, "sshd-session")
     worker._open_container("rtsp://192.168.1.38/x")
-    assert "(macOS: the ssh login, where Nova was started," in shown[-1]
+    assert "(macOS: the ssh login, where Sara was started," in shown[-1]
 
     # a camera the launcher started answers for itself, and macOS refuses it until the user has allowed Python
     worker._unreachable = None

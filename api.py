@@ -1,8 +1,8 @@
-"""The contract of the commands a program or an AI agent uses: `nova cameras`, `nova events`, `nova samples`,
-`nova look`, `nova clip`, `nova stream`, `nova note` and `nova keep`.  One table, and everything that reads it is made from it: the
-launcher's parsing of these commands (and the HTTP server's reading of a query: the same function), `nova api` (the manual,
-docs/agents.md), `nova api COMMAND` and `nova COMMAND --help`, `nova api --json` (the table itself) and
-`nova api --openapi`.  Nothing about these commands is written a second time by hand: a new option, reply
+"""The contract of the commands a program or an AI agent uses: `sara cameras`, `sara events`, `sara samples`,
+`sara look`, `sara clip`, `sara stream`, `sara note` and `sara keep`.  One table, and everything that reads it is made from it: the
+launcher's parsing of these commands (and the HTTP server's reading of a query: the same function), `sara api` (the manual,
+docs/agents.md), `sara api COMMAND` and `sara COMMAND --help`, `sara api --json` (the table itself) and
+`sara api --openapi`.  Nothing about these commands is written a second time by hand: a new option, reply
 field or error goes into this table, and the tests find one that does not.
 
 Plain data and small helpers: no Qt, no PyAV (the launcher answers these commands in tens of milliseconds)."""
@@ -12,10 +12,10 @@ import re
 import time
 
 API = 1                         # the contract's version: additions keep it, a change that breaks a caller raises it
-HTTP = True                     # `nova serve` answers these commands over HTTP (serve.py): the manual has its part
+HTTP = True                     # `sara serve` answers these commands over HTTP (serve.py): the manual has its part
 HTTP_PREFIX = "/v1"
-HTTP_PORT = 8600                # nova serve's port unless --port says otherwise
-HTTP_AT_ONCE = 32               # requests nova serve answers at a time (a long poll counts); one more is told `busy`
+HTTP_PORT = 8600                # sara serve's port unless --port says otherwise
+HTTP_AT_ONCE = 32               # requests sara serve answers at a time (a long poll counts); one more is told `busy`
 HTTP_FILES = HTTP_PREFIX + "/files/"    # + a name a reply's `url` gave: the JPEG or MP4 itself
 
 
@@ -112,8 +112,8 @@ class F:
 # ---------------------------------------------------------------------- the vocabulary
 
 VOCABULARY = [
-    ("camera, ID", "The id of a camera: the name of its section in Nova's cameras.ini, as `nova cameras` lists "
-                   "them. Ids are plain words beside the options (`nova look gate --json`, never `--camera`); a "
+    ("camera, ID", "The id of a camera: the name of its section in Sara's cameras.ini, as `sara cameras` lists "
+                   "them. Ids are plain words beside the options (`sara look gate --json`, never `--camera`); a "
                    "command that takes several (`[ID ...]`) means every camera when given none."),
     ("WHEN", "A moment in a request (`--at`, `--from`, `--to`): `now`; a time ago, `-10s`, `-5m`, `-2h` (days in hours: `-48h`); a time "
              "of day on this computer's clock, `14:03` or `14:03:20.5` (the last time the clock showed it: today, "
@@ -143,10 +143,10 @@ VOCABULARY = [
     ("units", "A name says its unit: `bytes`, `seconds`, `ms` (milliseconds), `_dbfs` (a sound level in decibels "
               "below full scale: 0 is the loudest, -100 silence), `_ratio` (times the baseline), `fps` (pictures "
               "a second). A count has none (`pictures`)."),
-    ("event", "A record of what happened at a camera. Nova's own: `motion`, `sound` (each a `begin` and an "
+    ("event", "A record of what happened at a camera. Sara's own: `motion`, `sound` (each a `begin` and an "
               "`end` record), `lost` (the connection went) and `back` (it came back). A **note** is a record "
-              "written in from outside with `nova note`: a detector's plate, an agent's finding; its kind is its "
-              "writer's word (`plate`, `fox`), never one of Nova's, and `by` says who wrote it. Nova stores and "
+              "written in from outside with `sara note`: a detector's plate, an agent's finding; its kind is its "
+              "writer's word (`plate`, `fox`), never one of Sara's, and `by` says who wrote it. Sara stores and "
               "serves notes and never reads their meaning."),
 ]
 
@@ -157,7 +157,7 @@ ERRORS = {
     "unknown_camera": (2, 404, "No camera has this id in cameras.ini; the message lists the ids there are."),
     "bad_parameter": (2, 400, "An option or its value is not one this command takes: the message says which (for an "
                               "option it does not know, the ones it takes) and `hint` names the command's page."),
-    "not_running": (1, 409, "The camera is not running (or runs a Nova that predates this command); only its "
+    "not_running": (1, 409, "The camera is not running (or runs a Sara that predates this command); only its "
                             "owner starts it."),
     "not_held": (1, 404, "Neither the camera's memory nor its recordings hold that time; `held` and `recorded` say "
                          "what they hold, `hint` asks for the nearest moment one of them has."),
@@ -170,15 +170,15 @@ ERRORS = {
                      f"notes in the last second; or over HTTP the server answers {HTTP_AT_ONCE} requests already (a "
                      "held `wait` or `follow` counts). Ask again soon."),
     "timeout": (1, 504, "The camera did not answer in time (or `--wait` ended without a new record)."),
-    "failed": (1, 500, "Something went wrong inside Nova; the message says what, the camera's log says more."),
+    "failed": (1, 500, "Something went wrong inside Sara; the message says what, the camera's log says more."),
     "unauthorized": (2, 401, "Over HTTP: the request has no header `Authorization: Bearer TOKEN` with the server's "
                              "token."),
     "not_found": (2, 404, "The manual has no such page (the message lists its pages); over HTTP also: no such "
                           "path, or a file the server no longer keeps."),
     "forbidden": (2, 403, "Over HTTP: the server takes no notes (its owner allows them by starting it with "
-                          "`nova serve --notes`), or the request would set a `keep` rule, which is set on the "
+                          "`sara serve --notes`), or the request would set a `keep` rule, which is set on the "
                           "computer itself."),
-    "refused": (1, 409, "Nova will not delete this camera's files: its folder is shared with another camera's (the "
+    "refused": (1, 409, "Sara will not delete this camera's files: its folder is shared with another camera's (the "
                         "same folder, or one inside the other), or is a folder such as the home folder; the message "
                         "says which. Its owner gives the camera a folder of its own in cameras.ini."),
 }
@@ -212,22 +212,22 @@ JSON = P("json", "flag", "One JSON object a line, as the reply tables say; witho
 OK, CAMERA = ENVELOPE
 OWN_KINDS = ("motion", "sound", "lost", "back", "note")     # (activity.KINDS and the word for every note)
 
-# ---------------------------------------------------------------------- Nova's motion rule (activity.py, keypictures.py)
+# ---------------------------------------------------------------------- Sara's motion rule (activity.py, keypictures.py)
 # Its constants: the manual states them from here and the rule uses them from here, so the two never differ.  How
 # each was chosen is said where it is used.  (value, the environment variable that overrides it, or None)
 # By the sizes of the pictures, one signal a second:
-MOTION_RATIO = 2.0              # NOVA_MOTION_RATIO: a second is active above this many times the baseline ...
-MOTION_FLOOR = 300              # NOVA_MOTION_FLOOR: ... and this many bytes above it
+MOTION_RATIO = 2.0              # SARA_MOTION_RATIO: a second is active above this many times the baseline ...
+MOTION_FLOOR = 300              # SARA_MOTION_FLOOR: ... and this many bytes above it
 MOTION_PICTURES = 5             # a second's mean is taken over this many pictures at least (seconds back are added)
-MOTION_BASE_S = 90              # NOVA_MOTION_BASE_S: the baseline is taken from the last this many still seconds:
-MOTION_BASE_Q = 0.9             # NOVA_MOTION_BASE_Q: ... their means sorted, the one this far up (0.5: the median)
+MOTION_BASE_S = 90              # SARA_MOTION_BASE_S: the baseline is taken from the last this many still seconds:
+MOTION_BASE_Q = 0.9             # SARA_MOTION_BASE_Q: ... their means sorted, the one this far up (0.5: the median)
 MOTION_LEARN_S = 30             # still seconds it needs before the first event
 MOTION_STEADY_S = 20            # this many seconds in a row, the last active, within MOTION_STEADY_BAND of each other ...
 MOTION_STEADY_BAND = 1.5        # ... (the largest at most this many times the smallest) are a new level: learned
 # By the key pictures, one signal a key picture:
 PICTURE_SIZE = (64, 36)         # a key picture made this small, grey, and compared with the key picture before it
 PICTURE_GRID = (16, 9)          # cells of 4 x 4 of those pixels; a cell changed ...
-PICTURE_CELL_LEVEL = 6.0        # NOVA_MOTION_CELL_LEVEL: ... where it differs by this much on average (of 255),
+PICTURE_CELL_LEVEL = 6.0        # SARA_MOTION_CELL_LEVEL: ... where it differs by this much on average (of 255),
 PICTURE_NOISE = 8.0             # ... by this many times the median cell (a noisy picture) ...
 PICTURE_JUMP = 0.1              # ... and by this much of the change of the whole picture's mean level
 PICTURE_CELLS_MIN = 1           # changed cells a key picture needs to be active ...
@@ -237,16 +237,16 @@ PICTURE_CELLS_WHOLE = 72        # ... and at most this many (half the picture): 
 # a room with pets and a gate camera keep every event at the same moments.  The lights' looks came back within 0.08
 # to 0.22 of a cell's level of a remembered one, or 1.04 to 1.24 (more than two looks, barely over the level): ALIKE
 # 1 left 10 events, 1.5 leaves 2.  8 looks found what 4 found; a look forgotten after 10 min left 3.
-PICTURE_LOOKS = 4               # NOVA_MOTION_LOOKS: a cell remembers this many of its looks; a changed cell counts
+PICTURE_LOOKS = 4               # SARA_MOTION_LOOKS: a cell remembers this many of its looks; a changed cell counts
                                 # only where its look is unlike all of them (0: it remembers none)
 PICTURE_ALIKE = 1.5             # a look that differs from a remembered one by at most this many times a cell's level is it
 PICTURE_FORGET_S = 1800         # a look not seen for this long is forgotten
 PICTURE_PAD = 1                 # an event's region is this many cells wider on every side than its changed cells
-PICTURES_ENV = "NOVA_MOTION_PICTURES"   # =0: no key picture is decoded for motion
-LOOKS_ENV = "NOVA_MOTION_LOOKS"
+PICTURES_ENV = "SARA_MOTION_PICTURES"   # =0: no key picture is decoded for motion
+LOOKS_ENV = "SARA_MOTION_LOOKS"
 # Both:
-MOTION_QUIET_S = 5.0            # NOVA_QUIET_S: an event ends this long after its last active second or key picture
-MOTION_MAX_S = 300.0            # NOVA_EVENT_MAX_S: an event this long is cut ("more": true), the baseline learned anew
+MOTION_QUIET_S = 5.0            # SARA_QUIET_S: an event ends this long after its last active second or key picture
+MOTION_MAX_S = 300.0            # SARA_EVENT_MAX_S: an event this long is cut ("more": true), the baseline learned anew
 
 
 def _g(v):
@@ -291,7 +291,7 @@ def motion_rule_text():
         f"pictures from the camera's start on (a clock written into the picture) is left out until it is still; "
         f"one that begins to change later is not left out for that (a person at a desk is motion however long).",
         "Motion is found by the pictures' **sizes** and by **pictures** compared (the rule, to be redone from the "
-        "numbers: `nova api samples`); what each can see: **sizes** see anything that changes many pictures in a row, also something that passes "
+        "numbers: `sara api samples`); what each can see: **sizes** see anything that changes many pictures in a row, also something that passes "
         "between two key pictures, but nothing at a camera that sends a constant bit rate (a flat `other_bytes`), "
         "and they say not where. **Pictures** see where (`region`, for `look --zoom`) also at a constant bit rate, "
         "but only what differs from one key picture to the next (one every 1 to 4 s: something that comes and goes "
@@ -325,7 +325,7 @@ HELD_FIELDS = [F("from", "moment", "Its oldest key picture: the earliest moment 
                F("to", "moment", "Its newest packet; null while it holds none.", null=True),
                F("seconds", "number", "From `from` to `to`."), F("bytes", "integer", "The packets' size.")]
 EVENT = [
-    F("kind", "string", "motion, sound, lost or back: Nova's; any other word: a note's."),
+    F("kind", "string", "motion, sound, lost or back: Sara's; any other word: a note's."),
     F("t", "number", "The record's moment: an event's begin in its begin record, its end in its end record; a "
                      "note's `to`."),
     F("time", "string", "The same as local text."),
@@ -337,7 +337,7 @@ EVENT = [
       kinds="end records, back"),
     F("more", "boolean", "true: cut at its longest (5 min) while it went on; a new event follows.",
       kinds="end records"),
-    F("notes", "list of string", "Why it ended otherwise (\"Nova stopped\"); usually empty.", kinds="end records"),
+    F("notes", "list of string", "Why it ended otherwise (\"Sara stopped\"); usually empty.", kinds="end records"),
     F("found_by", "string", "What found the motion: `sizes` (the pictures' sizes), `pictures` (the key pictures "
                             "compared) or `both` (the two at the same time). In a begin record: what began it.",
       kinds="motion"),
@@ -383,7 +383,7 @@ SAMPLE = [
     F("key_bytes", "integer", "Bytes of the key pictures among them."),
     F("other_bytes", "integer", "Bytes of the others: what changed, the number motion is found in."),
     F("largest_other_bytes", "integer", "Bytes of the largest of the others (0: none came), which the motion rule "
-                                        "leaves out of the second's mean; null in seconds a Nova before "
+                                        "leaves out of the second's mean; null in seconds a Sara before "
                                         "2026-12-12 wrote.", null=True),
     F("sound_dbfs", "number", "The loudest sound frame of that second; null without sound.", null=True),
     F("changed_cells", "integer", f"Of the {PICTURE_GRID[0] * PICTURE_GRID[1]} cells ({PICTURE_GRID[0]}x{PICTURE_GRID[1]}) of the key picture of that second, how many changed "
@@ -392,7 +392,7 @@ SAMPLE = [
                                   "are not decoded).", null=True),
 ]
 RECORDED_FIELDS = [F("from", "moment", "When the oldest recording's first picture came (to about a second for a "
-                                     "file of a Nova before 2026-12)."),
+                                     "file of a Sara before 2026-12)."),
                    F("to", "moment", "When the newest was last written to: while the camera records, a few "
                                      "seconds ago."),
                    F("seconds", "number", "From `from` to `to`, gaps and all."),
@@ -431,7 +431,7 @@ COMMANDS = {
             F("recorded", "recorded", "What its recordings hold; null without any.", null=True),
             F("events_on_disk", "boolean", "It writes events and samples to disk (`--events`): `events` and "
                                            "`samples` reach back days, also while it does not run, and it takes "
-                                           "notes (`nova note`). Otherwise they reach back an hour, from a running "
+                                           "notes (`sara note`). Otherwise they reach back an hour, from a running "
                                            "camera's memory."),
             F("events_since", "moment", "The oldest record on disk.", null=True),
             F("overlay", "string", "What its window says while it has no picture (\"Unreachable: ...\"); null "
@@ -449,7 +449,7 @@ COMMANDS = {
             ID_MANY,
             FROM.but(default="-1h"),
             TO,
-            P("kind", "kinds", "Only these kinds, comma-separated: Nova's (`lost` brings `back` with it), `note` "
+            P("kind", "kinds", "Only these kinds, comma-separated: Sara's (`lost` brings `back` with it), `note` "
                                "for every note, or a note's own kind (`plate`).",
               choices=["motion", "sound", "lost", "back", "note"], many=True),
             P("wait", "float", "Print the first record written from now on and end (exit 0); end with `timeout` "
@@ -486,12 +486,12 @@ COMMANDS = {
             motion_rule_text()[1],
             "**Sound** is active 12 dB above the room's own level (`base_dbfs`) and above -50 dBFS.",
             "**lost** says why the connection went, once however many attempts fail; **back** how long it was gone.",
-            "Nova's rule does not judge what moved (a person, a cat, the light): `look` shows it.",
-            "A camera with `--events` (`events_on_disk` in `nova cameras`) answers from its files, days back, also "
+            "Sara's rule does not judge what moved (a person, a cat, the light): `look` shows it.",
+            "A camera with `--events` (`events_on_disk` in `sara cameras`) answers from its files, days back, also "
             "while it does not run; any other running camera from its memory, the last hour. Without ids, a "
             "camera that neither runs nor has files is left out; named, it answers `not_recorded`. `--follow` and "
             "`--wait` read the files.",
-            "**Notes** (`nova note`) come in every answer like Nova's records, by their `to`: a search finds a note "
+            "**Notes** (`sara note`) come in every answer like Sara's records, by their `to`: a search finds a note "
             "whose stretch meets its own, also one written later about the past, and `--follow` and `--wait` wake "
             "for one when it is written, whatever day it is about.",
         ],
@@ -560,14 +560,14 @@ COMMANDS = {
                    "failed"],
         "notes": [
             "Without `--recent` a camera holds only the pictures since its last key picture: a still of now and "
-            "nothing before. `held` and `recorded` in `nova cameras` say how far back each camera reaches.",
+            "nothing before. `held` and `recorded` in `sara cameras` say how far back each camera reaches.",
             "A moment memory holds comes from memory; one before it from the recordings (`source`: files), also "
             "while the camera does not run (then `--at` or `--from` is needed: there is no still of now). A sheet "
             "may cross files; a moment where nothing was recorded is left out, with a note. A recording's newest "
             "seconds are in memory alone while the camera records (it then holds 10 s at least): there is no gap "
             "between the two.",
             "`--at`, and each still of a sheet, gives the camera's picture of that moment: the last one that had "
-            "arrived by then. From the recordings to within one picture (a recording of a Nova before 2026-12: "
+            "arrived by then. From the recordings to within one picture (a recording of a Sara before 2026-12: "
             "about a second, and a note says so).",
             "A sheet spreads its stills evenly over the stretch; `--width` is the whole sheet's, rounded down to "
             "whole stills (a sheet of 6 at 1280 "
@@ -613,7 +613,7 @@ COMMANDS = {
             F("pictures", "integer", "Pictures in the file."),
             DECODED,
             F("codec", "string", "The file's video codec."),
-            F("encoder", "string", "The encoder that made its pictures: for keys and video Nova's now; for a copy "
+            F("encoder", "string", "The encoder that made its pictures: for keys and video Sara's now; for a copy "
                                    "of the recordings the one that recorded them (null: the camera's own pictures); "
                                    "null for a copy of memory.", null=True),
             F("width", "integer", "The video's width."),
@@ -658,7 +658,7 @@ COMMANDS = {
         "reply": "The video on standard output, until the stream ends. **Every reply line of `stream` is on standard "
                  "error**, not standard output (that is the video): one line when it begins and one when it ends, "
                  "and a failure's one line in their place (then nothing is on standard output), with `--json` one "
-                 "JSON object each. Over HTTP: the header `X-Nova-Reply` and the trailer `X-Nova-End`; a failure is "
+                 "JSON object each. Over HTTP: the header `X-Sara-Reply` and the trailer `X-Sara-End`; a failure is "
                  "the usual JSON body.",
         "fields": [
             OK, CAMERA,
@@ -673,19 +673,19 @@ COMMANDS = {
                                  "again), `fell_behind` (the reader was more than 10 s behind: open it again, or "
                                  "again from `to`), `stopped` (the camera was stopped: its owner starts it), "
                                  "`closed` (the reader ended it: SIGINT, SIGTERM, its end of the pipe closed, or "
-                                 "`nova serve` stopped).", when=LAST_LINE),
+                                 "`sara serve` stopped).", when=LAST_LINE),
             F("message", "string", "The same in a sentence.", when=LAST_LINE),
             F("to", "moment", "When its last picture came; null when it sent none.", when=LAST_LINE, null=True),
             F("pictures", "integer", "Pictures it sent.", when=LAST_LINE),
         ],
         "errors": ["unknown_camera", "bad_parameter", "not_running", "no_pictures", "busy", "timeout", "failed"],
         "notes": [
-            "Whatever FFmpeg opens can read it (`nova stream gate | ffplay -`, PyAV, OpenCV): a program opens it in "
-            "place of the camera's address and keeps its code, and the camera keeps one connection, Nova's. One "
+            "Whatever FFmpeg opens can read it (`sara stream gate | ffplay -`, PyAV, OpenCV): a program opens it in "
+            "place of the camera's address and keeps its code, and the camera keeps one connection, Sara's. One "
             "video track, nothing decoded or encoded: as many bits a second as the camera sends. Not yet on "
             "Windows. \"Reading a stream\" below has a program.",
             "**Times**: a timestamp is milliseconds from the start (time base 1/1000). A picture's moment, when its "
-            "packet came to Nova, is t = START_T + its timestamp: the moment `look --at t` shows. START_T is "
+            "packet came to Sara, is t = START_T + its timestamp: the moment `look --at t` shows. START_T is "
             "`start.t`, written in the stream as the Matroska tag `START_T` (seconds since 1970) and as its date "
             "(`creation_time`), both in whole milliseconds. A hole in the camera's stream (it reconnected) is a "
             "hole in the timestamps.",
@@ -696,11 +696,11 @@ COMMANDS = {
             "never waits for a reader (one that then takes nothing for 30 s more is cut off, also `fell_behind`); "
             "opened again `--from` its last picture's moment, it begins with the key picture before that moment, "
             "so the pictures up to it come again (skip those). `stopped`: the camera was stopped. `closed`: the "
-            "reader ended it, and `nova stream` ends quietly after a whole picture: SIGINT or SIGTERM (a SIGINT its "
+            "reader ended it, and `sara stream` ends quietly after a whole picture: SIGINT or SIGTERM (a SIGINT its "
             "caller ignores, as a script's background job does, stays ignored; a second signal changes nothing, as "
-            "when Ctrl-C reaches a reader and its `nova stream` at once and the reader sends SIGTERM too), or the "
+            "when Ctrl-C reaches a reader and its `sara stream` at once and the reader sends SIGTERM too), or the "
             "reader closed its end of the pipe. Every end "
-            "has its last line on standard error and exit 0 (`timeout -s INT 10 nova stream ...` reads ten "
+            "has its last line on standard error and exit 0 (`timeout -s INT 10 sara stream ...` reads ten "
             "seconds; its exit 124 is timeout's own); nothing else is written there, and the Matroska stream ends after a whole picture (a reader sees a clean end). Only a camera's process that is killed "
             "mid-stream leaves no reason of its own: then the last line says `stopped`. A `--from` before what "
             "memory holds is no error: it begins where memory begins, with a note.",
@@ -714,11 +714,11 @@ COMMANDS = {
     },
     "note": {
         "summary": "Writes a finding into a camera's event record: a plate a detector read, what an agent saw. "
-                   "`events` gives it back beside Nova's own records, `look` and `clip` show its moment.",
+                   "`events` gives it back beside Sara's own records, `look` and `clip` show its moment.",
         "http": ("POST", "/cameras/{camera}/note"),
         "params": [
             ID_ONE,
-            P("kind", "kinds", "What it is, one word of your own (`plate`, `fox`, `person`); never one of Nova's "
+            P("kind", "kinds", "What it is, one word of your own (`plate`, `fox`, `person`); never one of Sara's "
                                "kinds, nor `note`.", required=True, many=False),
             P("by", "text", "Who writes it (`detector`, `assistant`): the same word every time, to be found by.",
               required=True, high=32),
@@ -734,23 +734,23 @@ COMMANDS = {
         "reply": "One line, the record as it was written in `note`.",
         "fields": [
             OK, CAMERA,
-            F("note", "event", "The record as `nova events` gives it back."),
+            F("note", "event", "The record as `sara events` gives it back."),
         ],
         "errors": ["unknown_camera", "bad_parameter", "not_recorded", "busy", "failed", "forbidden"],
         "notes": [
             "It is appended at once to the event file of the day of its `to`, the camera's own, also while the camera "
-            "does not run: a camera that writes no event files (`events_on_disk` false in `nova cameras`) answers "
+            "does not run: a camera that writes no event files (`events_on_disk` false in `sara cameras`) answers "
             "`not_recorded`; its owner turns them on with `--events`. A note is there for as long as the camera's "
             "event files are kept (30 days unless its owner says otherwise); none is changed or removed before.",
-            "Nova stores a note and gives it back as it came (`text` and `data` exactly, any language) and never "
+            "Sara stores a note and gives it back as it came (`text` and `data` exactly, any language) and never "
             "reads its meaning: what `kind`, `text` and `data` say is between its writer and its readers. Use the "
-            "same `kind` and `by` for the same thing, and moments from Nova's replies (an event's `from` and `to`, "
+            "same `kind` and `by` for the same thing, and moments from Sara's replies (an event's `from` and `to`, "
             "a still's `t`), so that `look --at` and `clip` show what the note is about.",
             "A search finds a note by what it is about (`from`, `to`), not by when it was written (`written`): "
-            "`nova events --kind note --from -1h` gives the notes about the last hour.",
+            "`sara events --kind note --from -1h` gives the notes about the last hour.",
             "A note's stretch is a day at most, and a moment that has come, within the days kept.",
             "Over HTTP it is `POST`, its options as form fields (`curl --data-urlencode`) or query parameters, and "
-            "only where the owner started the server with `nova serve --notes`; otherwise `forbidden`.",
+            "only where the owner started the server with `sara serve --notes`; otherwise `forbidden`.",
         ],
         "examples": [
             ("gate --kind plate --by detector --at 1797062352.04 --region 0.41,0.55,0.12,0.06 --text AB-123-CD "
@@ -771,7 +771,7 @@ COMMANDS = {
             ID_MANY.but(meaning="Camera ids; without one, every camera (a rule given is set for each)."),
             P("days", "int", "Keep this many days of recordings and event files; older ones are deleted, now and "
                              "from then on. A week is 7, a month 30, three months 90, a year 365.", low=1, high=3650),
-            P("gb", "float", "Keep at most this many gigabytes (2^30 bytes, as Nova counts them everywhere) of "
+            P("gb", "float", "Keep at most this many gigabytes (2^30 bytes, as Sara counts them everywhere) of "
                              "recordings; the oldest go first.", low=1, high=100000),
             P("none", "flag", "Take the rule away: nothing more is deleted (event files: 30 days, as without one)."),
             P("yes", "flag", "Set a rule that deletes files now. Without it such a call sets and deletes nothing "
@@ -799,7 +799,7 @@ COMMANDS = {
                                               "dry), in the same form; null with step read or where there are "
                                               "none.", null=True),
             F("event_files_deleted", "stored", "Event files, the same way.", null=True),
-            F("refused", "string", "Why Nova will not delete this camera's files (`refused` above): its rule is not "
+            F("refused", "string", "Why Sara will not delete this camera's files (`refused` above): its rule is not "
                                    "enforced; null where nothing is in the way.", null=True),
             F("hint", "string", "With step confirm: the same call with `--yes`; null otherwise.", null=True),
             NOTES,
@@ -810,12 +810,12 @@ COMMANDS = {
             "counted back from the camera's newest file of that kind, or from now where that is earlier (a camera "
             "that stopped recording keeps its last N days; a clock set forward deletes nothing more). `--gb N` "
             "deletes the oldest recordings while they take more than N GB (a GB is 2^30 bytes, as in every text "
-            "line of Nova). Both together: a file goes when it is past either. Without a rule recordings stay for "
+            "line of Sara). Both together: a file goes when it is past either. Without a rule recordings stay for "
             "ever and event files 30 days (removed by the running camera: event files of a camera that has not run "
             "can be older).",
             "**A person's words**: \"keep three months\" is `--days 90` (a week 7, a month 30, a year 365), \"keep "
             "500 GB\" `--gb 500`; without an id for every camera, with ids for those. \"How far back can I see, and "
-            "how much disk is that?\": `nova keep --json` (`recorded`, `event_files`).",
+            "how much disk is that?\": `sara keep --json` (`recorded`, `event_files`).",
             "**Confirm first**: a call whose rule would delete files now sets nothing and deletes nothing: `step` is "
             "confirm, `recordings_deleted` and `event_files_deleted` say what would go, and `hint` is the same call "
             "with `--yes`. Tell your person what would go and run the hint only after their yes; a yes given with "
@@ -823,9 +823,9 @@ COMMANDS = {
             "deletes nothing now is set at once. With several cameras nothing is set while one of them would lose "
             "a file. The `--yes` call counts again (a file may have aged past the line meanwhile) and says what "
             "went.",
-            "**Who deletes, when**: Nova itself, with no scheduler: each running camera when it finishes a "
-            "recording file and every hour, `nova serve` every hour for cameras that do not run, and `nova keep "
-            "--yes`; never a read. When nothing of Nova runs nothing is deleted; the next start does it. Each "
+            "**Who deletes, when**: Sara itself, with no scheduler: each running camera when it finishes a "
+            "recording file and every hour, `sara serve` every hour for cameras that do not run, and `sara keep "
+            "--yes`; never a read. When nothing of Sara runs nothing is deleted; the next start does it. Each "
             "deleted file is a line in the camera's log and in `keep.log` beside the rules.",
             "**Never deleted**: the file being written, a file written to in the last hour, a file whose name is not "
             "one the recorder gives (snapshots, clips written with `-o`, anything put there by hand), anything in "
@@ -890,7 +890,7 @@ def exit_code(replies):
 
 
 def _bad(cmd, message):
-    return failure("bad_parameter", message, hint=f"nova api {cmd}")
+    return failure("bad_parameter", message, hint=f"sara api {cmd}")
 
 
 def _value(cmd, p, text, now):
@@ -931,7 +931,7 @@ def _value(cmd, p, text, now):
                 return None, _bad(cmd, f"{name} is one word of lower-case letters a-z, digits and _, beginning with "
                                        f"a letter, 32 characters at most (`plate`), not {text[:40]!r}.")
             if kinds[0] in OWN_KINDS:
-                return None, _bad(cmd, f"{name} {kinds[0]!r} is one of Nova's own kinds ({', '.join(OWN_KINDS[:-1])}"
+                return None, _bad(cmd, f"{name} {kinds[0]!r} is one of Sara's own kinds ({', '.join(OWN_KINDS[:-1])}"
                                        f"; `note` means every note): a note takes a word of its own, such as `plate` "
                                        f"or `fox`.")
             return kinds[0], None
@@ -982,7 +982,7 @@ def parse(cmd, pairs, now=None, door="cli"):
                        if q.type == "camera"]
                 known = ", ".join(ids + [f"`{flag_text(q)}`" for q in spec["params"] if q.type != "camera"])
             what = f"`{name}`" if door == "http" else f"`{name if str(name).startswith('-') else '--' + name}`"
-            return None, _bad(cmd, f"nova {cmd} does not know {what}; it takes {known}.")
+            return None, _bad(cmd, f"sara {cmd} does not know {what}; it takes {known}.")
         if p.type == "camera":
             if door == "http" and text is not None and str(text).startswith("-"):
                 return None, _bad(cmd, f"{text!r} is not a camera id.")
@@ -998,11 +998,11 @@ def parse(cmd, pairs, now=None, door="cli"):
     idp = param(cmd, "camera")
     if idp is not None:
         if idp.required and len(ids) != 1:
-            return None, _bad(cmd, f"nova {cmd} takes one camera id" + (f", not {len(ids)}." if ids else "."))
+            return None, _bad(cmd, f"sara {cmd} takes one camera id" + (f", not {len(ids)}." if ids else "."))
         given["camera"] = ids
     for p in spec["params"]:
         if p.required and p.type != "camera" and given.get(p.name) is None:
-            return None, _bad(cmd, f"nova {cmd} needs `{flag_text(p)}` ({p.range_text()}).")
+            return None, _bad(cmd, f"sara {cmd} needs `{flag_text(p)}` ({p.range_text()}).")
     for rule in spec["rules"]:
         kind, *names = rule
         a = given.get(names[0])
@@ -1134,11 +1134,11 @@ def http_request(cmd, words):
 
 
 def http_hint(hint):
-    """A failure's hint (`nova look gate --at 1797062280.0`) as the request over HTTP that would work."""
+    """A failure's hint (`sara look gate --at 1797062280.0`) as the request over HTTP that would work."""
     if str(hint or "").startswith(("GET ", "POST ")):
         return hint
     words = str(hint or "").split()
-    if len(words) < 2 or words[0] != "nova" or "..." in words:
+    if len(words) < 2 or words[0] != "sara" or "..." in words:
         return None
     if words[1] == "api":
         return f"GET {HTTP_PREFIX}/manual" + (f"/{words[2]}" if len(words) > 2 and words[2] in PAGES else "")
@@ -1232,7 +1232,7 @@ def check_reply(cmd, reply, searched=True, http=False):
     if reply.get("ok") is False:
         problems = check_fields(reply, ENVELOPE + FAILURE)
         if reply.get("error") not in COMMANDS[cmd]["errors"] + (list(HTTP_ERRORS) if http else []):
-            problems.append(f"error {reply.get('error')!r} is not one of nova {cmd}'s errors")
+            problems.append(f"error {reply.get('error')!r} is not one of sara {cmd}'s errors")
         return problems
     line = (LAST_LINE if "ended" in reply else FIRST_LINE) if cmd == "stream" else None
     return check_fields(reply, COMMANDS[cmd]["fields"], searched=searched, http=http, line=line)
@@ -1241,7 +1241,7 @@ def check_reply(cmd, reply, searched=True, http=False):
 # ---------------------------------------------------------------------- the table as JSON
 
 def table():
-    """The table itself: what `nova api --json` prints (and `GET /v1` will)."""
+    """The table itself: what `sara api --json` prints (and `GET /v1` will)."""
     return {
         "api": API,
         "vocabulary": [{"term": t, "meaning": m} for t, m in VOCABULARY],
@@ -1261,7 +1261,7 @@ def table():
                          "reply": COMMANDS[c]["reply"],
                          "fields": [f.as_dict() for f in COMMANDS[c]["fields"]],
                          "errors": COMMANDS[c]["errors"], "notes": COMMANDS[c]["notes"],
-                         "examples": [{"cli": f"nova {c} {a}".strip(), "why": why, "output": example_output(c, a)}
+                         "examples": [{"cli": f"sara {c} {a}".strip(), "why": why, "output": example_output(c, a)}
                                       for a, why in COMMANDS[c]["examples"]]}
                      for c in ORDER},
         "http_examples": [{"request": http_example_key(ex), "token": ex[2] != "no token", "why": ex[1],
@@ -1273,12 +1273,12 @@ def table():
 # ---------------------------------------------------------------------- the manual
 
 def synopsis(cmd):
-    """`nova look [ID ...] [--at WHEN] ...`: the command's line."""
+    """`sara look [ID ...] [--at WHEN] ...`: the command's line."""
     return " ".join(_synopsis_parts(cmd))
 
 
 def _synopsis_parts(cmd):
-    parts = [f"nova {cmd}"]
+    parts = [f"sara {cmd}"]
     for p in COMMANDS[cmd]["params"]:
         if p.type == "camera":
             parts.append("ID" if p.required else "[ID ...]")
@@ -1294,7 +1294,7 @@ def _synopsis_parts(cmd):
 
 
 def usage(indent=2, width=118):
-    """The lines of `nova -h` for these commands: each one's line, wrapped, and what it gives."""
+    """The lines of `sara -h` for these commands: each one's line, wrapped, and what it gives."""
     import textwrap
     out = []
     for c in ORDER:
@@ -1307,9 +1307,9 @@ def usage(indent=2, width=118):
         out.append(line.rstrip())
         out += textwrap.wrap(short(c), width,
                              initial_indent=" " * (indent + 12), subsequent_indent=" " * (indent + 12))
-    out.append(" " * indent + "nova api [PAGE] [--all | --json | --openapi]  these commands' manual, for programs "
+    out.append(" " * indent + "sara api [PAGE] [--all | --json | --openapi]  these commands' manual, for programs "
                               "and AI agents: its core, a command's page, all (docs/agents.md)")
-    out.append(" " * indent + "nova serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE] [--notes]  the same "
+    out.append(" " * indent + "sara serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE] [--notes]  the same "
                               "over HTTP, for an agent elsewhere")
     return "\n".join(out)
 
@@ -1318,10 +1318,10 @@ def _md(text):
     return str(text).replace("|", "\\|")
 
 
-# The manual in two tiers.  Every reader pays every line it reads at every start, so `nova api` prints the core
-# (what Nova is, every command's whole synopsis, the words, replies and errors, a way of working, the limits) and
-# `nova api CMD` a command's page (its options, reply fields, errors, notes and examples), read before the
-# command's first use.  `nova api --all` (docs/agents.md) is the core and the pages one after the other, and each
+# The manual in two tiers.  Every reader pays every line it reads at every start, so `sara api` prints the core
+# (what Sara is, every command's whole synopsis, the words, replies and errors, a way of working, the limits) and
+# `sara api CMD` a command's page (its options, reply fields, errors, notes and examples), read before the
+# command's first use.  `sara api --all` (docs/agents.md) is the core and the pages one after the other, and each
 # sentence is in one of them alone (tests/test_api.py proves it): a thing said for every command is said once, in
 # the core, and a page lists what the core says only by name.
 PAGES = ORDER + ("http",)
@@ -1332,7 +1332,7 @@ OBJECT_OF = {"cameras": "held", "events": "event", "samples": "sample"}     # an
 
 
 def short(cmd):
-    """A command's summary, its first sentence: the core's line and `nova -h`'s."""
+    """A command's summary, its first sentence: the core's line and `sara -h`'s."""
     return COMMANDS[cmd]["summary"].split(". ")[0].rstrip(".") + "."
 
 
@@ -1380,7 +1380,7 @@ def _examples(cmd):
     out = []
     for args, why in COMMANDS[cmd]["examples"]:
         o = example_output(cmd, args)
-        out += [f"{why}", "", "```", f"$ nova {cmd} {args}".rstrip()]
+        out += [f"{why}", "", "```", f"$ sara {cmd} {args}".rstrip()]
         if o is not None:
             out += o.get("stdout", o.get("stderr", "")).rstrip("\n").splitlines()
             if o["exit"]:
@@ -1404,14 +1404,14 @@ def frame(cmd):
     core's line of the command), its reply's and errors' lead-ins.  The rest of a page is said there alone."""
     c = COMMANDS[cmd]
     named = [f"`{f.name}`" for f in c["fields"] if any(f is s for s in shared_fields())]
-    return {"heading": f"## nova {cmd}", "synopsis": synopsis(cmd), "short": short(cmd),
+    return {"heading": f"## sara {cmd}", "synopsis": synopsis(cmd), "short": short(cmd),
             "reply": f"**Reply.** {c['reply']}" + (f" Its fields besides the core's ({', '.join(named)}):" if named
                                                    else " Its fields:"),
             "errors": "**Errors:** " + ", ".join(f"`{e}`" for e in c["errors"]) + "."}
 
 
 def command_text(cmd, level=2):
-    """A command's page: `nova api CMD`, `nova CMD --help`, `GET /v1/manual/CMD`."""
+    """A command's page: `sara api CMD`, `sara CMD --help`, `GET /v1/manual/CMD`."""
     c = COMMANDS[cmd]
     h = "#" * level
     shared = shared_fields()
@@ -1441,15 +1441,15 @@ def page(name):
 
 
 INTRO = """\
-Nova shows, records and remembers IP cameras on this computer. Each running camera keeps its last minutes of video
+Sara shows, records and remembers IP cameras on this computer. Each running camera keeps its last minutes of video
 in memory, may record to disk, and writes down as it happens what moved, what was loud and when its connection
-went. Nova measures sizes and levels; what a picture shows (a person, a fox, the light) is for you to judge, and
+went. Sara measures sizes and levels; what a picture shows (a person, a fox, the light) is for you to judge, and
 what you found you can leave with the camera as a note.
 
-This is the core of the manual, API version {api}. **Before a command's first use, read its page: `nova api CMD`**
-(the same text as `nova CMD --help`): what each option and reply field means, its errors, notes and real examples.
-`nova api http` is the page for an agent on another machine; `nova api --all` prints the core and every page as one
-document, `nova api --json` the table they are made from."""
+This is the core of the manual, API version {api}. **Before a command's first use, read its page: `sara api CMD`**
+(the same text as `sara CMD --help`): what each option and reply field means, its errors, notes and real examples.
+`sara api http` is the page for an agent on another machine; `sara api --all` prints the core and every page as one
+document, `sara api --json` the table they are made from."""
 
 COMMANDS_AFTER = """\
 No command starts, stops or changes a camera (the computer's owner does that), and no reply carries a camera's
@@ -1459,20 +1459,20 @@ that would delete files now is confirmed first."""
 WAY = """\
 ## A way of working, cheapest first
 
-1. `nova cameras --json`: which cameras run, how far back each one's memory (`held`), its recordings
+1. `sara cameras --json`: which cameras run, how far back each one's memory (`held`), its recordings
    (`recorded`) and its event files (`events_since`) reach. About 50 ms.
-2. `nova events --from WHEN --json`: what happened, with moments. About 50 ms for a day of files. No pictures.
-   The latest motion: `nova events ID --kind motion --limit 1 --json` (a `begin` record: it is still going on).
-3. `nova samples ID --from WHEN --to WHEN --json`: the numbers of every second around a moment, where an event
+2. `sara events --from WHEN --json`: what happened, with moments. About 50 ms for a day of files. No pictures.
+   The latest motion: `sara events ID --kind motion --limit 1 --json` (a `begin` record: it is still going on).
+3. `sara samples ID --from WHEN --to WHEN --json`: the numbers of every second around a moment, where an event
    is doubtful or missing.
-4. `nova look ID --from WHEN --to WHEN --tiles N --width W --json`: a sheet of stills over an event's stretch,
+4. `sara look ID --from WHEN --to WHEN --tiles N --width W --json`: a sheet of stills over an event's stretch,
    one JPEG. 50 ms to 2 s.
-5. `nova look ID --at WHEN --zoom rx,ry,rw,rh --json`: one still, a region in the camera's own pixels. 20 to
+5. `sara look ID --at WHEN --zoom rx,ry,rw,rh --json`: one still, a region in the camera's own pixels. 20 to
    600 ms. For a motion event with a `region`: `--at` its `region_at` and `--zoom` its `region` show what moved.
-6. `nova clip ID --from WHEN --to WHEN --as keys --json`: video, made small. 0.2 to 1 s for five minutes;
+6. `sara clip ID --from WHEN --to WHEN --as keys --json`: video, made small. 0.2 to 1 s for five minutes;
    `--as copy` is exact and large, `--as video` full motion and slower.
 
-To be woken by what happens next: `nova events ID --wait S --json` in the background ends with the first new
+To be woken by what happens next: `sara events ID --wait S --json` in the background ends with the first new
 record (page `events`, "Being woken").
 
 A JPEG or a video's picture of W x H pixels costs a model about W x H / 784 tokens (1280x720: about 1200;
@@ -1489,41 +1489,41 @@ than for hours."""
 HTTP_CORE = """\
 ## Over HTTP
 
-`nova serve`, started by the computer's owner, answers the same commands to an agent on another machine: one
+`sara serve`, started by the computer's owner, answers the same commands to an agent on another machine: one
 request a command line (`GET {prefix}/cameras/gate/look?at=-10s&width=640`), the options' names as query
-parameters, the `--json` reply as the body, the owner's token in every request. Its page: `nova api http`. Over
+parameters, the `--json` reply as the body, the owner's token in every request. Its page: `sara api http`. Over
 HTTP this core is `GET {prefix}/manual`, a page `GET {prefix}/manual/CMD`, everything `GET {prefix}/manual?all=1`."""
 
 LIMITS = """\
 ## Limits
 
-- Nova does not know what a picture shows; its events measure sizes, changed cells and levels. Wind in a tree,
+- Sara does not know what a picture shows; its events measure sizes, changed cells and levels. Wind in a tree,
   rain, headlights and a lamp that goes on are motion to it.
 - A clip is one connection or one recording's file, 15 min at most."""
 
 WOKEN = """\
 ## Being woken
 
-`nova events --wait S` prints the first record written after it starts and ends with exit 0; after S seconds
+`sara events --wait S` prints the first record written after it starts and ends with exit 0; after S seconds
 without one it prints a `timeout` reply and ends with exit 1. Run it in the background, read its line when it
 ends, then look; run it again to wait for the next. A motion event's `begin` record is written about a second after
 movement began, its `end` record 5 s after it stopped: the first record can be the end of an event that began
 before you waited; to see one begin, wait again until a record has `"state": "begin"`. `--kind motion` wakes for
 motion alone, `--kind note` for notes alone. `--wait` and `--follow` read the event files: they need a
-camera that writes them (`events_on_disk` in `nova cameras`); for others, ask `nova events ID --from -1m` now and
+camera that writes them (`events_on_disk` in `sara cameras`); for others, ask `sara events ID --from -1m` now and
 then. Over HTTP the same is `GET /v1/events?wait=S`: the request is held until the record comes."""
 
 STREAM_TEXT = """\
 ## Reading a stream
 
-A program reads `nova stream` as it would read a camera, here with PyAV. The video is standard output, **the reply
+A program reads `sara stream` as it would read a camera, here with PyAV. The video is standard output, **the reply
 lines are standard error**: the first says where it begins (or, alone, why there is none), the last why it ended:
 
 ```python
 import json, subprocess, time, av
 
 def watch(camera, since=None):                      # -> (why it ended, the moment of the last picture read)
-    cmd = ["nova", "stream", camera, "--json"] + (["--from", f"{since:.3f}"] if since else [])
+    cmd = ["sara", "stream", camera, "--json"] + (["--from", f"{since:.3f}"] if since else [])
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)  # bufsize=0: no wait
     first = json.loads(p.stderr.readline())         # the first line, from standard error
     why, last = first.get("error"), since           # (no stream: this line alone, nothing on standard output)
@@ -1553,13 +1553,13 @@ while True:
 
 `bufsize=0`: a buffered pipe hands FFmpeg 32 kB at a time, 0.3 s late. Read on (a reader 10 s behind is dropped);
 end it with SIGTERM or SIGINT or by closing its standard output (last line `closed`, exit 0). Over HTTP, the lines
-are the header `X-Nova-Reply` and the trailer `X-Nova-End`, and PyAV opens the stream itself:
-`av.open(f"{NOVA}/v1/cameras/gate/stream", options={"headers": f"Authorization: Bearer {TOKEN}\\r\\n"})`."""
+are the header `X-Sara-Reply` and the trailer `X-Sara-End`, and PyAV opens the stream itself:
+`av.open(f"{SARA}/v1/cameras/gate/stream", options={"headers": f"Authorization: Bearer {TOKEN}\\r\\n"})`."""
 
 HTTP_TEXT = """\
-## nova serve: the same over HTTP
+## sara serve: the same over HTTP
 
-An agent on another machine needs the server's address, its token and an HTTP client such as curl. Below, `$NOVA` is the address the
+An agent on another machine needs the server's address, its token and an HTTP client such as curl. Below, `$SARA` is the address the
 owner gave (`http://127.0.0.1:{port}` on the computer itself) and `$TOKEN` the token.
 
 | request | is |
@@ -1567,7 +1567,7 @@ owner gave (`http://127.0.0.1:{port}` on the computer itself) and `$TOKEN` the t
 {rows}
 
 - Every request has the header `Authorization: Bearer $TOKEN`. Every one is a GET but `note`, a POST, which the
-  server takes only where its owner started it with `nova serve --notes` (otherwise `forbidden`, HTTP 403).
+  server takes only where its owner started it with `sara serve --notes` (otherwise `forbidden`, HTTP 403).
   `keep` only reads over HTTP: a rule is set on the computer itself.
 - A query parameter is the option's name without its dashes (`from=-10m&width=640`), a flag `follow=1`, several
   cameras `camera=gate&camera=yard`; options marked (command line alone) are refused. Quote the URL for the shell;
@@ -1576,14 +1576,14 @@ owner gave (`http://127.0.0.1:{port}` on the computer itself) and `$TOKEN` the t
   give one line). `look` and `clip` add `url`: GET it with the same token for the JPEG or the MP4. A `hint` is the
   request that would work.
 - The status is 200 when a camera answered (with several cameras each line says its own), else the error's (the
-  core's table of errors; `(HTTP 404)` under an example). `{files}NAME` serves only names a reply gave, while Nova keeps
+  core's table of errors; `(HTTP 404)` under an example). `{files}NAME` serves only names a reply gave, while Sara keeps
   the file.
 - `wait=S` holds the request until the first new record, or a `timeout` reply after S s; `follow=1` sends each new
   record as a line while the connection stays open (`curl -sN`).
 - `stream` answers with the video itself (`video/x-matroska`, chunked, until the caller leaves); its first line is
-  the header `X-Nova-Reply`, its last the trailer `X-Nova-End` (a failure before it begins is a JSON reply, as
+  the header `X-Sara-Reply`, its last the trailer `X-Sara-End` (a failure before it begins is a JSON reply, as
   always). FFmpeg reads it as it is:
-  `ffplay -headers "Authorization: Bearer $TOKEN"$'\\r\\n' "$NOVA/v1/cameras/gate/stream"`."""
+  `ffplay -headers "Authorization: Bearer $TOKEN"$'\\r\\n' "$SARA/v1/cameras/gate/stream"`."""
 
 
 
@@ -1591,8 +1591,8 @@ AFTER = {"events": WOKEN, "stream": STREAM_TEXT}       # a part of the manual th
 
 
 def core():
-    """The core of the manual: `nova api`, `GET /v1/manual`."""
-    out = ["# Nova for programs and AI agents", "", INTRO.format(api=API), "", "## Commands", ""]
+    """The core of the manual: `sara api`, `GET /v1/manual`."""
+    out = ["# Sara for programs and AI agents", "", INTRO.format(api=API), "", "## Commands", ""]
     out += [f"- `{synopsis(c)}`: {short(c)}" for c in ORDER]
     out += ["", COMMANDS_AFTER, "", "## Words", "", "| word | meaning |", "|---|---|"]
     out += [f"| {t} | {_md(m)} |" for t, m in VOCABULARY]
@@ -1602,7 +1602,7 @@ def core():
             "page says so), and every object has `ok` and `camera`; without it the same reply comes as short lines "
             "for a person. A reader keeps the fields it knows: later versions add fields, never take one away. "
             "Every reply goes to standard output, but `stream`'s (standard error: its standard output is the "
-            f"video). {rules} `-o FILE` and `--dir DIR` write a file where you say; without them Nova chooses the "
+            f"video). {rules} `-o FILE` and `--dir DIR` write a file where you say; without them Sara chooses the "
             "place and removes stills after an hour, clips after a day.", "",
             "Fields of several replies (a page names them):", ""]
     out += _field_rows(shared_fields()) + ["", "A reply that has nothing has `ok: false` and:", ""]
@@ -1617,29 +1617,29 @@ def core():
 
 
 def manual():
-    """The whole manual: the core and every page, one after the other (`nova api --all`, docs/agents.md)."""
+    """The whole manual: the core and every page, one after the other (`sara api --all`, docs/agents.md)."""
     return core() + "".join("\n" + page(p) for p in PAGES)
 
 
 # The examples over HTTP, in this order against one server (the file of the third is fetched by the fourth):
 # (path and query, why, how[, form]): how is "" (with the token), "-o FILE" (the file written, the body not shown)
 # or "no token"; form, where given, the fields of a POST.  Their output is stored in EXAMPLES under "GET path"
-# (a POST: "POST path") by docs/gen_api.py --examples; the server takes notes (`nova serve --notes`).
+# (a POST: "POST path") by docs/gen_api.py --examples; the server takes notes (`sara serve --notes`).
 HTTP_EXAMPLES = [
-    ("/v1/cameras/gate/samples?from=02:13:20&to=02:13:21", "`nova samples gate --from 02:13:20 --to 02:13:21 "
+    ("/v1/cameras/gate/samples?from=02:13:20&to=02:13:21", "`sara samples gate --from 02:13:20 --to 02:13:21 "
                                                             "--json` over HTTP.", ""),
     ("/v1/cameras/gate/look?from=-60s&tiles=4&width=640", "A sheet of the last minute: its `url` is the JPEG.", ""),
     ("/v1/files/gate-20261212-080000-000.jpg", "The JPEG itself, with the same token.", "-o sheet.jpg"),
     ("/v1/cameras/yard/clip?from=02:13:20&to=02:13:26", "A failure: the status says it too, and `hint` is the "
                                                          "request that would work.", ""),
     ("/v1/events?camera=gate&wait=1", "Waiting to be woken: nothing new came within the second.", ""),
-    ("/v1/cameras/gate/note", "A note, from a detector on another machine (`nova note gate --kind plate ...`).", "",
+    ("/v1/cameras/gate/note", "A note, from a detector on another machine (`sara note gate --kind plate ...`).", "",
      [("kind", "plate"), ("by", "detector"), ("at", "1797062375.04"), ("region", "0.4,0.52,0.13,0.07"),
       ("text", "XY-987-ZT"), ("data", '{"confidence": 0.88, "direction": "out"}')]),
     ("/v1/keep?camera=drive&days=90&dry=1", "What a rule of 90 days would delete (without `dry` it would set one: "
                                              "`forbidden` over HTTP).", ""),
     ("/v1/cameras/gate/stream?from=-10s", "The stream: the video itself (here the camera was stopped after ten "
-                                          "seconds of it); its first line came in the header `X-Nova-Reply`.",
+                                          "seconds of it); its first line came in the header `X-Sara-Reply`.",
      "-o gate.mkv"),
     ("/v1/cameras", "Without the token.", "no token"),
 ]
@@ -1656,7 +1656,7 @@ def curl_line(path, how, form=None):
     auth = "" if how == "no token" else '-H "Authorization: Bearer $TOKEN" '
     out = f"{how} " if how.startswith("-o") else ""
     fields = "".join(f" \\\n    --data-urlencode {_shell(f'{k}={v}')}" for k, v in form or [])
-    return f'$ curl -s {auth}{out}"$NOVA{path}"{fields}'
+    return f'$ curl -s {auth}{out}"$SARA{path}"{fields}'
 
 
 def _shell(word):
@@ -1666,13 +1666,13 @@ def _shell(word):
 
 
 def http_text():
-    """The manual's part on `nova serve`."""
-    rows = [f"| `{COMMANDS[c]['http'][0]} {http_path(c)}` | `nova {c}` |" for c in ORDER]
+    """The manual's part on `sara serve`."""
+    rows = [f"| `{COMMANDS[c]['http'][0]} {http_path(c)}` | `sara {c}` |" for c in ORDER]
     rows += [f"| `GET {HTTP_FILES}NAME` | the JPEG or MP4 a reply's `url` names |",
-             f"| `GET {HTTP_PREFIX}` | `nova api --json`: the table the manual is made from |",
-             f"| `GET {HTTP_PREFIX}/manual` | `nova api`: the core; `/manual/CMD` a page (`nova api CMD`), "
-             f"`/manual?all=1` all (`nova api --all`) |",
-             f"| `GET {HTTP_PREFIX}/openapi.json` | `nova api --openapi`: an OpenAPI 3.1 document of these requests |"]
+             f"| `GET {HTTP_PREFIX}` | `sara api --json`: the table the manual is made from |",
+             f"| `GET {HTTP_PREFIX}/manual` | `sara api`: the core; `/manual/CMD` a page (`sara api CMD`), "
+             f"`/manual?all=1` all (`sara api --all`) |",
+             f"| `GET {HTTP_PREFIX}/openapi.json` | `sara api --openapi`: an OpenAPI 3.1 document of these requests |"]
     out = [HTTP_TEXT.format(port=HTTP_PORT, rows="\n".join(rows), files=HTTP_FILES), ""]
     for ex in HTTP_EXAMPLES:
         path, why, how = ex[:3]
@@ -1713,7 +1713,7 @@ QUERY_EXAMPLE = {"when": "-10m", "region": "0.25,0.25,0.5,0.5", "kinds": "motion
 
 
 def _query_schema(p):
-    """A parameter's schema in a query: what nova serve takes for it."""
+    """A parameter's schema in a query: what sara serve takes for it."""
     if p.type in ("int", "float"):
         sch = {"type": "integer" if p.type == "int" else "number", "minimum": p.low, "maximum": p.high}
     elif p.type == "choice":
@@ -1743,7 +1743,7 @@ def _failures(codes):
 
 
 def openapi():
-    """The table as an OpenAPI 3.1 document of what `nova serve` takes and answers, for agent frameworks."""
+    """The table as an OpenAPI 3.1 document of what `sara serve` takes and answers, for agent frameworks."""
     comps = {k: _object_schema(v) for k, v in OBJECTS.items()}
     comps["failure"] = _object_schema(ENVELOPE + FAILURE)
     paths = {}
@@ -1772,7 +1772,7 @@ def openapi():
         if c == "stream":
             # the video itself; its first line in a header, its last in a trailer of the chunked reply
             lines = {h: {"description": f"The {w} (JSON, one line).", "schema": {"type": "string"}}
-                     for h, w in (("X-Nova-Reply", FIRST_LINE), ("X-Nova-End", LAST_LINE))}
+                     for h, w in (("X-Sara-Reply", FIRST_LINE), ("X-Sara-End", LAST_LINE))}
             responses = {"200": {"description": spec["reply"], "headers": lines,
                                  "content": {"video/x-matroska": {}}}}
         responses.update(_failures(list(spec["errors"]) + [e for e in HTTP_ERRORS if e not in spec["errors"]]))
@@ -1790,27 +1790,27 @@ def openapi():
         paths[HTTP_PREFIX + path] = {method.lower(): op}
     paths[HTTP_FILES + "{name}"] = {"get": {
         "operationId": "file", "summary": "The JPEG or MP4 a reply of look or clip names in `url`.",
-        "description": "Only names this server gave in a reply, while Nova keeps the file (stills an hour, clips "
+        "description": "Only names this server gave in a reply, while Sara keeps the file (stills an hour, clips "
                        "a day).",
         "parameters": [{"name": "name", "in": "path", "required": True, "schema": {"type": "string"}}],
         "responses": {"200": {"description": "The file.", "content": {"image/jpeg": {}, "video/mp4": {}}},
                       **_failures(HTTP_ERRORS)}}}
     manual_all = {"name": "all", "in": "query", "required": False, "schema": {"type": "boolean"},
-                  "description": "1: the whole manual (nova api --all) in place of its core."}
+                  "description": "1: the whole manual (sara api --all) in place of its core."}
     page_name = {"name": "page", "in": "path", "required": True, "schema": {"type": "string", "enum": list(PAGES)},
-                 "description": "A command's page (nova api CMD), or http."}
+                 "description": "A command's page (sara api CMD), or http."}
     for path, op, kind, what, params in (
-            ("", "table", "application/json", "The table of these commands (nova api --json).", []),
-            ("/manual", "manual", "text/markdown", "The core of the manual (nova api), Markdown.", [manual_all]),
-            ("/manual/{page}", "manual_page", "text/markdown", "A page of the manual (nova api CMD), Markdown.",
+            ("", "table", "application/json", "The table of these commands (sara api --json).", []),
+            ("/manual", "manual", "text/markdown", "The core of the manual (sara api), Markdown.", [manual_all]),
+            ("/manual/{page}", "manual_page", "text/markdown", "A page of the manual (sara api CMD), Markdown.",
              [page_name]),
             ("/openapi.json", "openapi", "application/json", "This document.", [])):
         paths[HTTP_PREFIX + path] = {"get": {"operationId": op, "summary": what, "parameters": params,
                                              "responses": {"200": {"description": what, "content": {kind: {}}},
                                                            **_failures(HTTP_ERRORS)}}}
     return {"openapi": "3.1.0",
-            "info": {"title": "Nova", "version": str(API),
-                     "description": "Cameras, events, samples, stills and clips of the cameras Nova runs. The "
+            "info": {"title": "Sara", "version": str(API),
+                     "description": "Cameras, events, samples, stills and clips of the cameras Sara runs. The "
                                     f"manual: GET {HTTP_PREFIX}/manual."},
             "security": [{"bearer": []}],
             "paths": paths,
@@ -1939,7 +1939,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                               'false, "events_since": null, "overlay": null}\n'},
  'clip gate --from -60s --as keys --json': {'exit': 0,
                                             'stdout': '{"ok": true, "camera": "gate", "path": '
-                                                      '"/home/me/.cache/nova/clips/gate-20261212-080000-000-keys.mp4", '
+                                                      '"/home/me/.cache/sara/clips/gate-20261212-080000-000-keys.mp4", '
                                                       '"source": "memory", "bytes": 25717, "as": "keys", "from": '
                                                       '{"t": 1797062338.04, "time": "2026-12-12 07:58:58.0"}, '
                                                       '"to": {"t": 1797062399.94, "time": "2026-12-12 '
@@ -1950,7 +1950,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                       'sound"], "hint": null}\n'},
  'clip gate --from 1797041600.04 --to 1797041605.94 --json': {'exit': 0,
                                                               'stdout': '{"ok": true, "camera": "gate", "path": '
-                                                                        '"/home/me/.cache/nova/clips/gate-20261212-080000-000-copy.mp4", '
+                                                                        '"/home/me/.cache/sara/clips/gate-20261212-080000-000-copy.mp4", '
                                                                         '"source": "files", "bytes": 13356, "as": '
                                                                         '"copy", "from": {"t": 1797041600.04, '
                                                                         '"time": "2026-12-12 02:13:20.0"}, "to": '
@@ -2001,7 +2001,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                            '1781481600.0, "time": "2026-06-15 00:00:00.0"}, "to": {"t": '
                                            '1789257600.0, "time": "2026-09-13 00:00:00.0"}, "bytes": 171000000000, '
                                            '"files": 90}, "event_files_deleted": null, "refused": null, "hint": '
-                                           '"nova keep drive --days 90 --yes", "notes": []}\n'},
+                                           '"sara keep drive --days 90 --yes", "notes": []}\n'},
  'keep drive --days 90 --yes': {'exit': 0,
                                 'stdout': 'drive  keeps 90 days (set now): deleted recordings 2026-06-15 00:00 to '
                                           '2026-09-13 00:00 (90 files, 159.3 GB)  recordings 2026-09-13 00:00 to '
@@ -2015,7 +2015,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                  '[]}\n'},
  'look gate --from -60s --tiles 4 --width 640 --json': {'exit': 0,
                                                         'stdout': '{"ok": true, "camera": "gate", "path": '
-                                                                  '"/run/user/1000/nova/look/gate-20261212-080000-000.jpg", '
+                                                                  '"/run/user/1000/sara/look/gate-20261212-080000-000.jpg", '
                                                                   '"source": "memory", "bytes": 13870, "width": '
                                                                   '640, "height": 360, "stills": [{"t": '
                                                                   '1797062340.04, "time": "2026-12-12 '
@@ -2029,14 +2029,14 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                   '"notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
-                                '"/run/user/1000/nova/look/gate-20261212-080000-000.jpg", "source": "memory", '
+                                '"/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", '
                                 '"bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, '
                                 '"time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, '
                                 '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, '
                                 '"ms": 10, "notes": []}\n'},
  'look porch --json': {'exit': 1,
                        'stdout': '{"ok": false, "camera": "porch", "error": "not_running", "message": "porch is '
-                                 'not running (its owner starts it).", "hint": "nova cameras"}\n'},
+                                 'not running (its owner starts it).", "hint": "sara cameras"}\n'},
  'note gate --kind animal --by assistant --from 1797041600.04 --to 1797041605.94 --region 0.06,0.64,0.8,0.17 --text "fox, going to the back yard"': {'exit': 0,
                                                                                                                                                      'stdout': 'written: '
                                                                                                                                                                'gate  '
@@ -2101,7 +2101,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                    '"not_recorded", "message": "yard writes no '
                                                                    'event files, and a note goes into them: its '
                                                                    'owner turns them on with --events in its '
-                                                                   'opts.", "hint": "nova cameras"}\n'},
+                                                                   'opts.", "hint": "sara cameras"}\n'},
  'samples gate --from 02:13:18 --to 02:13:24 --json': {'exit': 0,
                                                        'stdout': '{"ok": true, "camera": "gate", "from": {"t": '
                                                                  '1797041598.0, "time": "2026-12-12 02:13:18.0"}, '
@@ -2160,22 +2160,22 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
 
 
 def example_output(cmd, args):
-    """The stored output of `nova CMD ARGS` ({"stdout", "exit"}), or of an example over HTTP, cmd "GET" and args
+    """The stored output of `sara CMD ARGS` ({"stdout", "exit"}), or of an example over HTTP, cmd "GET" and args
     its path ({"stdout": the body, "status", "type": its Content-Type})."""
     return EXAMPLES.get(f"{cmd} {args}".strip())
 
 
-# ---------------------------------------------------------------------- `nova api`
+# ---------------------------------------------------------------------- `sara api`
 
 def main(tokens):
-    """`nova api [PAGE] [--all | --json | --openapi]`."""
-    tokens = [t for t in tokens if t not in ("-h", "--help")]          # (`nova api --help`: the core, as `nova api`)
+    """`sara api [PAGE] [--all | --json | --openapi]`."""
+    tokens = [t for t in tokens if t not in ("-h", "--help")]          # (`sara api --help`: the core, as `sara api`)
     flags = [t for t in tokens if t in ("--all", "--json", "--openapi")]
     rest = [t for t in tokens if t not in flags]
     if len(flags) > 1 or len(rest) > 1 or any(t.startswith("-") for t in rest) or rest and flags[:1] in (
             ["--all"], ["--openapi"]):
-        print(json.dumps(failure("bad_parameter", f"nova api takes a page ({', '.join(PAGES)}) or one of --all, "
-                                                  f"--json, --openapi; not {' '.join(tokens)!r}.", hint="nova api")))
+        print(json.dumps(failure("bad_parameter", f"sara api takes a page ({', '.join(PAGES)}) or one of --all, "
+                                                  f"--json, --openapi; not {' '.join(tokens)!r}.", hint="sara api")))
         return 2
     if rest and rest[0] not in PAGES:
         reply = no_page(rest[0])
@@ -2192,8 +2192,8 @@ def main(tokens):
 
 
 def no_page(name):
-    """The reply to a page the manual does not have (`nova api NAME`, GET /v1/manual/NAME)."""
+    """The reply to a page the manual does not have (`sara api NAME`, GET /v1/manual/NAME)."""
     import difflib
     near = difflib.get_close_matches(str(name).lower(), PAGES, 1, 0.6)
     return failure("not_found", f"The manual has no page {str(name)[:40]!r}; its pages are {', '.join(PAGES)}.",
-                   hint=f"nova api {near[0]}" if near else "nova api")
+                   hint=f"sara api {near[0]}" if near else "sara api")

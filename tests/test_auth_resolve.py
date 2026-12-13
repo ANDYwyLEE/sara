@@ -292,7 +292,7 @@ def reolink_device(device, rtsp_port=554, rtsp_enable=1, channels=1, rtsp_url=Tr
 
 def test_reolink_url_from_the_device(device, cache_file, caplog):
     import logsync
-    mask = logsync.CredentialMaskFilter()                          # Nova's handlers mask every record, urllib3's too
+    mask = logsync.CredentialMaskFilter()                          # Sara's handlers mask every record, urllib3's too
     caplog.handler.addFilter(mask)
     d = reolink_device(device, rtsp_port=8554)
     uri = f"reolink://admin:p%40ss@127.0.0.1:{d.port}"

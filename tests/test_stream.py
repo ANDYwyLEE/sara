@@ -1,4 +1,4 @@
-"""relay.py and `nova stream`: a camera's packets, live, as a Matroska stream for a program with its own decoder;
+"""relay.py and `sara stream`: a camera's packets, live, as a Matroska stream for a program with its own decoder;
 the camera's own work never waits for a reader."""
 import io
 import json
@@ -456,8 +456,8 @@ def test_the_end_of_a_camera_s_process_ends_the_stream_with_stopped():
     assert list(relay.read_pieces(f)) == [("D", b"abc")]
 
 
-def test_nova_stream_reads_a_running_camera_over_its_control_channel(tmp_path, monkeypatch):
-    """nova.py --headless --recent, asked over its control channel as `nova stream` asks; ffprobe (FFmpeg's
+def test_sara_stream_reads_a_running_camera_over_its_control_channel(tmp_path, monkeypatch):
+    """sara.py --headless --recent, asked over its control channel as `sara stream` asks; ffprobe (FFmpeg's
     own program, where it is installed) reads what comes; the camera's stop ends the stream with `stopped`."""
     import shutil
     import signal
@@ -470,7 +470,7 @@ def test_nova_stream_reads_a_running_camera_over_its_control_channel(tmp_path, m
     address = cams.control_address("streamed")
     src = camera(tmp_path, n=256)              # (the file plays again and again: 256 = 4 x 64, see which())
     log = tmp_path / "out.log"
-    cmd = [sys.executable, "-u", os.path.join(root, "nova.py"), "--headless", "--recent", "30s", "-i", src,
+    cmd = [sys.executable, "-u", os.path.join(root, "sara.py"), "--headless", "--recent", "30s", "-i", src,
            "-n", "streamed", "--snapshot-dir", str(tmp_path / "snap"), "--control", address, "-l", "INFO"]
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=root)
     with open(log, "w", encoding="utf-8") as f:
@@ -538,20 +538,20 @@ def which_t(r, t):
 
 # ---------------------------------------------------------------- the manual's program
 
-FAKE_NOVA = '''#!{python}
-"""`nova` for the manual's program: the real launcher (cams.main) against the made-up cameras of api_world, in a
-process of its own as `nova stream` is.  Its streams end with the reasons the test gives, one per call."""
+FAKE_SARA = '''#!{python}
+"""`sara` for the manual's program: the real launcher (cams.main) against the made-up cameras of api_world, in a
+process of its own as `sara stream` is.  Its streams end with the reasons the test gives, one per call."""
 import json, os, sys
 sys.path[:0] = [{root!r}, {tests!r}]
 import api_world, cams, relay
-here = os.environ["FAKE_NOVA_DIR"]
+here = os.environ["FAKE_SARA_DIR"]
 calls = os.path.join(here, "calls")
 n = len(open(calls).read().splitlines()) if os.path.exists(calls) else 0
-ends = json.loads(os.environ.get("FAKE_NOVA_ENDS") or "[]")
+ends = json.loads(os.environ.get("FAKE_SARA_ENDS") or "[]")
 reason = ends[n] if n < len(ends) else "stopped"
 os.makedirs(os.path.join(here, f"world{{n}}"))
 w = api_world.World(os.path.join(here, f"world{{n}}"))
-w.stop_streams = not os.environ.get("FAKE_NOVA_OPEN")       # (open: the camera goes on sending nothing new)
+w.stop_streams = not os.environ.get("FAKE_SARA_OPEN")       # (open: the camera goes on sending nothing new)
 if reason == "not_running":
     w.pids.pop("gate")
 end_all = relay.Relay.end_all
@@ -567,23 +567,23 @@ sys.exit(code)
 '''
 
 
-def fake_nova(tmp_path):
-    """A `nova` of the made-up cameras (FAKE_NOVA) in tmp_path/bin -> its path."""
+def fake_sara(tmp_path):
+    """A `sara` of the made-up cameras (FAKE_SARA) in tmp_path/bin -> its path."""
     import stat
     import sys
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     bin_ = tmp_path / "bin"
     bin_.mkdir()
-    fake = bin_ / "nova"
-    fake.write_text(FAKE_NOVA.format(python=sys.executable, root=root, tests=os.path.join(root, "tests")))
+    fake = bin_ / "sara"
+    fake.write_text(FAKE_SARA.format(python=sys.executable, root=root, tests=os.path.join(root, "tests")))
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     return fake
 
 
 @pytest.mark.parametrize("as_json", [True, False])
 @pytest.mark.parametrize("how", ["SIGINT", "SIGTERM", "close"])
-def test_nova_stream_ended_by_its_reader_ends_quietly_with_its_last_line(tmp_path, how, as_json):
-    """A client stops its reader with SIGINT or SIGTERM, or closes the pipe: nova stream ends after a whole
+def test_sara_stream_ended_by_its_reader_ends_quietly_with_its_last_line(tmp_path, how, as_json):
+    """A client stops its reader with SIGINT or SIGTERM, or closes the pipe: sara stream ends after a whole
     picture, its last line says `closed`, nothing else is on standard error (no traceback, no "Broken pipe"), exit
     0, and the video read up to then decodes to its end.  A closed pipe is noticed while the camera sends nothing
     (it would hold one of the camera's streams).  (The first client met a traceback for SIGINT and no last line
@@ -591,9 +591,9 @@ def test_nova_stream_ended_by_its_reader_ends_quietly_with_its_last_line(tmp_pat
     import signal
     import subprocess
     if os.name == "nt":
-        pytest.skip("nova stream is not on Windows yet")
-    env = dict(os.environ, FAKE_NOVA_DIR=str(tmp_path), FAKE_NOVA_OPEN="1", QT_QPA_PLATFORM="offscreen")
-    p = subprocess.Popen([str(fake_nova(tmp_path)), "stream", "gate"] + ["--json"] * as_json, env=env,
+        pytest.skip("sara stream is not on Windows yet")
+    env = dict(os.environ, FAKE_SARA_DIR=str(tmp_path), FAKE_SARA_OPEN="1", QT_QPA_PLATFORM="offscreen")
+    p = subprocess.Popen([str(fake_sara(tmp_path)), "stream", "gate"] + ["--json"] * as_json, env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         first = p.stderr.readline().decode()
@@ -623,17 +623,17 @@ def test_nova_stream_ended_by_its_reader_ends_quietly_with_its_last_line(tmp_pat
 
 
 @pytest.mark.parametrize("gap", [0, 0.001, 0.05])
-def test_a_second_signal_while_nova_stream_ends_changes_nothing(tmp_path, gap):
-    """Ctrl-C in a terminal reaches a reader and its `nova stream` at once, and a reader that ends its stream with
+def test_a_second_signal_while_sara_stream_ends_changes_nothing(tmp_path, gap):
+    """Ctrl-C in a terminal reaches a reader and its `sara stream` at once, and a reader that ends its stream with
     SIGTERM sends a second signal: the first ends it, quietly, with its last line and exit 0.  (The example
     detector met a traceback and exit 1 when the second came while the first was being handled, and death by
     SIGTERM when it came after, 2026-12-12.)"""
     import signal
     import subprocess
     if os.name == "nt":
-        pytest.skip("nova stream is not on Windows yet")
-    env = dict(os.environ, FAKE_NOVA_DIR=str(tmp_path), FAKE_NOVA_OPEN="1", QT_QPA_PLATFORM="offscreen")
-    p = subprocess.Popen([str(fake_nova(tmp_path)), "stream", "gate", "--json"], env=env,
+        pytest.skip("sara stream is not on Windows yet")
+    env = dict(os.environ, FAKE_SARA_DIR=str(tmp_path), FAKE_SARA_OPEN="1", QT_QPA_PLATFORM="offscreen")
+    p = subprocess.Popen([str(fake_sara(tmp_path)), "stream", "gate", "--json"], env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         first = p.stderr.readline().decode()
@@ -659,12 +659,12 @@ def test_the_manual_s_program_for_reading_a_stream_runs_as_it_is_written(tmp_pat
     after `fell_behind`, again after `changed`, and it gives up where the camera is not running."""
     import re
     if os.name == "nt":
-        pytest.skip("nova stream is not on Windows yet")
+        pytest.skip("sara stream is not on Windows yet")
     code = re.search(r"```python\n(.*?)```", api.STREAM_TEXT, re.S).group(1)
-    fake = fake_nova(tmp_path)
+    fake = fake_sara(tmp_path)
     monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_NOVA_DIR", str(tmp_path))
-    monkeypatch.setenv("FAKE_NOVA_ENDS", json.dumps(["fell_behind", "changed", "not_running"]))
+    monkeypatch.setenv("FAKE_SARA_DIR", str(tmp_path))
+    monkeypatch.setenv("FAKE_SARA_ENDS", json.dumps(["fell_behind", "changed", "not_running"]))
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     ns = {"__name__": "__manual__"}
     exec(compile(code, "the manual's program", "exec"), ns)

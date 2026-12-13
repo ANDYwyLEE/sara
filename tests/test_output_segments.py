@@ -110,7 +110,7 @@ def test_an_outage_ends_the_segment_at_its_last_frame(app, tz, tmp_path, monkeyp
     t0 = at(2026, 10, 14, 10, 20)
     i = feed(r, clock, [t0 + k / FPS for k in range(30 * FPS)])                   # 10:20:00 .. 10:20:30
     i = feed(r, clock, [at(2026, 10, 14, 12, 40) + k / FPS for k in range(FPS)], i)   # back 2 h 20 min later
-    clock.t = at(2026, 10, 14, 12, 45)                         # and gone again when Nova stops 5 min later
+    clock.t = at(2026, 10, 14, 12, 45)                         # and gone again when Sara stops 5 min later
     r._close_writer()
     assert segments(tmp_path / "videos" / "cam") == ["20261014_1020_1020.mp4", "20261014_1240_1240.mp4"]
 
@@ -146,6 +146,6 @@ def test_the_minimum_interval_can_be_lowered_for_tests(monkeypatch, app, tmp_pat
     r = make_recorder(tmp_path, monkeypatch)
     r.set_interval(4)
     assert r.interval_s == 60
-    monkeypatch.setenv("NOVA_MIN_RECORD_INTERVAL", "1")
+    monkeypatch.setenv("SARA_MIN_RECORD_INTERVAL", "1")
     r.set_interval(4)
     assert r.interval_s == 4

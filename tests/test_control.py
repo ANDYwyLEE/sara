@@ -54,7 +54,7 @@ def app():
 @pytest.fixture
 def address(tmp_path, monkeypatch):
     if os.name == "nt":
-        return f"nova-test-{uuid.uuid4().hex[:8]}"
+        return f"sara-test-{uuid.uuid4().hex[:8]}"
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     return cams.control_address("cam1")
 
@@ -108,7 +108,7 @@ def test_status_line_and_no_server(address):
 
 def test_status_carries_what_runs_in_place_of_what_was_asked_for(app, address):
     """--accel that is not in use and an encoder that is not the one named: under the camera in
-    `nova status`, whatever its -l (the log's lines about them are warnings)."""
+    `sara status`, whatever its -l (the log's lines about them are warnings)."""
     class Core2(Core):
         vid_worker = type("W", (), {"last_frame_time": 0.0, "accel_note": lambda self:
                                     "--accel v4l2m2m is not in use (h264_v4l2m2m has not answered for 5 s): decoded on the CPU"})()
@@ -144,10 +144,10 @@ def test_second_instance_does_not_steal_the_channel(app, address):
 def test_drop_of_a_socket_already_deleted(app):
     """On Windows a pipe connection still open at exit is destroyed with the server, and its destructor
     emits disconnected: _drop then met a deleted QLocalSocket and logged an uncaught RuntimeError after
-    "Nova exited gracefully" (seen in every window's log on a Windows runner)."""
+    "Sara exited gracefully" (seen in every window's log on a Windows runner)."""
     import shiboken6
     from PySide6.QtNetwork import QLocalSocket
-    srv = ControlServer("nova-test-unused", "cam1", Core(), None, lambda: None)
+    srv = ControlServer("sara-test-unused", "cam1", Core(), None, lambda: None)
     s = QLocalSocket()
     srv._buffers[s] = b""
     shiboken6.delete(s)
@@ -162,16 +162,16 @@ def test_a_runtime_directory_of_another_user_does_not_end_the_camera(app, tmp_pa
     import logging
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "not-there"))
     a = cams.control_address("cam1")                      # the launcher looks elsewhere ...
-    assert not a.startswith(str(tmp_path)) and f"nova-{os.getuid()}" in a
+    assert not a.startswith(str(tmp_path)) and f"sara-{os.getuid()}" in a
     blocker = tmp_path / "file"
     blocker.write_text("")                                # ... and a camera that cannot make the directory runs on
-    s = ControlServer(str(blocker / "nova" / "cam1.sock"), "cam1", Core(), View(), lambda: None)
+    s = ControlServer(str(blocker / "sara" / "cam1.sock"), "cam1", Core(), View(), lambda: None)
     with caplog.at_level(logging.WARNING):
         assert s.listen() is False
     assert "no control channel" in caplog.text
 
 
-# ---------------------------------------------------------------- nova look
+# ---------------------------------------------------------------- sara look
 
 def kept(tmp_path, seconds=60.0):
     """A camera's memory with a second of pictures in it (recent.py)."""
@@ -224,8 +224,8 @@ def test_a_camera_without_that_memory_says_so(app, address, tmp_path):
     class Core2(Core):
         vid_worker = type("W", (), {"last_frame_time": 0.0, "recent": kept(tmp_path, seconds=0.0)})()
     st = ControlServer(address, "cam1", Core2(), None, lambda: None).status()
-    assert st["recent_seconds"] == 0 and st["held"]["bytes"] > 0                   # `nova cameras` says what it holds
-    assert "in memory" not in cams.live_state(dict(st, ok=True))                  # no --recent: not in `nova status`
+    assert st["recent_seconds"] == 0 and st["held"]["bytes"] > 0                   # `sara cameras` says what it holds
+    assert "in memory" not in cams.live_state(dict(st, ok=True))                  # no --recent: not in `sara status`
 
 
 def test_whoever_asked_and_left_gets_no_reply(app, address):
@@ -233,7 +233,7 @@ def test_whoever_asked_and_left_gets_no_reply(app, address):
     srv._reply(object(), {"ok": True})                      # a connection that is no longer on record: nothing is written
 
 
-# ---------------------------------------------------------------- nova events, nova samples
+# ---------------------------------------------------------------- sara events, sara samples
 
 def test_events_and_samples_are_answered_from_the_camera_s_memory(app, address):
     from activity import Activity, Rule

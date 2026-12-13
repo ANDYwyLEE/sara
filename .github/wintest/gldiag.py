@@ -1,6 +1,6 @@
-"""Which OpenGL a Nova window gets on this Windows machine, as Qt sees it and as PyOpenGL sees it.
+"""Which OpenGL a Sara window gets on this Windows machine, as Qt sees it and as PyOpenGL sees it.
 
-Nova's --opengl draws through PyOpenGL, which calls the system opengl32.dll. Without a GPU driver
+Sara's --opengl draws through PyOpenGL, which calls the system opengl32.dll. Without a GPU driver
 Qt may fall back to its software opengl32sw.dll (Mesa llvmpipe); PyOpenGL then talks to a DLL that
 has no current context. Prints one block per QT_OPENGL setting given on the command line.
 

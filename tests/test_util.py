@@ -61,17 +61,17 @@ def test_display_url_drops_credentials():
     assert display_url("0") == "camera 0"
 
 
-def test_window_platform_is_novas_choice_on_a_wayland_session(monkeypatch):
-    """startxfce4 --wayland exports QT_QPA_PLATFORM=wayland for every application: Nova's windows opened native
+def test_window_platform_is_saras_choice_on_a_wayland_session(monkeypatch):
+    """startxfce4 --wayland exports QT_QPA_PLATFORM=wayland for every application: Sara's windows opened native
     and labwc stacked them top left. On a Wayland session with XWayland the platform is XWayland unless
-    NOVA_QT_PLATFORM (cameras.ini [env] QT_QPA_PLATFORM, through the launcher) asks for another."""
+    SARA_QT_PLATFORM (cameras.ini [env] QT_QPA_PLATFORM, through the launcher) asks for another."""
     import util
     monkeypatch.setattr(util, "LINUX", True)
     wl = {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}
     assert util.window_platform(wl)[0] == "xcb"
     p, note = util.window_platform(dict(wl, QT_QPA_PLATFORM="wayland"))
     assert p == "xcb" and "QT_QPA_PLATFORM=wayland is for other applications" in note
-    assert util.window_platform(dict(wl, QT_QPA_PLATFORM="wayland", NOVA_QT_PLATFORM="wayland"))[0] == "wayland"
+    assert util.window_platform(dict(wl, QT_QPA_PLATFORM="wayland", SARA_QT_PLATFORM="wayland"))[0] == "wayland"
     assert util.window_platform({"WAYLAND_DISPLAY": "wayland-0", "QT_QPA_PLATFORM": "wayland"}) == (None, None)  # no XWayland
     assert util.window_platform({"DISPLAY": ":0", "QT_QPA_PLATFORM": "wayland"}) == (None, None)       # X11 session
     monkeypatch.setattr(util, "LINUX", False)
@@ -79,7 +79,7 @@ def test_window_platform_is_novas_choice_on_a_wayland_session(monkeypatch):
 
 
 def test_utf8_stdio_into_a_file_or_pipe():
-    """Windows writes a redirected stdout in the ANSI code page (cp1252, cp949): under `nova start`, whose
+    """Windows writes a redirected stdout in the ANSI code page (cp1252, cp949): under `sara start`, whose
     stdout is logs/ID.log, every log line with an emoji was lost behind a "--- Logging error ---"
     traceback. PYTHONIOENCODING=cp1252 stands in for that code page on every platform."""
     import os
@@ -236,7 +236,7 @@ def test_windows_lists_its_gpus():
 
 def test_an_accel_of_a_maker_whose_gpu_the_pc_has_not(monkeypatch):
     """The same PC, the Radeon alone, `--accel cuda` in its cameras.ini: nothing knew a Windows PC's GPUs,
-    so the camera tried, failed and tried again every few minutes, and nova doctor said `✓ --accel cuda has
+    so the camera tried, failed and tried again every few minutes, and sara doctor said `✓ --accel cuda has
     a decoder in this FFmpeg build`."""
     radeon = [("AMD", "1002:1638", "amdwddmg")]
     assert util.accel_obstacle("amf", radeon) is None
@@ -260,7 +260,7 @@ def test_an_nvidia_card_no_kernel_driver_has(monkeypatch):
     bare = [("Intel", "8086:a780", "i915"), ("NVIDIA", "10de:2684", "no driver")]
     said = util.nvidia_driver_missing(bare)
     assert said.startswith("the NVIDIA card has no kernel driver: NVIDIA's driver is not installed, or its module is not loaded")
-    assert "nova doctor" in said and len(said) <= 140           # the lines that carry it cut there
+    assert "sara doctor" in said and len(said) <= 140           # the lines that carry it cut there
     assert util.nvidia_driver_missing([("NVIDIA", "10de:2684", "nvidia")]) is None
     assert util.nvidia_driver_missing(bare + [("NVIDIA", "10de:2684", "nvidia")]) is None       # one card has it
     assert util.nvidia_driver_missing([("NVIDIA", "10de:0a64", "nouveau")]) is None             # accel_obstacle's
@@ -322,7 +322,7 @@ CORE_FLAGS = "processor\t: 0\nflags\t\t: fpu sse sse2 pni ssse3 cx16 sse4_1 sse4
 @pytest.mark.skipif(not (util.LINUX and __import__("platform").machine() in ("x86_64", "AMD64")), reason="x86 Linux reads /proc/cpuinfo")
 def test_wheels_built_for_a_newer_cpu_are_found_without_importing_them(tmp_path):
     """On a CPU without SSE4.2, PySide6 from 6.10 on and numpy from 2.4 on end the process at import
-    (seen on an Atom D525): `python nova.py --help`, `nova doctor` and `nova start` all died without a word."""
+    (seen on an Atom D525): `python sara.py --help`, `sara doctor` and `sara start` all died without a word."""
     atom, core = tmp_path / "atom", tmp_path / "core"
     atom.write_text(ATOM_FLAGS)
     core.write_text(CORE_FLAGS)
@@ -385,20 +385,20 @@ def test_smart_app_control_is_read_from_the_registry():
 
 
 def test_a_camera_whose_qt_windows_refused_says_so_in_one_line(tmp_path):
-    """`nova start` showed the last lines of the camera's log: a traceback ending in the policy sentence."""
+    """`sara start` showed the last lines of the camera's log: a traceback ending in the policy sentence."""
     import subprocess
     import sys
     fake = tmp_path / "PySide6"
     fake.mkdir()
     (fake / "__init__.py").write_text("")
     (fake / "QtCore.py").write_text(f"raise ImportError({POLICY!r})\n")
-    nova = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "nova.py")
-    r = subprocess.run([sys.executable, nova, "-i", "rtsp://192.0.2.1/x"], capture_output=True, text=True, timeout=60,
+    sara = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sara.py")
+    r = subprocess.run([sys.executable, sara, "-i", "rtsp://192.0.2.1/x"], capture_output=True, text=True, timeout=60,
                        env=dict(os.environ, PYTHONPATH=str(tmp_path)))
     assert r.returncode == 1 and "Traceback" not in r.stderr, r.stderr
-    assert r.stderr.startswith("nova: DLL load failed while importing QtCore") and "docs/install.md, Option A" in r.stderr
+    assert r.stderr.startswith("sara: DLL load failed while importing QtCore") and "docs/install.md, Option A" in r.stderr
     (fake / "QtCore.py").write_text("raise ImportError('libEGL.so.1: cannot open shared object file')\n")
-    r = subprocess.run([sys.executable, nova, "-i", "rtsp://192.0.2.1/x"], capture_output=True, text=True, timeout=60,
+    r = subprocess.run([sys.executable, sara, "-i", "rtsp://192.0.2.1/x"], capture_output=True, text=True, timeout=60,
                        env=dict(os.environ, PYTHONPATH=str(tmp_path)))
     assert r.returncode == 1 and "Traceback" in r.stderr and "libEGL.so.1" in r.stderr      # anything else: as it was
 

@@ -1,5 +1,5 @@
 # control.py
-"""A camera's control channel: `nova stop`, `nova status` and `nova layout apply` talk to the running
+"""A camera's control channel: `sara stop`, `sara status` and `sara layout apply` talk to the running
 camera through it instead of signals, which also works on Windows, where Ctrl-Break only reaches
 processes on the caller's console.
 
@@ -15,7 +15,7 @@ a named pipe, both accessible to this user only. One JSON line in, one JSON line
    "speed": N}       -> a clip of what the camera holds in memory written to FILE (clip.py), on a thread of its
                         own like a still; one at a time per camera, a second is refused at once
   {"cmd": "events", "from": T, "to": T, "kinds": [...]}  -> {"ok": true, "events": [...]}: the records of the last
-                        hour in memory (activity.py); `nova events` reads the files where the camera has --events
+                        hour in memory (activity.py); `sara events` reads the files where the camera has --events
   {"cmd": "samples", "from": T, "to": T}  -> {"ok": true, "samples": [...]}: one record a second, as above
   {"cmd": "stream", "from": T}  -> the reply line, then the camera's video as it comes until the caller leaves
                         (relay.py): the first request that does not end.  Its connection is written by a thread
@@ -71,13 +71,13 @@ class ControlServer(QObject):
         probe.connectToServer(self.address)
         if probe.waitForConnected(300):
             probe.abort()
-            logging.warning(f"[Control] another Nova already runs camera {self.camera_id!r}; "
+            logging.warning(f"[Control] another Sara already runs camera {self.camera_id!r}; "
                             f"this one has no control channel")
             return False
         if os.path.isabs(self.address):
             try:
                 os.makedirs(os.path.dirname(self.address), mode=0o700, exist_ok=True)
-            except OSError as e:                         # the camera runs; `nova stop` falls back to a signal
+            except OSError as e:                         # the camera runs; `sara stop` falls back to a signal
                 logging.warning(f"[Control] no control channel: cannot make {os.path.dirname(self.address)} ({e})")
                 return False
         QLocalServer.removeServer(self.address)          # a socket left by a crashed run
@@ -215,7 +215,7 @@ class ControlServer(QObject):
             if _recent(self.core) is None:
                 return {"ok": False, "error": "no_pictures",
                         "message": "this camera keeps no pictures in memory (its log says why)"}
-            return {"ok": False, "error": "failed", "message": "nova stream is not available on this system yet "
+            return {"ok": False, "error": "failed", "message": "sara stream is not available on this system yet "
                                                                "(the camera's control channel is a named pipe)"}
         if cmd in ("events", "samples"):
             act = _activity(self.core)
@@ -251,10 +251,10 @@ class ControlServer(QObject):
         st["notes"] = self._notes()
         rec = getattr(core, "recorder", None)
         if rec is not None and hasattr(rec, "_folder"):
-            st["recordings"] = os.path.abspath(rec._folder())   # where its recordings are (nova look, nova clip)
+            st["recordings"] = os.path.abspath(rec._folder())   # where its recordings are (sara look, sara clip)
         recent = _recent(core)
         if recent is not None:
-            st["held"] = recent.held()                   # what `nova look` and `nova clip` can go back to
+            st["held"] = recent.held()                   # what `sara look` and `sara clip` can go back to
             st["recent_seconds"] = recent.seconds        # (--recent; 0: since the last key picture)
             st["video_codec"] = recent.codec
         act = _activity(core)
@@ -263,7 +263,7 @@ class ControlServer(QObject):
             st["fps"] = act.fps()
         keeper = getattr(core, "keeper", None)
         if keeper is not None:
-            st["keep"] = keeper.state()                  # its `nova keep` rule, enforced by this process (keep.py)
+            st["keep"] = keeper.state()                  # its `sara keep` rule, enforced by this process (keep.py)
         kp = getattr(getattr(core, "vid_worker", None), "key_pictures", None)
         if kp is not None:
             st["key_pictures"] = kp.counts()             # motion by pictures: compared, skipped, its thread's time
@@ -275,7 +275,7 @@ class ControlServer(QObject):
 
     def _notes(self):
         """What runs in place of what was asked for: --accel that is not in use, an encoder that is not the
-        one named.  Each is a line under the camera in `nova status`, whatever the camera's -l is."""
+        one named.  Each is a line under the camera in `sara status`, whatever the camera's -l is."""
         core, out = self.core, []
         for what, obj, name in (("", getattr(core, "vid_worker", None), "accel_note"),
                                 ("recording with ", getattr(core, "recorder", None), "encoder_note"),

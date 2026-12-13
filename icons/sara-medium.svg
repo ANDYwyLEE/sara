@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <title>Nova</title>
-  <!-- nova.svg for 32 and 48 px: the same three windows, larger on the tile and with heavier lines,
+  <title>Sara</title>
+  <!-- sara.svg for 32 and 48 px: the same three windows, larger on the tile and with heavier lines,
        so that a line is about two pixels wide there. -->
   <rect width="512" height="512" rx="114" fill="#15171C"/>
   <g transform="translate(32 31.6) scale(0.88)" fill="none" stroke-linejoin="round">

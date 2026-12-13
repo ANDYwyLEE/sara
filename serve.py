@@ -1,4 +1,4 @@
-"""`nova serve`: the commands of api.py (`cameras`, `events`, `samples`, `look`, `clip`, `stream`, `note`, `keep`)
+"""`sara serve`: the commands of api.py (`cameras`, `events`, `samples`, `look`, `clip`, `stream`, `note`, `keep`)
 over HTTP, for an agent or a program on another machine.  The standard library alone (http.server), one thread per request: a clip that takes
 seconds holds its own thread, the other requests and the cameras go on.
 
@@ -41,9 +41,9 @@ import api
 import cams
 from util import printable
 
-TOKEN_FILE = "serve-token"      # in Nova's configuration folder (config_dir)
+TOKEN_FILE = "serve-token"      # in Sara's configuration folder (config_dir)
 READ_S = 30.0                   # a connection that sends no whole request in this time is closed
-FILES_KEPT = 4096               # names of handed-out files remembered (Nova removes the files: stills after an
+FILES_KEPT = 4096               # names of handed-out files remembered (Sara removes the files: stills after an
                                 # hour, clips after a day); the oldest name is forgotten beyond this
 TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".mp4": "video/mp4", ".mkv": "video/x-matroska",
          ".mov": "video/quicktime"}
@@ -53,25 +53,25 @@ FORM = "application/x-www-form-urlencoded"
 BODY_BYTES = 16384              # a POST's body at most: a note is 4000 bytes, which percent-encoding can triple
 
 USAGE = f"""\
-nova serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE] [--notes]
+sara serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE] [--notes]
 
-Answers nova cameras, events, samples, look, clip, stream, note and keep over HTTP for a program or an AI agent on another machine
+Answers sara cameras, events, samples, look, clip, stream, note and keep over HTTP for a program or an AI agent on another machine
 (GET {api.HTTP_PREFIX}/manual: the core of the manual; docs/agents.md is all of it). Runs in the foreground; Ctrl-C ends it.
 
   --bind ADDRESS   the address to listen on (default 127.0.0.1: this computer alone; 0.0.0.0 every network)
   --port PORT      default {api.HTTP_PORT}
   --cert FILE --key FILE   HTTPS with this certificate and its key (PEM); without them token and pictures cross
                    the network unencrypted
-  --notes          take notes too (POST .../note: nova note), which whoever has the token then writes into the
+  --notes          take notes too (POST .../note: sara note), which whoever has the token then writes into the
                    event files of the cameras that write them; without it the server only reads
 Every request needs the header "Authorization: Bearer TOKEN"; the token is made at the first start and kept in
-a file only you can read, whose path is printed at the start. Every hour it enforces the `nova keep` rules of the
-cameras that do not run (a running camera enforces its own); a rule itself is set with nova keep, not over HTTP.
+a file only you can read, whose path is printed at the start. Every hour it enforces the `sara keep` rules of the
+cameras that do not run (a running camera enforces its own); a rule itself is set with sara keep, not over HTTP.
 """
 
 
 def config_dir():
-    """Nova's configuration folder of this user (util.config_dir)."""
+    """Sara's configuration folder of this user (util.config_dir)."""
     from util import config_dir as folder
     return folder()
 
@@ -174,7 +174,7 @@ class Server(http.server.ThreadingHTTPServer):
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def version_string(self):
-        return "Nova"
+        return "Sara"
     protocol_version = "HTTP/1.0"           # one request a connection: a held request ends with its connection
     timeout = READ_S
 
@@ -208,12 +208,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.server.slots.release()
         except (Gone, ConnectionError, socket.timeout, ssl.SSLError):
             pass
-        except Exception as e:                                  # a fault of Nova: the caller is told, as a reply
+        except Exception as e:                                  # a fault of Sara: the caller is told, as a reply
             if self.server.log:
                 self.server.log(f"{self.client_address[0]}  {type(e).__name__}: {e}")
             if self._status is None:
                 with_suppressed(lambda: self.send_replies(None, [api.failure(
-                    "failed", f"nova serve: {type(e).__name__}: the server's log says more.")]))
+                    "failed", f"sara serve: {type(e).__name__}: the server's log says more.")]))
         finally:
             if self.server.log:
                 shown = self.path if self.command == "GET" else urlsplit(self.path).path    # (a note's words: not)
@@ -222,7 +222,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_other(self):
         self._status = None
-        self.send_replies(None, [api.failure("bad_parameter", f"nova serve answers GET (and POST for note), not "
+        self.send_replies(None, [api.failure("bad_parameter", f"sara serve answers GET (and POST for note), not "
                                                               f"{self.command}.", hint=f"GET {api.HTTP_PREFIX}/manual")])
 
     do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = do_other
@@ -282,7 +282,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if cmd == "note" and not self.server.notes:
                         return self.send_replies(cmd, [api.failure(
                             "forbidden", "This server takes no notes: its owner allows them by starting it with "
-                                         "`nova serve --notes`.", camera)])
+                                         "`sara serve --notes`.", camera)])
                     body = self.read_form()
                     if body is None:
                         return
@@ -310,12 +310,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except UnicodeDecodeError:
                 why = "a form in UTF-8"
         self.close_connection = True
-        self.send_replies(None, [api.failure("bad_parameter", f"nova serve takes {why}.",
+        self.send_replies(None, [api.failure("bad_parameter", f"sara serve takes {why}.",
                                              hint=f"GET {api.HTTP_PREFIX}/manual")])
         return None
 
     def not_found(self):
-        self.send_replies(None, [api.failure("not_found", f"nova serve has no {printable(urlsplit(self.path).path, 80)!r}"
+        self.send_replies(None, [api.failure("not_found", f"sara serve has no {printable(urlsplit(self.path).path, 80)!r}"
                                                           f"; the manual names every path.",
                                              hint=f"GET {api.HTTP_PREFIX}/manual")])
 
@@ -336,7 +336,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_replies(cmd, [self.for_http(cmd, bad)])
         if cmd == "keep" and sets_rule(values):
             return self.send_replies(cmd, [self.for_http(cmd, api.failure(
-                "forbidden", "A keep rule is set on the computer itself, where its owner runs `nova keep`: over HTTP "
+                "forbidden", "A keep rule is set on the computer itself, where its owner runs `sara keep`: over HTTP "
                              "keep only reads; `dry=1` says what the rule would delete.", None,
                 hint=dry_hint(values)))])
         if cmd == "stream":
@@ -367,17 +367,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         cams.DOOR.emit, cams.DOOR.sleep = emit, wait
         try:
             cams.answer(cmd, values, self.server.config, True)
-        except SystemExit:                      # cameras.ini cannot be read: its owner sees why with nova list
-            emit(cmd, api.failure("failed", "nova serve cannot read its cameras.ini now; its owner sees why with "
-                                            "`nova list`."))
+        except SystemExit:                      # cameras.ini cannot be read: its owner sees why with sara list
+            emit(cmd, api.failure("failed", "sara serve cannot read its cameras.ini now; its owner sees why with "
+                                            "`sara list`."))
         finally:
             cams.DOOR.emit = cams.DOOR.sleep = None
         if not follow:
             self.send_replies(cmd, lines)
 
     def run_stream(self, values):
-        """`nova stream` over HTTP: the video as the body, chunked (HTTP/1.1; close-delimited for an HTTP/1.0
-        caller), the first line in the header X-Nova-Reply and the last in the trailer X-Nova-End.  A failure
+        """`sara stream` over HTTP: the video as the body, chunked (HTTP/1.1; close-delimited for an HTTP/1.0
+        caller), the first line in the header X-Sara-Reply and the last in the trailer X-Sara-End.  A failure
         before it begins is the usual JSON reply."""
         chunked = self.request_version != "HTTP/1.0"
         state = {"started": False, "failure": None, "end": None}
@@ -393,11 +393,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header("Content-Type", "video/x-matroska")
                 self.send_header("Cache-Control", "no-store")
-                self.send_header("X-Nova-Reply", json.dumps(reply))
+                self.send_header("X-Sara-Reply", json.dumps(reply))
                 self.send_header("Connection", "close")
                 if chunked:
                     self.send_header("Transfer-Encoding", "chunked")
-                    self.send_header("Trailer", "X-Nova-End")
+                    self.send_header("Trailer", "X-Sara-End")
                 self.end_headers()
                 state["started"] = True
 
@@ -406,7 +406,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 try:
                     self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data) if chunked else data)
                 except OSError:
-                    raise BrokenPipeError from None     # the caller left: nova stream ends its stream
+                    raise BrokenPipeError from None     # the caller left: sara stream ends its stream
 
             def flush(_):
                 try:
@@ -424,15 +424,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:
                 cams.answer("stream", values, self.server.config, True)
             except SystemExit:
-                emit("stream", api.failure("failed", "nova serve cannot read its cameras.ini now; its owner sees why "
-                                                     "with `nova list`."))
+                emit("stream", api.failure("failed", "sara serve cannot read its cameras.ini now; its owner sees why "
+                                                     "with `sara list`."))
             finally:
                 cams.DOOR.emit = cams.DOOR.video = cams.DOOR.stopping = None
             if not state["started"]:
                 return self.send_replies("stream", [state["failure"] or api.failure("failed",
                                                                                     "the stream gave nothing.")])
             if chunked:
-                trailer = f"X-Nova-End: {json.dumps(state['end'])}\r\n" if state["end"] else ""
+                trailer = f"X-Sara-End: {json.dumps(state['end'])}\r\n" if state["end"] else ""
                 with_suppressed(lambda: (self.wfile.write(f"0\r\n{trailer}\r\n".encode()), self.wfile.flush()))
             self.close_connection = True
         finally:
@@ -442,7 +442,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     # ------------------------------------------------------------------ what goes back
     def send_replies(self, cmd, replies):
         status = api.http_status(replies)
-        extra = {"WWW-Authenticate": 'Bearer realm="nova"'} if status == 401 else {}
+        extra = {"WWW-Authenticate": 'Bearer realm="sara"'} if status == 401 else {}
         self.send_body(status, NDJSON, "".join(json.dumps(r) + "\n" for r in replies), extra)
 
     def send_body(self, status, kind, text, extra=None):
@@ -475,7 +475,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path is None:
             return self.send_replies(None, [api.failure(
                 "not_found", f"no file {printable(name, 80)!r} here: this server serves the files its replies named "
-                             f"(`url`), while Nova keeps them (stills an hour, clips a day).",
+                             f"(`url`), while Sara keeps them (stills an hour, clips a day).",
                 hint=f"GET {api.HTTP_PREFIX}/manual")])
         try:
             f = open(path, "rb")
@@ -501,7 +501,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def send_error(self, code, message=None, explain=None):
         """A request http.server cannot read (its line, its headers): a reply in the envelope, not an HTML page."""
         self._status = code
-        body = json.dumps(api.failure("bad_parameter", f"nova serve cannot read this request: {message or code}.",
+        body = json.dumps(api.failure("bad_parameter", f"sara serve cannot read this request: {message or code}.",
                                       hint=f"GET {api.HTTP_PREFIX}/manual")) + "\n"
         with_suppressed(lambda: (self.send_response_only(code), self.send_header("Content-Type", NDJSON),
                                  self.send_header("Connection", "close"), self.end_headers(),
@@ -524,7 +524,7 @@ def sets_rule(values):
 def dry_hint(values):
     """The `keep` request that only reads what the asked rule would delete (as a command line: for_http turns it
     into the request)."""
-    words = ["nova", "keep", *values.get("camera", [])]
+    words = ["sara", "keep", *values.get("camera", [])]
     for name in ("days", "gb"):
         if values.get(name) is not None:
             words += [api.flag_text(api.param("keep", name)), f"{values[name]:g}"]
@@ -540,7 +540,7 @@ class _Log:
 
 
 def keep_rules(server, config, every_s=None):
-    """The server's own part of `nova keep`: every hour the rules of the cameras that do not enforce theirs
+    """The server's own part of `sara keep`: every hour the rules of the cameras that do not enforce theirs
     themselves (cams.keep_unattended), on a thread of its own, until the server stops."""
     import keep
     every_s = keep.HOUR_S if every_s is None else every_s
@@ -582,7 +582,7 @@ def network_note(bind, tls):
 
 
 def main(tokens, config):
-    """`nova serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE]` -> exit code."""
+    """`sara serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE]` -> exit code."""
     opts = {"--bind": "127.0.0.1", "--port": str(api.HTTP_PORT), "--cert": None, "--key": None}
     notes = False
     tokens = list(tokens)
@@ -596,11 +596,11 @@ def main(tokens, config):
             continue
         name, eq, value = t.partition("=")
         if name not in opts:
-            print(f"nova serve: unknown option {t!r}\n\n{USAGE}", end="", file=sys.stderr)
+            print(f"sara serve: unknown option {t!r}\n\n{USAGE}", end="", file=sys.stderr)
             return 2
         if not eq:
             if not tokens:
-                print(f"nova serve: {name} needs a value", file=sys.stderr)
+                print(f"sara serve: {name} needs a value", file=sys.stderr)
                 return 2
             value = tokens.pop(0)
         opts[name] = value
@@ -609,10 +609,10 @@ def main(tokens, config):
         if not 0 <= port <= 65535:
             raise ValueError
     except ValueError:
-        print(f"nova serve: --port takes a number from 1 to 65535, not {opts['--port']!r}", file=sys.stderr)
+        print(f"sara serve: --port takes a number from 1 to 65535, not {opts['--port']!r}", file=sys.stderr)
         return 2
     if bool(opts["--cert"]) != bool(opts["--key"]):
-        print("nova serve: --cert and --key come together (the certificate and its private key, PEM)",
+        print("sara serve: --cert and --key come together (the certificate and its private key, PEM)",
               file=sys.stderr)
         return 2
     cams.load(config, quiet=True)               # cameras.ini missing or broken: said now, not at the first request
@@ -621,18 +621,18 @@ def main(tokens, config):
         try:
             tls = tls_context(opts["--cert"], opts["--key"])
         except (OSError, ssl.SSLError) as e:
-            print(f"nova serve: the certificate cannot be used: {e}", file=sys.stderr)
+            print(f"sara serve: the certificate cannot be used: {e}", file=sys.stderr)
             return 2
     token, path, made = load_token()
     bind = opts["--bind"]
     try:
         server = Server((bind, port), config, token, tls, log=log_line, notes=notes)
     except OSError as e:
-        print(f"nova serve: cannot listen on {bind} port {port}: {e.strerror or e}", file=sys.stderr)
+        print(f"sara serve: cannot listen on {bind} port {port}: {e.strerror or e}", file=sys.stderr)
         return 1
     host = f"[{bind}]" if ":" in bind else bind
     base = f"{'https' if tls else 'http'}://{host}:{server.server_address[1]}"
-    print(f"nova serve: {base}{api.HTTP_PREFIX}  (the cameras of {os.path.abspath(config)})", flush=True)
+    print(f"sara serve: {base}{api.HTTP_PREFIX}  (the cameras of {os.path.abspath(config)})", flush=True)
     print(f"  token: {'made now and ' if made else ''}kept in {path} (send it as \"Authorization: Bearer TOKEN\")",
           flush=True)
     print(f"  give an agent the address, the token and the manual: {base}{api.HTTP_PREFIX}/manual", flush=True)
@@ -642,7 +642,7 @@ def main(tokens, config):
     print("  notes: " + ("taken (--notes): whoever has the token can write them into the cameras' event files" if notes
                          else "refused (it only reads; --notes takes them)"), flush=True)
     threading.Thread(target=keep_rules, args=(server, config), name="keep", daemon=True).start()
-    print("  keep: the `nova keep` rules of cameras that do not run are enforced from here every hour", flush=True)
+    print("  keep: the `sara keep` rules of cameras that do not run are enforced from here every hour", flush=True)
     if os.name != "nt":
         signal.signal(signal.SIGTERM, _interrupt)     # SIGTERM ends it as Ctrl-C does: quietly, streams with a trailer
     try:

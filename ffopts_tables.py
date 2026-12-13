@@ -113,7 +113,7 @@ CODEC_GENERIC = {
     'trellis': 'EVA',
 }
 
-# private options of the decoders Nova chooses between
+# private options of the decoders Sara chooses between
 DECODER_PRIVATE = {
     'alllayers': ('DV', ('libdav1d',)),
     'apply_defdispwin': ('DV', ('hevc',)),
@@ -160,7 +160,7 @@ DECODER_PRIVATE = {
     'x264_build': ('DV', ('h264',)),
 }
 
-# private options of the encoders Nova chooses between
+# private options of the encoders Sara chooses between
 ENCODER_PRIVATE = {
     '8x8dct': ('EV', ('libx264',)),
     'a53cc': ('EV', ('av1_nvenc', 'h264_nvenc', 'h264_qsv', 'h264_videotoolbox', 'hevc_nvenc', 'libx264', 'libx265')),
@@ -659,7 +659,7 @@ DEMUXER_PRIVATE = {
     'y': ('D', ('x11grab',)),
 }
 
-# private options of the containers Nova writes
+# private options of the containers Sara writes
 MUXER_PRIVATE = {
     'allow_raw_vfw': ('E', ('matroska',)),
     'brand': ('E', ('mov', 'mp4')),

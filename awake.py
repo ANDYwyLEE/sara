@@ -24,7 +24,7 @@ waits for the next key press before its automatic suspend counts again; its own 
 as it is.  (Xfce's power manager has one switch for both: for as long as its request is held it switches the
 display's power saving off as well, and no narrower request exists there.)
 
-NOVA_KEEP_AWAKE=0 leaves all of it alone.
+SARA_KEEP_AWAKE=0 leaves all of it alone.
 """
 import ctypes
 import logging
@@ -37,9 +37,9 @@ from util import LINUX, MAC, WINDOWS
 
 
 def wanted(environ=None):
-    """False with NOVA_KEEP_AWAKE=0 (no, off, false)."""
+    """False with SARA_KEEP_AWAKE=0 (no, off, false)."""
     environ = os.environ if environ is None else environ
-    return str(environ.get("NOVA_KEEP_AWAKE", "")).strip().lower() not in ("0", "no", "off", "false")
+    return str(environ.get("SARA_KEEP_AWAKE", "")).strip().lower() not in ("0", "no", "off", "false")
 
 
 # ---------------------------------------------------------------- macOS
@@ -175,7 +175,7 @@ class _Bus:
     """A connection to a D-Bus bus, with as much of the protocol as a method call with string and uint32
     arguments takes, answered with a uint32 or a file descriptor.  (Qt's D-Bus module is at hand, and PySide6
     6.12 cannot give a call an argument of the type uint32, which the session managers' Inhibit takes; no other
-    D-Bus library is a requirement of Nova.)"""
+    D-Bus library is a requirement of Sara.)"""
 
     def __init__(self, address, timeout=2.0):
         self.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -267,9 +267,9 @@ def _locks(body, e):
 # the reason).  The first that answers is the session's; its hold lasts as long as the connection.  (MATE's session
 # manager is on the bus under GNOME's name: GSM_DBUS_NAME in mate-session 1.26, 1.28 and its master.)
 SESSIONS = (
-    ("org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager", "susu", ("nova", 0, None, 4)),
+    ("org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager", "susu", ("sara", 0, None, 4)),
     ("org.freedesktop.PowerManagement", "/org/freedesktop/PowerManagement/Inhibit",
-     "org.freedesktop.PowerManagement.Inhibit", "ss", ("Nova", None)),
+     "org.freedesktop.PowerManagement.Inhibit", "ss", ("Sara", None)),
 )
 _BUS_ERRORS = (OSError, struct.error, IndexError, ValueError)
 _LOGIND = ("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager")
@@ -306,7 +306,7 @@ def _linux_hold(reason):
         try:
             bus = _system_bus()
             try:
-                body = bus.call(*_LOGIND, "Inhibit", "ssss", ("idle", "Nova", reason, "block"))
+                body = bus.call(*_LOGIND, "Inhibit", "ssss", ("idle", "Sara", reason, "block"))
                 fd = bus.fds.pop(bus.uint(body))    # the lock is this descriptor, for as long as it is open
                 names.insert(0, "logind")
                 releases.append(lambda: os.close(fd))
@@ -412,7 +412,7 @@ class KeepAwake:
             if not wanted():
                 return False
             try:
-                names, self._releases, self._check = _hold(f"Nova: {self.name or 'a camera'} is recording or streaming")
+                names, self._releases, self._check = _hold(f"Sara: {self.name or 'a camera'} is recording or streaming")
             except Exception as e:
                 logging.info(f"[Awake] this computer could not be asked to stay awake while {self.name or 'the camera'} "
                              f"records or streams ({e}): if it goes to sleep by itself, that stops with it")

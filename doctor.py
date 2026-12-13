@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""doctor.py - `nova doctor`: what this machine runs Nova with, on one screen, for a bug report.
+"""doctor.py - `sara doctor`: what this machine runs Sara with, on one screen, for a bug report.
 
-Nova, Python, Qt and PyAV versions and the FFmpeg build inside PyAV; the desktop session and the
-OpenGL driver Nova's windows get; hardware decoders and encoders, GPUs, audio devices; a summary of
+Sara, Python, Qt and PyAV versions and the FFmpeg build inside PyAV; the desktop session and the
+OpenGL driver Sara's windows get; hardware decoders and encoders, GPUs, audio devices; a summary of
 cameras.ini with passwords and stream keys masked; settings and recording folders with the space
 left; the last warnings in logs/; and a few checks with a verdict.
 
-    nova doctor            through the launcher (nova.bat on Windows)
+    sara doctor            through the launcher (sara.bat on Windows)
     python doctor.py       the same without it
     python doctor.py --gl  only the OpenGL probe: run as a child process by the report, so that a
                            broken driver cannot take the report down with it
@@ -40,7 +40,7 @@ FFMPEG_FEATURES = ("nvenc", "nvdec", "libvpl", "amf", "vaapi", "videotoolbox", "
 TLS_LIBRARIES = ("gnutls", "openssl")
 HW_SUFFIXES = ("cuvid", "nvenc", "qsv", "amf", "vaapi", "videotoolbox", "v4l2m2m", "rkmpp", "mediacodec", "mf",
                "d3d12va", "vulkan")
-ENV_SHOWN = ("NOVA_", "QT_", "LD_", "DYLD_", "PATH")      # [env] values printed; others are hidden
+ENV_SHOWN = ("SARA_", "QT_", "LD_", "DYLD_", "PATH")      # [env] values printed; others are hidden
 
 
 def _run(cmd, timeout=10):
@@ -97,7 +97,7 @@ class _QuietStderr:
 
 
 # ------------------------------------------------------------------ the lines
-def nova_version():
+def sara_version():
     if os.path.exists(os.path.join(HERE, ".git")):
         v = _run(["git", "-C", HERE, "describe", "--tags", "--always", "--dirty"])
         b = _run(["git", "-C", HERE, "rev-parse", "--abbrev-ref", "HEAD"])
@@ -163,8 +163,8 @@ def desktop_line():
     parts = [f"{session} session", e.get("XDG_CURRENT_DESKTOP") or e.get("DESKTOP_SESSION") or "unknown desktop",
              f"DISPLAY={e.get('DISPLAY') or '-'}", f"WAYLAND_DISPLAY={e.get('WAYLAND_DISPLAY') or '-'}",
              f"QT_QPA_PLATFORM={e.get('QT_QPA_PLATFORM') or '-'}"]
-    if e.get("NOVA_QT_PLATFORM"):
-        parts.append(f"NOVA_QT_PLATFORM={e['NOVA_QT_PLATFORM']}")
+    if e.get("SARA_QT_PLATFORM"):
+        parts.append(f"SARA_QT_PLATFORM={e['SARA_QT_PLATFORM']}")
     return ", ".join(parts)
 
 
@@ -179,13 +179,13 @@ def qt_line(blocked=()):
         return f"PySide6 not importable ({e})"
 
 
-QT_MODULES = ("QtGui", "QtOpenGL", "QtNetwork")       # what Nova imports besides QtCore
+QT_MODULES = ("QtGui", "QtOpenGL", "QtNetwork")       # what Sara imports besides QtCore
 
 
 def qt_module_errors(modules=QT_MODULES):
     """[(module, why)] for the Qt modules that do not load: each one needs system libraries the PySide6 wheel
     does not bring (QtNetwork wants libgssapi_krb5, QtGui libEGL and libfontconfig, ...), and a minimal
-    system lacks some.  QtNetwork is the launcher's control channel: without it `nova start` starts nothing."""
+    system lacks some.  QtNetwork is the launcher's control channel: without it `sara start` starts nothing."""
     import importlib
     out = []
     for m in modules:
@@ -202,15 +202,15 @@ def qt_modules_check(errors):
     for m, why in errors:
         if "No module named 'PySide6'" in why:
             return []
-        what = {"QtNetwork": "`nova start` and `nova record` cannot start cameras (their control channel)",
-                "QtGui": "no camera can start", "QtOpenGL": "no window can open"}.get(m, "Nova cannot start")
+        what = {"QtNetwork": "`sara start` and `sara record` cannot start cameras (their control channel)",
+                "QtGui": "no camera can start", "QtOpenGL": "no window can open"}.get(m, "Sara cannot start")
         out.append(("⚠", f"PySide6.{m} does not load ({why[:110]}): {what}; a system library Qt needs is missing, "
                          f"the packages are in docs/install.md"))
     return out
 
 
 def gl_probe():
-    """The platform plugin and the OpenGL driver a Nova window would get, with the format nova.py
+    """The platform plugin and the OpenGL driver a Sara window would get, with the format sara.py
     asks for (OpenGL 3.3 core).  Run as a child process (python doctor.py --gl)."""
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") or WINDOWS or MAC):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -244,7 +244,7 @@ def gl_probe():
         except Exception as e:
             # Windows without a GPU driver: Qt falls back to its own opengl32sw.dll (Mesa), while
             # PyOpenGL calls the system opengl32.dll, which has no context current; every GL call of a
-            # Nova window then fails. Qt can still name what it got. One line: the report shows the last.
+            # Sara window then fails. Qt can still name what it got. One line: the report shows the last.
             f = ctx.functions()
             qt = " / ".join(str(f.glGetString(x) or "?") for x in (0x1F00, 0x1F01, 0x1F02))
             why = type(e).__name__ + (f" {e.err}" if getattr(e, "err", None) is not None else "")
@@ -509,12 +509,12 @@ def nvidia_driver_check(accels, missing, asked, module, secure, release):
 
 
 def nvidia_index_check(indexes, count, accels):
-    """A check line when --gpu / NOVA_GPU_DEVICES name an NVIDIA card this machine does not have (a
+    """A check line when --gpu / SARA_GPU_DEVICES name an NVIDIA card this machine does not have (a
     cameras.ini carried over from a machine with more cards): those cameras are moved to GPU 0."""
     beyond = sorted(i for i in indexes if i is not None and i >= count)
     if not count or not beyond or not accels & {"cuda", "nvdec"}:
         return []
-    return [("⚠", f"--gpu / NOVA_GPU_DEVICES name GPU {', '.join(map(str, beyond))}, but this machine has {count} NVIDIA "
+    return [("⚠", f"--gpu / SARA_GPU_DEVICES name GPU {', '.join(map(str, beyond))}, but this machine has {count} NVIDIA "
                   f"card{'s' if count != 1 else ''} (0{'-' + str(count - 1) if count > 1 else ''}): those cameras use "
                   f"GPU 0 and say so in their log")]
 
@@ -527,7 +527,7 @@ def adapter_index_check(indexes, adapters, accels):
     if not adapters or not beyond or not named:
         return []
     n = len(adapters)
-    return [("⚠", f"--gpu / NOVA_GPU_DEVICES name GPU {', '.join(map(str, beyond))}, but Windows lists {n} "
+    return [("⚠", f"--gpu / SARA_GPU_DEVICES name GPU {', '.join(map(str, beyond))}, but Windows lists {n} "
                   f"GPU{'s' if n != 1 else ''} (0{'-' + str(n - 1) if n > 1 else ''}) for --accel {named[0]}: those "
                   f"cameras use GPU 0")]
 
@@ -604,14 +604,14 @@ def vaapi_error(node):
 
 
 def config_gpus(defaults, env, cameras):
-    """The GPU indexes the cameras are given: NOVA_GPU_DEVICES and every --gpu in an opts line.  None is
-    among them when cameras get no index at all (no NOVA_GPU_DEVICES, no --gpu in [defaults]): VAAPI then
+    """The GPU indexes the cameras are given: SARA_GPU_DEVICES and every --gpu in an opts line.  None is
+    among them when cameras get no index at all (no SARA_GPU_DEVICES, no --gpu in [defaults]): VAAPI then
     looks for its node (util.vaapi_node) and cuda takes GPU 0."""
     found = set()
-    for text in [env.get("NOVA_GPU_DEVICES", "")] + [m for t in [defaults.get("opts", "")] + [c.opts for c in cameras if c.enabled]
+    for text in [env.get("SARA_GPU_DEVICES", "")] + [m for t in [defaults.get("opts", "")] + [c.opts for c in cameras if c.enabled]
                                                      for m in re.findall(r"--gpu[= ]+([\d,]+)", t)]:
         found |= {int(x) for x in re.findall(r"\d+", text)}
-    if not env.get("NOVA_GPU_DEVICES") and not re.search(r"--gpu[= ]+[\d,]+", defaults.get("opts", "")):
+    if not env.get("SARA_GPU_DEVICES") and not re.search(r"--gpu[= ]+[\d,]+", defaults.get("opts", "")):
         found.add(None)
     return found
 
@@ -892,7 +892,7 @@ def checks(gl, ffmpeg, gpu, cfg, free, config_path, python=None):
         import av
         need = av_minimum()
         if need and _release(av.__version__) < _release(need):
-            out.append(("⚠", f"PyAV {av.__version__} is older than {need}, the oldest Nova supports: RTMP streams cannot hand "
+            out.append(("⚠", f"PyAV {av.__version__} is older than {need}, the oldest Sara supports: RTMP streams cannot hand "
                              f"rtmp_flush_interval to the protocol (pip install -r requirements.txt)"))
         elif need:
             out.append(("✓", f"PyAV {av.__version__} ({need} or newer is needed)"))
@@ -927,9 +927,9 @@ def checks(gl, ffmpeg, gpu, cfg, free, config_path, python=None):
     # OpenGL
     if windows_service_session() and ("PyOpenGL cannot use it" in gl or re.search(r"llvmpipe|softpipe", gl, re.I)):
         out.append(("ℹ", "this runs in Windows session 0 (ssh or a service), which has no GPU: the OpenGL above is not "
-                         "what windows on the desktop get; run nova doctor from the desktop to check --opengl"))
+                         "what windows on the desktop get; run sara doctor from the desktop to check --opengl"))
     elif "PyOpenGL cannot use it" in gl:
-        out.append(("⚠", "--opengl cannot work here: Nova draws through PyOpenGL, which cannot reach this OpenGL "
+        out.append(("⚠", "--opengl cannot work here: Sara draws through PyOpenGL, which cannot reach this OpenGL "
                          "(on Windows: no GPU driver, Qt fell back to its software opengl32sw.dll), and an --opengl "
                          "window closes at start; leave --opengl out of opts, or install the GPU driver"))
     elif opengl_too_old(gl):
@@ -941,7 +941,7 @@ def checks(gl, ffmpeg, gpu, cfg, free, config_path, python=None):
         if WSL and os.path.exists("/dev/dxg"):
             # Mesa has a Direct3D 12 driver for WSL's GPU and does not always choose it by itself
             out.append(("⚠", "OpenGL is rendered in software: under WSL, Mesa draws on the GPU when told to; "
-                             "put GALLIUM_DRIVER = d3d12 into [env] of cameras.ini (or export it) and run nova doctor again"))
+                             "put GALLIUM_DRIVER = d3d12 into [env] of cameras.ini (or export it) and run sara doctor again"))
         else:
             out.append(("⚠", "OpenGL is rendered in software (no GPU driver in use): --opengl will cost CPU; check the driver"))
     elif gl.startswith("skipped"):
@@ -950,8 +950,8 @@ def checks(gl, ffmpeg, gpu, cfg, free, config_path, python=None):
         pass                                            # no Qt, so no probe: the line above says why
     elif gl.startswith("n/a") or "no OpenGL" in gl:
         # both renderers draw into a QOpenGLWindow (QPainter on OpenGL without --opengl)
-        out.append(("ℹ", "no OpenGL context here: Nova windows need one with or without --opengl; "
-                         "`nova record` (no window) still works"))
+        out.append(("ℹ", "no OpenGL context here: Sara windows need one with or without --opengl; "
+                         "`sara record` (no window) still works"))
     else:
         out.append(("✓", "OpenGL comes from a GPU driver"))
     # a board whose FFmpeg lists V4L2 codecs and whose kernel has no device for them (a Raspberry Pi 5)
@@ -975,7 +975,7 @@ def checks(gl, ffmpeg, gpu, cfg, free, config_path, python=None):
         import cams
         if not cams.desktop_installed():
             out.append(("ℹ", "the task bar of a Wayland desktop takes a window's icon from a desktop entry, and "
-                             "Nova has none here: `nova desktop install` writes one, with the icon, into "
+                             "Sara has none here: `sara desktop install` writes one, with the icon, into "
                              "~/.local/share"))
     gpus = drm_gpus() if LINUX else []
     blocked = node_access(gpus) if LINUX else []
@@ -1066,7 +1066,7 @@ def checks(gl, ffmpeg, gpu, cfg, free, config_path, python=None):
 # ------------------------------------------------------------------ the report
 def report(config=None, gl=True, python=None):
     rows = []
-    rows.append(("Nova", f"{nova_version()}, {HERE}"))
+    rows.append(("Sara", f"{sara_version()}, {HERE}"))
     rows.append(("Python", f"{platform.python_version()} ({sys.executable})"))
     rows.append(("OS", os_line()))
     rows.append(("CPU", cpu_line()))
@@ -1092,7 +1092,7 @@ def report(config=None, gl=True, python=None):
     verdicts = checks(gl_text, " ".join(t for _, t in ff), " ".join(t for _, t in gpu), cfg, free, config_path, python)
 
     width = 11
-    lines = [f"Nova doctor, {datetime.datetime.now():%Y-%m-%d %H:%M} (paste this into a bug report; passwords and stream keys are masked)", ""]
+    lines = [f"Sara doctor, {datetime.datetime.now():%Y-%m-%d %H:%M} (paste this into a bug report; passwords and stream keys are masked)", ""]
     for label, text in rows:
         lines.append(f"{label:<{width}} {text}" if label else f"{'':<{width}} {text}")
     lines += ["", "Checks"]

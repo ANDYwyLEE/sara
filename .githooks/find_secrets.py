@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Find real-looking passwords and stream keys, with the patterns Nova masks its logs with (util.py).
+"""Find real-looking passwords and stream keys, with the patterns Sara masks its logs with (util.py).
 
   git diff --cached -U0 | find_secrets.py     the pre-commit hook: added lines only
   find_secrets.py --tracked                    CI: every tracked file

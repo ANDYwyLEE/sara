@@ -17,15 +17,15 @@ except ImportError: msvcrt = None
 
 DEFAULT_DIR = "./videos"
 DEFAULT_INTERVAL_S = 1800
-LOCK_NAME = ".nova-recording.lock"
+LOCK_NAME = ".sara-recording.lock"
 GAP_S = 60                  # a stop this long after the last frame ends the segment at that frame
 PICTURE_GONE_S = 1.0        # audio past the boundary with no video this long waits for the next segment
 
 
 def _min_interval():
-    """60 s; tests set NOVA_MIN_RECORD_INTERVAL to get segments of a few seconds."""
+    """60 s; tests set SARA_MIN_RECORD_INTERVAL to get segments of a few seconds."""
     try:
-        return max(1, int(os.getenv("NOVA_MIN_RECORD_INTERVAL", "60")))
+        return max(1, int(os.getenv("SARA_MIN_RECORD_INTERVAL", "60")))
     except ValueError:
         return 60
 
@@ -71,8 +71,8 @@ def next_boundary(now, interval):
 
 
 class DirLock:
-    """Advisory lock on a camera's recording folder, held while it records, so two Nova processes
-    never write the same segment file (`nova run X` while `nova start` already records X). The OS
+    """Advisory lock on a camera's recording folder, held while it records, so two Sara processes
+    never write the same segment file (`sara run X` while `sara start` already records X). The OS
     drops it when the process dies: a crash leaves nothing to clean up."""
     WIN_OFFSET = 1 << 20    # Windows locks a byte range; this one lies past the pid text, which stays readable
     _warned = False
@@ -202,7 +202,7 @@ class AVRecorder(Player):
         return self.flag and self._retry_timer.isActive()
 
     def encoder_note(self):
-        """AVWriter.encoder_note() of the file being written, for `nova status`; None without one.  With
+        """AVWriter.encoder_note() of the file being written, for `sara status`; None without one.  With
         -e copy that could not be done: the encoder that writes in its place, and why."""
         w, why = self.writer, self._copy_why
         try:
@@ -222,7 +222,7 @@ class AVRecorder(Player):
 
     def _no_copy(self, codec, why):
         """-e copy cannot be done for what the camera sends: the recording is encoded while it sends that.
-        Said once here; `nova status` goes on saying it (encoder_note)."""
+        Said once here; `sara status` goes on saying it (encoder_note)."""
         if why != self._copy_why:
             logging.warning(f"[AVRecorder] ⚠️ -e copy is not possible here: {why}. The recording is encoded "
                             f"in its place")
@@ -331,7 +331,7 @@ class AVRecorder(Player):
         if not lock.acquire():
             self._locked_out = True
             pid = lock.holder()
-            raise WorkerRefused(f"{sub} is being recorded by another Nova process{f' (pid {pid})' if pid else ''}")
+            raise WorkerRefused(f"{sub} is being recorded by another Sara process{f' (pid {pid})' if pid else ''}")
         if was_locked_out:
             logging.info(f"[AVRecorder] {sub} is free again: recording")
         self._lock_reported = False
@@ -445,7 +445,7 @@ class AVRecorder(Player):
         packet = hasattr(frame, "cam")
         encoder = self.encoder or ff.v_encoder
         if wants_copy(encoder) and not packet:
-            encoder = None                      # copy was refused for this stream: the encoder Nova chooses
+            encoder = None                      # copy was refused for this stream: the encoder Sara chooses
         try:
             os.makedirs(sub, exist_ok=True)
             path = self._temp_path(sub)
@@ -583,7 +583,7 @@ class AVRecorder(Player):
         logging.info(f"[AVRecorder] saved: {dst}" + (f" ({frames} frames)" if frames is not None else ""))
         keeper = getattr(self, "keeper", None)
         if keeper is not None:
-            keeper.poke()                   # a `nova keep` rule is enforced now, on its own thread (keep.py)
+            keeper.poke()                   # a `sara keep` rule is enforced now, on its own thread (keep.py)
         return True
 
     def _retry_unsaved(self):

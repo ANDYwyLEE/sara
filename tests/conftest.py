@@ -12,16 +12,16 @@ sys.path.insert(0, ROOT)
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 # A test that records or streams does not hold the machine it runs on awake (awake.py); the tests of that
 # module take the variable out again.
-os.environ["NOVA_KEEP_AWAKE"] = "0"
+os.environ["SARA_KEEP_AWAKE"] = "0"
 
-# Window settings (geometry/zoom per camera) must never reach the user's real Nova.conf: on Linux
+# Window settings (geometry/zoom per camera) must never reach the user's real Sara.conf: on Linux
 # QSettings follows XDG_CONFIG_HOME, elsewhere the ini format below is pointed at a temp dir.
-SETTINGS_DIR = tempfile.mkdtemp(prefix="nova-test-settings-")
+SETTINGS_DIR = tempfile.mkdtemp(prefix="sara-test-settings-")
 os.environ["XDG_CONFIG_HOME"] = SETTINGS_DIR
-# Windows has no XDG: util.config_dir (nova serve's token, nova keep's rules) is %APPDATA%\\nova and cams.cache_dir
-# (clips) %LOCALAPPDATA%\\nova, which are the user's own; a test that sets XDG_* for a folder of its own sets these too.
+# Windows has no XDG: util.config_dir (sara serve's token, sara keep's rules) is %APPDATA%\\sara and cams.cache_dir
+# (clips) %LOCALAPPDATA%\\sara, which are the user's own; a test that sets XDG_* for a folder of its own sets these too.
 os.environ["APPDATA"] = SETTINGS_DIR
-os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="nova-test-cache-")
+os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="sara-test-cache-")
 try:
     from PySide6.QtCore import QSettings
     QSettings.setDefaultFormat(QSettings.IniFormat)

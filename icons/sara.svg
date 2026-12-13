@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <title>Nova</title>
+  <title>Sara</title>
   <!-- Camera windows laid over each other, each its own size: two behind (green, the border of a window
        without the focus) and the focused one in front (orange), which is the camera with its lens.
-       The colours are Nova's border colours, brightened for the dark ground.
-       This drawing is for 64 px and more; nova-medium.svg and nova-small.svg are the same idea for
+       The colours are Sara's border colours, brightened for the dark ground.
+       This drawing is for 64 px and more; sara-medium.svg and sara-small.svg are the same idea for
        fewer pixels. tools/gen_icon.py renders the PNG files from the three. -->
   <rect width="512" height="512" rx="114" fill="#15171C"/>
   <g transform="translate(51.6 54.4) scale(0.8)" fill="none" stroke-linejoin="round">

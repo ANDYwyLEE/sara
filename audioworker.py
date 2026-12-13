@@ -1,6 +1,6 @@
 """Audio playback thread: PCM frames from the decoder played through PortAudio (PyAudio), the device
 opened at the camera's sample rate with 48 kHz resampling as the fallback, PipeWire / Pulse preferred
-on Linux, NOVA_AUDIO_DEVICE_INDEX to force a device."""
+on Linux, SARA_AUDIO_DEVICE_INDEX to force a device."""
 import queue
 import os
 import sys
@@ -55,9 +55,9 @@ def _list_audio_devices(pa: pyaudio.PyAudio):
         info = pa.get_device_info_by_index(i)
         name = info.get("name", "").lower()
         logging.trace(f"[AudioWorker] audio device: {i}, {name}")
-    env_dev = os.environ.get("NOVA_AUDIO_DEVICE_INDEX")
+    env_dev = os.environ.get("SARA_AUDIO_DEVICE_INDEX")
     idxs = '' if env_dev is None else env_dev
-    logging.trace(f"[AudioWorker] NOVA_AUDIO_DEVICE_INDEX={idxs}")
+    logging.trace(f"[AudioWorker] SARA_AUDIO_DEVICE_INDEX={idxs}")
 
 
 # Linux only
@@ -156,7 +156,7 @@ class AudioWorker(QThread):
         self.src_ch = ch
 
         # allow override from env
-        env_dev = os.environ.get("NOVA_AUDIO_DEVICE_INDEX")
+        env_dev = os.environ.get("SARA_AUDIO_DEVICE_INDEX")
         if env_dev is not None:
             try:
                 dev_idx = int(env_dev)

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run Nova's motion rule over a video file, and print the motion events it makes of the file's key pictures
-(and, with --sizes, of its packets' sizes): what a camera would have written in `nova events` had it sent that
+"""Run Sara's motion rule over a video file, and print the motion events it makes of the file's key pictures
+(and, with --sizes, of its packets' sizes): what a camera would have written in `sara events` had it sent that
 video.  For a recording of your own
-or a capture of `nova stream`: to see what the rule finds and misses in a scene before relying on it, and what a
+or a capture of `sara stream`: to see what the rule finds and misses in a scene before relying on it, and what a
 change of a constant would do.
 
     python tools/picture_replay.py FILE [--start WHEN] [--json] [--cells] [--old] [--sizes] [--sizes-only]
@@ -10,11 +10,11 @@ change of a constant would do.
                                    [--ratio R] [--floor B] [--base-s S] [--base-q Q] [--steady-s S] [--plain]
                                    [--quiet S]
 
-FILE is any video file FFmpeg opens (a Nova recording, a `nova stream` capture, an .mp4).  Only its key pictures
+FILE is any video file FFmpeg opens (a Sara recording, a `sara stream` capture, an .mp4).  Only its key pictures
 are decoded: half an hour of a 1080p camera that sends one every 2 s took 6 s (H.264) and 37 s (HEVC) on a
 24-core PC (December 2026).  Times are seconds
-into the file, or moments where --start gives the moment of its timestamp 0 (for a `nova stream` capture the
-`start` of its first line; seconds since 1970 or what `nova events --from` takes).  The rule replayed is Nova's own
+into the file, or moments where --start gives the moment of its timestamp 0 (for a `sara stream` capture the
+`start` of its first line; seconds since 1970 or what `sara events --from` takes).  The rule replayed is Sara's own
 (keypictures.py compares, activity.py makes the events), so what it prints is what the camera would have written
 from the same key pictures; --sizes adds the rule by sizes, from the packets' sizes as the camera would have
 counted them in its samples (each packet at the second of its timestamp: give --start for the seconds of the
@@ -26,7 +26,7 @@ are the size rule's, as tools/motion_replay.py takes them (which replays the sam
 that changes at most key pictures muted whenever that begins).  --cells prints every key picture that had changed
 cells: how many changed, how many of them counted (not a look the cell remembers, not a clock), and their
 rectangle.  --json prints one
-JSON object a line: each event's end record as `nova events --json` gives it, then a summary."""
+JSON object a line: each event's end record as `sara events --json` gives it, then a summary."""
 import argparse
 import json
 import os
@@ -61,7 +61,7 @@ def replay(path, start=0.0, old=False, looks=None, forget_s=None, pad=None, cell
     summary = {"file": os.path.basename(path), "key_pictures": 0, "compared": 0, "seconds": 0.0,
                "decode_ms": 0.0, "small_ms": 0.0, "judge_ms": 0.0}
     if cell_level is not None:
-        os.environ["NOVA_MOTION_CELL_LEVEL"] = str(cell_level)      # (read by keypictures.cell_level)
+        os.environ["SARA_MOTION_CELL_LEVEL"] = str(cell_level)      # (read by keypictures.cell_level)
     level = kp.cell_level()
     with av.open(path) as c:
         s = c.streams.video[0]

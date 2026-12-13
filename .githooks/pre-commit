@@ -1,5 +1,5 @@
 #!/bin/sh
-# Refuse to commit camera credentials, stream keys or Nova's local state.
+# Refuse to commit camera credentials, stream keys or Sara's local state.
 # Secrets are found with the patterns the logs are masked with (util.py, via find_secrets.py);
 # placeholders are fine: password pass pw pwd secret xxxx *** PASSWORD KEY YOUR-KEY YOUR-STREAM-KEY $VAR
 # Enable once per clone:  git config core.hooksPath .githooks
@@ -12,10 +12,10 @@ if [ -n "$claude" ]; then
     exit 1
 fi
 local=$(git diff --cached --name-only --diff-filter=ACMR \
-        | grep -E '(^|/)(cameras[^/]*\.ini|\.nova-pids\.json|\.uri_cache\.json|[^/]*\.log(\.1)?)$|^(logs|layouts)/' \
+        | grep -E '(^|/)(cameras[^/]*\.ini|\.sara-pids\.json|\.uri_cache\.json|[^/]*\.log(\.1)?)$|^(logs|layouts)/' \
         | grep -vx 'cameras\.example\.ini')
 if [ -n "$local" ]; then
-    echo "pre-commit: local Nova state (cameras, logs, layouts, pids) is not committed:" >&2
+    echo "pre-commit: local Sara state (cameras, logs, layouts, pids) is not committed:" >&2
     printf '%s\n' "$local" | sed 's/^/  /' >&2
     exit 1
 fi

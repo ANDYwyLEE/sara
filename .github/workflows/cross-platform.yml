@@ -14,7 +14,7 @@ on:
       - control.py
       - activity.py               # the event files: notes and the camera's records appended together (the Windows lock)
       - serve.py
-      - nova.bat
+      - sara.bat
       - .github/workflows/cross-platform.yml
 
 jobs:
@@ -65,9 +65,9 @@ jobs:
                                      if any(k in n for k in ("nvenc", "cuvid", "qsv", "amf", "videotoolbox", "vaapi", "d3d11", "mf"))))
       - name: Launcher help (Windows)
         if: runner.os == 'Windows'
-        run: .\nova.bat -h
+        run: .\sara.bat -h
       - name: Launcher help (macOS)
         if: runner.os == 'macOS'
-        run: ./nova -h
+        run: ./sara -h
       - name: Tests
         run: pytest

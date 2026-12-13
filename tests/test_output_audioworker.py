@@ -61,7 +61,7 @@ def test_mono_8k_camera_audio_plays_on_a_stereo_48k_only_device(monkeypatch, cap
     caplog.set_level(logging.INFO)
     PortAudio.opens, PortAudio.stream = 0, None
     monkeypatch.setattr(audioworker.pyaudio, "PyAudio", StereoOnlyPortAudio)
-    monkeypatch.delenv("NOVA_AUDIO_DEVICE_INDEX", raising=False)
+    monkeypatch.delenv("SARA_AUDIO_DEVICE_INDEX", raising=False)
     q = queue.Queue(maxsize=10)
     w = audioworker.AudioWorker(q)
     t = threading.Thread(target=w.run)
@@ -85,7 +85,7 @@ def test_no_audio_device_logs_once_and_retries_slowly(monkeypatch, caplog):
     PortAudio.available, PortAudio.opens, PortAudio.stream = False, 0, None
     monkeypatch.setattr(audioworker.pyaudio, "PyAudio", PortAudio)
     monkeypatch.setattr(audioworker, "OPEN_RETRY_S", 0.4)
-    monkeypatch.delenv("NOVA_AUDIO_DEVICE_INDEX", raising=False)
+    monkeypatch.delenv("SARA_AUDIO_DEVICE_INDEX", raising=False)
     q = queue.Queue(maxsize=10)
     w = audioworker.AudioWorker(q)
     t = threading.Thread(target=w.run)

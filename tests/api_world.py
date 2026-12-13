@@ -5,14 +5,14 @@ Three cameras on a clock that stands at 2026-12-12 08:00:00 UTC:
          its events to disk and records (-e copy): last night something moved at 02:13:20 for 6 s, its connection
          went at 03:40:00 for 12 s, and at 07:59:10 something moved again; its recording of 02:12 to 02:15 was
          made by the real recorder (recorder.AVRecorder), at the world's times; at 07:30 an assistant left a note
-         on the night's motion (activity.write_note, as `nova note` writes it)
+         on the night's motion (activity.write_note, as `sara note` writes it)
   yard   runs, keeps 2 min in memory, writes nothing to disk (its events come from its memory: a sound at 07:19:40)
   porch  is configured and does not run
   drive  does not run and has recorded a file a day (1.9 GB each, sparse) from 2026-06-15 to 2026-12-11: what
-         `nova keep` is shown with
+         `sara keep` is shown with
 and, with `extra=True`, two more for the errors: `door` runs and has had no picture yet, `lane` runs and does not
-answer; the two share a recording folder (lane's name is door's), which `nova keep` refuses.  The rules of
-`nova keep` live in the world's own settings folder.  The replies are the real code's: the launcher (cams.main) asks each camera's real control server
+answer; the two share a recording folder (lane's name is door's), which `sara keep` refuses.  The rules of
+`sara keep` live in the world's own settings folder.  The replies are the real code's: the launcher (cams.main) asks each camera's real control server
 (control.ControlServer.handle) over a stand-in for the socket that sends JSON there and back.  Every camera's
 cameras.ini line has a password and a stream key in it, which no reply may carry."""
 import contextlib
@@ -26,7 +26,7 @@ from fractions import Fraction
 
 NOW = 1_797_062_400.0           # 2026-12-12 08:00:00 UTC
 SECRET = "s3cret-Pa55"          # in every URL and opts line of the world's cameras.ini
-TOKEN = "the-world-s-token-0123456789"      # of the world's `nova serve`
+TOKEN = "the-world-s-token-0123456789"      # of the world's `sara serve`
 FPS, GOP = 10, 20
 SIZE = (640, 360)
 HELD_S = 120.0
@@ -257,7 +257,7 @@ class World:
 
     # ------------------------------------------------------------------ the launcher's side
     def control_stream(self, address, request, timeout=15.0):
-        """`nova stream` of a world's camera: its real relay (relay.Relay.serve) writing into one end of a socket
+        """`sara stream` of a world's camera: its real relay (relay.Relay.serve) writing into one end of a socket
         pair, the launcher reading the other.  The world's cameras send nothing new: once a stream has sent what
         memory holds, the camera is stopped by its owner, as it were (the stream's end line says so)."""
         import socket
@@ -311,12 +311,12 @@ class World:
         saved = (cams.read_pids, cams.alive, cams.control, time.time,
                  *(os.environ.get(k) for k in ENV_KEYS))
         saved_stream, saved_wait, saved_cache = cams.control_stream, relay.WAIT_KEY_S, cams.cache_dir
-        # (the clips' folder as on Linux everywhere: a Mac's is ~/Library/Caches/nova whatever XDG says, the user's own)
-        cams.cache_dir = lambda: os.path.join(self.cache, "nova")
+        # (the clips' folder as on Linux everywhere: a Mac's is ~/Library/Caches/sara whatever XDG says, the user's own)
+        cams.cache_dir = lambda: os.path.join(self.cache, "sara")
         cams.read_pids, cams.alive, cams.control = (lambda: dict(self.pids)), (lambda pid: True), self.control
         cams.control_stream, relay.WAIT_KEY_S = self.control_stream, 0.3      # (door has no key picture: not 10 s)
         os.environ.update(XDG_RUNTIME_DIR=self.run_dir, XDG_CACHE_HOME=self.cache, LOCALAPPDATA=self.cache,
-                          XDG_CONFIG_HOME=os.path.join(self.folder, "config"),  # (nova keep's rules)
+                          XDG_CONFIG_HOME=os.path.join(self.folder, "config"),  # (sara keep's rules)
                           APPDATA=os.path.join(self.folder, "config"))          # (the same on Windows)
         os.makedirs(self.run_dir, mode=0o700, exist_ok=True)
         time.time = lambda: NOW
@@ -333,8 +333,8 @@ class World:
                         os.environ[k] = v
 
     def run(self, line):
-        """`nova LINE` against the world -> {"stdout": what it printed, "exit": its exit code}, with the world's
-        folders written as a user's would be.  A line with `> FILE` (nova stream) writes its standard output's
+        """`sara LINE` against the world -> {"stdout": what it printed, "exit": its exit code}, with the world's
+        folders written as a user's would be.  A line with `> FILE` (sara stream) writes its standard output's
         bytes there, in the world's folder, and gives {"stderr": what it printed there, "exit", "file": path}."""
         import cams
         words, target = shlex.split(line), None
@@ -357,13 +357,13 @@ class World:
 
     def masked(self, text):
         """The world's folders written as a user's would be."""
-        text = text.replace(os.path.join(self.run_dir, "nova"), "/run/user/1000/nova")
-        return text.replace(self.cache, "/home/me/.cache").replace(self.folder, "/home/me/nova")
+        text = text.replace(os.path.join(self.run_dir, "sara"), "/run/user/1000/sara")
+        return text.replace(self.cache, "/home/me/.cache").replace(self.folder, "/home/me/sara")
 
-    # ------------------------------------------------------------------ the same over HTTP (nova serve)
+    # ------------------------------------------------------------------ the same over HTTP (sara serve)
     @contextlib.contextmanager
     def serving(self, tls=None, notes=False):
-        """A real `nova serve` (serve.Server) on a free port of 127.0.0.1 in front of the world, while the block
+        """A real `sara serve` (serve.Server) on a free port of 127.0.0.1 in front of the world, while the block
         runs; `self.address` its address.  `notes`: started with --notes."""
         import threading
         import serve

@@ -131,7 +131,7 @@ def _listening(path):
 
 
 def test_backend_selection(tmp_path, monkeypatch):
-    for k in ("SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "NOVA_WM_IPC", "WAYLAND_DISPLAY"):
+    for k in ("SWAYSOCK", "HYPRLAND_INSTANCE_SIGNATURE", "SARA_WM_IPC", "WAYLAND_DISPLAY"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     assert wmipc.Placer.for_session() is None
@@ -141,9 +141,9 @@ def test_backend_selection(tmp_path, monkeypatch):
         assert wmipc.Placer.for_session() is None          # no Wayland display: not a sway session
         monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
         assert isinstance(wmipc.Placer.for_session().b, wmipc._Sway)   # one process serves both sockets
-        monkeypatch.setenv("NOVA_WM_IPC", "0")
+        monkeypatch.setenv("SARA_WM_IPC", "0")
         assert wmipc.Placer.for_session() is None
-        monkeypatch.delenv("NOVA_WM_IPC")
+        monkeypatch.delenv("SARA_WM_IPC")
         monkeypatch.delenv("SWAYSOCK")
         monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "abc")
         (tmp_path / "hypr" / "abc").mkdir(parents=True)
@@ -158,7 +158,7 @@ def test_backend_selection(tmp_path, monkeypatch):
 def test_a_compositor_ipc_left_over_from_another_session_is_not_used(tmp_path, monkeypatch):
     """A GNOME login after a sway one still had SWAYSOCK (sway imports it into systemd's user environment):
     a dead socket file, or a sway alive on another VT, must not place this session's windows."""
-    for k in ("HYPRLAND_INSTANCE_SIGNATURE", "NOVA_WM_IPC"):
+    for k in ("HYPRLAND_INSTANCE_SIGNATURE", "SARA_WM_IPC"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
@@ -243,7 +243,7 @@ def test_sway_rect_is_the_container_with_its_title_bar(tmp_path):
 
 def test_placer_asks_again_while_the_compositor_has_another_rect(monkeypatch, caplog):
     """Two native Wayland windows started at once in sway: each is mapped tiled and re-tiled by the other, and a
-    buffer drawn for a tiled size reached sway after Nova's placement, which made it the floating window's size
+    buffer drawn for a tiled size reached sway after Sara's placement, which made it the floating window's size
     (3436x1390 instead of 640x360, in 2 of 5 starts); that size was then kept on record. For SETTLE_S after the
     first place the compositor's rect is checked and the place asked for again."""
     clock = [50.0]
@@ -277,7 +277,7 @@ def test_placer_asks_again_while_the_compositor_has_another_rect(monkeypatch, ca
     clock[0] += 0.1
     assert p.settle() is False and len(b.placed) == 2
     b.mode = wmipc.NORMAL
-    p.place(500, 500, 800, 450)                           # a key or `nova layout apply` meanwhile: that is the place now
+    p.place(500, 500, 800, 450)                           # a key or `sara layout apply` meanwhile: that is the place now
     b.now = (500, 500, 640, 360)
     clock[0] += 0.1
     assert p.settle() is False and b.placed[-1] == (500, 500, 800, 450) and len(b.placed) == 4

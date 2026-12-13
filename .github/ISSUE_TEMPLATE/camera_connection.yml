@@ -45,7 +45,7 @@ body:
   - type: textarea
     id: log
     attributes:
-      label: Log of `./nova run ID -l DEBUG`
+      label: Log of `./sara run ID -l DEBUG`
       description: From the start until the failure repeats once. Discovery problems need `-l DEBUG` too (the device's replies are logged with credentials masked).
       render: text
     validations:
@@ -53,7 +53,7 @@ body:
   - type: textarea
     id: doctor
     attributes:
-      label: Output of `nova doctor`
+      label: Output of `sara doctor`
       render: text
     validations:
       required: true

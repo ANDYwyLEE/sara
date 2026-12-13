@@ -128,9 +128,9 @@ def test_a_lamp_that_lights_a_corner_is_said_as_motion_there():
 
 
 def test_the_cell_level_comes_from_the_environment(monkeypatch):
-    monkeypatch.setenv("NOVA_MOTION_CELL_LEVEL", "200")
+    monkeypatch.setenv("SARA_MOTION_CELL_LEVEL", "200")
     assert kp.compare(small(with_block(SCENE, 100)), small(with_block(SCENE, 400))) == (0, None)
-    monkeypatch.setenv("NOVA_MOTION_CELL_LEVEL", "much")
+    monkeypatch.setenv("SARA_MOTION_CELL_LEVEL", "much")
     assert kp.cell_level() == api.PICTURE_CELL_LEVEL
 
 

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <title>Nova</title>
-  <!-- nova.svg for 16 and 24 px: one window behind the camera. 32 units are one pixel at 16 px and
+  <title>Sara</title>
+  <!-- sara.svg for 16 and 24 px: one window behind the camera. 32 units are one pixel at 16 px and
        every straight edge lies on that grid: the window's line is one pixel wide there, the camera's two. -->
   <rect width="512" height="512" rx="114" fill="#15171C"/>
   <g fill="none" stroke-linejoin="round">

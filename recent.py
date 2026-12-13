@@ -1,5 +1,5 @@
 """A camera's last pictures, kept in memory as its packets came, and the stills made of them when one is
-asked for (`nova look`).
+asked for (`sara look`).
 
 The decoder's thread hands every video packet here as it comes (Recent.take): its bytes, the time, whether
 it begins a key picture.  They are kept `seconds` back (--recent), and always as far back as the last key
@@ -11,7 +11,7 @@ Nothing is decoded for it.  A still is made when one is asked for: from the key 
 on, by a software decoder of its own, on the thread that asks.  So it is there whatever decodes the camera
 for its window, and where nothing does (--headless -e copy), and a camera nobody asks about costs nothing.
 The packets keep their times as the camera gave them, and each connection what a file of them needs: a
-clip (`nova clip`, clip.py) is made of the same memory.
+clip (`sara clip`, clip.py) is made of the same memory.
 
 A moment is the time a packet arrived at this computer, not the camera's own clock: cameras' clocks step
 and start again (docs/recording.md), and what is asked for is "what was there at 02:13:20", by the clock of
@@ -34,7 +34,7 @@ from dispframe import rgba_array
 from util import short_err
 
 KEPT_BYTES = 32 << 20           # without --recent: the packets since the last key picture, this much at most
-RECENT_MB = 512                 # with --recent: megabytes at most (NOVA_RECENT_MB), whatever the time asked for
+RECENT_MB = 512                 # with --recent: megabytes at most (SARA_RECENT_MB), whatever the time asked for
 # Pictures that are not compressed (a capture device's): one second of them is as large as minutes of a camera's
 NOT_KEPT = ("rawvideo", "wrapped_avframe")
 # FFmpeg's own decoders that only decode through a device (videoworker.DEVICE_ONLY)
@@ -87,7 +87,7 @@ class LookError(Exception):
 
 class _Conn:
     """What a decoder has to know of the stream of one connection, taken while the connection is open, and
-    what a file of its packets has to (`cam`, a campacket.CamStream: `nova clip --as copy`)."""
+    what a file of its packets has to (`cam`, a campacket.CamStream: `sara clip --as copy`)."""
     __slots__ = ("codec", "width", "height", "extradata", "cam")
 
     def __init__(self, stream):
@@ -123,7 +123,7 @@ class Recent:
         self.seconds = max(0.0, float(seconds or 0.0))
         if max_bytes is None:
             try:
-                mb = float(os.environ.get("NOVA_RECENT_MB") or RECENT_MB)
+                mb = float(os.environ.get("SARA_RECENT_MB") or RECENT_MB)
             except ValueError:
                 mb = RECENT_MB
             max_bytes = int(max(1.0, mb) * (1 << 20)) if self.seconds else KEPT_BYTES
@@ -140,7 +140,7 @@ class Recent:
         self._clipping = threading.Lock()   # one clip at a time (stills go on beside it)
         self._clip_what = None              # (what is being made, when it was begun) while a clip is
         from relay import Relay
-        self.relay = Relay(self)            # `nova stream`: the readers of these packets as they come
+        self.relay = Relay(self)            # `sara stream`: the readers of these packets as they come
 
     # ------------------------------------------------------------------ the decoder's thread
     def begin(self, stream):
@@ -195,7 +195,7 @@ class Recent:
         if short and self.seconds and not self._short_told:
             self._short_told = True
             logging.info(f"[Recent] --recent: the camera sends more than {self.max_bytes >> 20} MB in "
-                         f"{self.seconds:.0f} s; the last {held:.0f} s are kept (NOVA_RECENT_MB sets the limit)")
+                         f"{self.seconds:.0f} s; the last {held:.0f} s are kept (SARA_RECENT_MB sets the limit)")
 
     # ------------------------------------------------------------------ whoever asks
     def held(self):
@@ -325,7 +325,7 @@ def look_kept(kept, at=None, start=None, end=None, tiles=1, zoom=None, width=WID
     now = time.time() if now is None else now
     not_held = not_held or (lambda a, b: _not_held(a, b, held_s))
     if not kept:
-        raise LookError("no picture yet: the camera has not sent one since Nova started")
+        raise LookError("no picture yet: the camera has not sent one since Sara started")
     times = [k.t for k in kept]
     keys = [i for i, k in enumerate(kept) if k.key]
     if not keys:

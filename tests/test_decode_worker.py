@@ -1,4 +1,4 @@
-"""VideoWorker decoding without a camera (and without a GPU unless NOVA_TEST_GPU is set): hardware
+"""VideoWorker decoding without a camera (and without a GPU unless SARA_TEST_GPU is set): hardware
 fallback, size across reconnects, corrupt packets, the no-picture watchdog, the frame-rate clamp,
 open-error logging and re-resolution."""
 import logging
@@ -202,7 +202,7 @@ def test_hw_open_failure_falls_back_to_software_at_once(qapp, caplog):
 
 
 def test_an_nvidia_index_that_does_not_open_is_answered_with_gpu_0(qapp, caplog):
-    """NOVA_GPU_DEVICES = 0,1 carried to a machine with one card: the cameras dealt GPU 1 got "invalid
+    """SARA_GPU_DEVICES = 0,1 carried to a machine with one card: the cameras dealt GPU 1 got "invalid
     device ordinal", decoded in software and recorded with libx264, 30 % of a core each instead of 2."""
     w = _worker(accel="cuda", gpu="1")
     seen = []
@@ -238,9 +238,9 @@ def test_a_windows_adapter_index_that_does_not_open_is_answered_with_gpu_0(qapp,
         with caplog.at_level(logging.WARNING):
             assert w._open_hw_decoder(None, "h264") == ("CTX", "h264 + hwaccel", None)
         assert seen == ["2", "0"] and w.get_gpu_idx() == 0
-        assert "GPU 2 (--gpu / NOVA_GPU_DEVICES) does not open on this machine; using GPU 0" in caplog.text
+        assert "GPU 2 (--gpu / SARA_GPU_DEVICES) does not open on this machine; using GPU 0" in caplog.text
         assert words in caplog.text
-    monkeypatch.delenv("NOVA_GPU_DEVICES", raising=False)
+    monkeypatch.delenv("SARA_GPU_DEVICES", raising=False)
     w = _worker(accel="d3d11va")                            # no index given: FFmpeg's own adapter, one try
     calls = []
     w._open_hw_decoder_on = lambda base, codec_name: calls.append(w._hw_device("d3d11va")) or (None, None, "no")
@@ -250,7 +250,7 @@ def test_a_windows_adapter_index_that_does_not_open_is_answered_with_gpu_0(qapp,
 def test_an_nvidia_card_without_its_kernel_driver_is_the_reason(qapp, monkeypatch):
     """A new mainboard did not hold the key NVIDIA's module is signed with, and Secure Boot refused the
     module: every camera said `No working HW decoder for --accel=cuda (h264_cuvid: Generic error in an external
-    library; h264 + cuda: Generic error in an external library)`, and `nova status` the same."""
+    library; h264 + cuda: Generic error in an external library)`, and `sara status` the same."""
     import util
     monkeypatch.setattr(util, "LINUX", True)
     monkeypatch.setattr(util, "WSL", False)
@@ -280,12 +280,12 @@ def test_vaapi_looks_for_its_node_unless_gpu_names_one(qapp, monkeypatch, tmp_pa
         (tmp_path / node / "device").mkdir(parents=True)
         (tmp_path / node / "device" / "vendor").write_text(vendor)
     monkeypatch.setattr(util, "DRM_ROOT", str(tmp_path))
-    monkeypatch.delenv("NOVA_GPU_DEVICES", raising=False)
+    monkeypatch.delenv("SARA_GPU_DEVICES", raising=False)
     w = _worker(accel="vaapi")
     assert w._hw_device("vaapi") == "/dev/dri/renderD129" and not w.gpu_given()
     w = _worker(accel="vaapi", gpu="0")
     assert w._hw_device("vaapi") == "/dev/dri/renderD128" and w.gpu_given()
-    monkeypatch.setenv("NOVA_GPU_DEVICES", "0")
+    monkeypatch.setenv("SARA_GPU_DEVICES", "0")
     assert _worker(accel="vaapi")._hw_device("vaapi") == "/dev/dri/renderD128"
 
 
@@ -658,7 +658,7 @@ def test_a_decoder_that_never_answers_is_left_for_the_software_one(qapp, monkeyp
 
 
 def test_a_decoder_that_worked_and_stops_answering_is_asked_again_not_replaced(qapp, monkeypatch, caplog):
-    """What was asked for, attached and delivered pictures is not moved to the CPU by Nova: the connection
+    """What was asked for, attached and delivered pictures is not moved to the CPU by Sara: the connection
     ends with the reason, and the next one opens the board's decoder again."""
     import threading
     monkeypatch.setattr(videoworker, "HW_ANSWER_S", 0.2)
@@ -797,7 +797,7 @@ def _av1_clip(path, size=(640, 360)):
 
 
 def test_a_gpu_decoder_is_looked_up_by_what_the_stream_is_not_by_the_library_that_decodes_it(qapp, tmp_path, monkeypatch):
-    """FFmpeg hands an AV1 stream to libdav1d.  Nova asked for `libdav1d_cuvid`, which no build has, then gave
+    """FFmpeg hands an AV1 stream to libdav1d.  Sara asked for `libdav1d_cuvid`, which no build has, then gave
     libdav1d a device it cannot use: `--accel` with an AV1 camera ended in `cuda cannot decode libdav1d` and
     the CPU on every system (RTX 4090, Apple M6)."""
     dav1d = SimpleNamespace(name="libdav1d", canonical_name="av1")
@@ -913,9 +913,9 @@ def test_an_av1_stream_without_a_gpu_for_it_is_decoded_by_the_library(qapp, tmp_
     assert w._session_frames >= 70 and _said(caplog, "First frame (libdav1d, SW")
 
 
-@pytest.mark.skipif(not os.getenv("NOVA_TEST_GPU"), reason="set NOVA_TEST_GPU=<index> to test NVDEC on that GPU")
+@pytest.mark.skipif(not os.getenv("SARA_TEST_GPU"), reason="set SARA_TEST_GPU=<index> to test NVDEC on that GPU")
 def test_cuvid_on_a_real_gpu(qapp, clip, caplog):
-    gpu = os.environ["NOVA_TEST_GPU"]
+    gpu = os.environ["SARA_TEST_GPU"]
     caplog.set_level(logging.INFO)
     w = _worker(str(clip), accel="cuda", gpu=gpu)
     w.rec_on = True
@@ -934,15 +934,15 @@ def test_cuvid_on_a_real_gpu(qapp, clip, caplog):
     with av.open(str(clip)) as c:
         bad._stream_loop(c, "clip")
     assert bad._hw_fail is None and bad.gpu_idx == 0 and bad._session_frames >= 70
-    assert _said(caplog, "GPU 99 (--gpu / NOVA_GPU_DEVICES) does not open on this machine; using GPU 0")
+    assert _said(caplog, "GPU 99 (--gpu / SARA_GPU_DEVICES) does not open on this machine; using GPU 0")
 
 
-@pytest.mark.skipif(not os.getenv("NOVA_TEST_GPU"), reason="set NOVA_TEST_GPU=<index> to test NVDEC on that GPU")
+@pytest.mark.skipif(not os.getenv("SARA_TEST_GPU"), reason="set SARA_TEST_GPU=<index> to test NVDEC on that GPU")
 def test_an_av1_stream_on_a_real_nvidia_gpu(qapp, tmp_path, caplog):
     """An RTX 30 or later decodes AV1; an older card refuses and libdav1d decodes, with the reason in the log."""
     clip = _av1_clip(tmp_path / "av1.mkv")
     caplog.set_level(logging.INFO)
-    w = _worker(str(clip), accel="cuda", gpu=os.environ["NOVA_TEST_GPU"])
+    w = _worker(str(clip), accel="cuda", gpu=os.environ["SARA_TEST_GPU"])
     with av.open(str(clip)) as c:
         w._stream_loop(c, "clip")
     assert w._session_frames >= 65
@@ -950,7 +950,7 @@ def test_an_av1_stream_on_a_real_nvidia_gpu(qapp, tmp_path, caplog):
         (_said(caplog, "No working HW decoder for --accel=cuda (av1_cuvid") and _said(caplog, "First frame (libdav1d, SW"))
 
 
-@pytest.mark.skipif(not os.environ.get("NOVA_TEST_MAC"), reason="set NOVA_TEST_MAC=1 on a Mac to test its VideoToolbox")
+@pytest.mark.skipif(not os.environ.get("SARA_TEST_MAC"), reason="set SARA_TEST_MAC=1 on a Mac to test its VideoToolbox")
 def test_an_av1_stream_on_a_real_mac(qapp, tmp_path, caplog):
     """An Apple M3 or later decodes AV1 in hardware (seen on an M6); every other Mac has no AV1 decoder, and
     there VideoToolbox refuses the stream and libdav1d decodes it, with the reason in the log."""
@@ -964,7 +964,7 @@ def test_an_av1_stream_on_a_real_mac(qapp, tmp_path, caplog):
         (_said(caplog, "av1 + videotoolbox") and _said(caplog, "First frame (libdav1d, SW"))
 
 
-@pytest.mark.skipif(not os.environ.get("NOVA_TEST_MAC"), reason="set NOVA_TEST_MAC=1 on a Mac to test its VideoToolbox")
+@pytest.mark.skipif(not os.environ.get("SARA_TEST_MAC"), reason="set SARA_TEST_MAC=1 on a Mac to test its VideoToolbox")
 def test_videotoolbox_on_a_real_mac_joined_between_two_key_pictures(qapp, tmp_path, caplog):
     """45 pictures come before the stream's first key picture.  An Apple M6 refused each of them and the
     camera went to the software decoder; an Intel iMac took them in silence.  Both now begin at the key picture.
@@ -982,7 +982,7 @@ def test_videotoolbox_on_a_real_mac_joined_between_two_key_pictures(qapp, tmp_pa
     assert not _said(caplog, "rejected a video packet") and not _said(caplog, "failed to decode")
 
 
-@pytest.mark.skipif(not os.environ.get("NOVA_TEST_MAC"), reason="set NOVA_TEST_MAC=1 on a Mac to test its VideoToolbox")
+@pytest.mark.skipif(not os.environ.get("SARA_TEST_MAC"), reason="set SARA_TEST_MAC=1 on a Mac to test its VideoToolbox")
 def test_videotoolbox_on_a_real_mac_with_a_hole_in_the_stream(qapp, tmp_path, caplog):
     """Half of one picture arrives, 40 pictures before the next key picture (where a hole in the stream
     begins or ends; whole pictures that are missing an Apple M6 decodes around in silence).  It refused that
@@ -1039,8 +1039,8 @@ class SilentContainer:
 
 def test_a_read_that_took_the_whole_timeout_ends_the_connection(qapp, clip, caplog):
     """A camera drops its session without a word (a MacBook woken from sleep found one so).  The read is
-    cut after NOVA_TIMEOUT, and FFmpeg's RTSP reader answers that cut with the part of a picture it had,
-    as a packet: Nova went on, and gave the connection up only at the next cut, 20 s after the wake with
+    cut after SARA_TIMEOUT, and FFmpeg's RTSP reader answers that cut with the part of a picture it had,
+    as a packet: Sara went on, and gave the connection up only at the next cut, 20 s after the wake with
     a still picture.  The packet that took the whole time is the cut."""
     caplog.set_level(logging.DEBUG)
     w = _worker(str(clip))
@@ -1116,14 +1116,14 @@ def test_stop_reports_whether_the_thread_ended(qapp):
 
 
 def test_accel_in_build_looks_at_the_decoders(monkeypatch):
-    """The arm64 wheel has no NVIDIA and no Intel decoder: `nova doctor` answered "--accel cuda has a
+    """The arm64 wheel has no NVIDIA and no Intel decoder: `sara doctor` answered "--accel cuda has a
     decoder in this FFmpeg build" from a table of names (seen on GitHub's ARM runner)."""
     monkeypatch.setattr(videoworker, "HWACCELS", ["drm"])
     monkeypatch.setattr(videoworker, "CODECS_AVAILABLE", {"h264", "h264_v4l2m2m", "hevc_v4l2m2m", "libx264"})
     assert not videoworker.accel_in_build("cuda") and not videoworker.accel_in_build("qsv")
     assert videoworker.accel_in_build("v4l2m2m") and videoworker.accel_in_build("drm") and videoworker.accel_in_build("")
     assert not videoworker.accel_in_build("vaapi") and not videoworker.accel_in_build("nonsense")
-    assert videoworker.accel_supported("cuda")           # still a name Nova tries: software when it does not open
+    assert videoworker.accel_supported("cuda")           # still a name Sara tries: software when it does not open
     monkeypatch.setattr(videoworker, "CODECS_AVAILABLE", {"h264_cuvid"})
     assert videoworker.accel_in_build("cuda") and videoworker.accel_in_build("nvdec")
 
@@ -1133,7 +1133,7 @@ def test_audio_that_stops_while_video_flows_reconnects_when_it_is_used(qapp, tmp
     minutes (video alone on the wire, audio again for a new client): the recordings went on without sound
     until the wall was stopped, and the log said nothing."""
     clip = _write_clip(tmp_path / "quiet.nut", frames=100, audio_s=1)       # 4 s of video, 1 s of audio
-    monkeypatch.setenv("NOVA_AUDIO_STALL", "0.5")
+    monkeypatch.setenv("SARA_AUDIO_STALL", "0.5")
     caplog.set_level(logging.DEBUG)
 
     def play(**on):
@@ -1154,15 +1154,15 @@ def test_audio_that_stops_while_video_flows_reconnects_when_it_is_used(qapp, tmp
         del caplog.records[:]
         w._stream_loop(SlowContainer(c, 0.01), "quiet")
     assert not any("no audio for" in r.getMessage() for r in caplog.records)
-    monkeypatch.setenv("NOVA_AUDIO_STALL", "0")        # switched off
+    monkeypatch.setenv("SARA_AUDIO_STALL", "0")        # switched off
     assert not play(rec_on=True)[1]
-    monkeypatch.setenv("NOVA_AUDIO_STALL", "nonsense")
+    monkeypatch.setenv("SARA_AUDIO_STALL", "nonsense")
     assert videoworker._audio_stall_s() == videoworker.AUDIO_STALL_S
 
 
 def test_a_stream_without_audio_never_waits_for_it(qapp, tmp_path, monkeypatch, caplog):
     silent = _write_clip(tmp_path / "silent.nut", frames=50)                # video alone
-    monkeypatch.setenv("NOVA_AUDIO_STALL", "0.01")
+    monkeypatch.setenv("SARA_AUDIO_STALL", "0.01")
     caplog.set_level(logging.DEBUG)
     w = _worker(str(silent)); w.rec_on = True
     with av.open(str(silent)) as c:
@@ -1235,7 +1235,7 @@ def test_audio_that_stops_when_the_camera_s_clock_starts_again_is_fetched_within
     the sessions that exist (captured on the wire). The watchdog waited its 30 s each time, seven times a
     day per camera; timestamps that go back this far say at once what has happened."""
     clip = _write_clip(tmp_path / "wrap.nut", frames=100, audio_s=4)        # 4 s of both
-    monkeypatch.setenv("NOVA_AUDIO_STALL", "30")
+    monkeypatch.setenv("SARA_AUDIO_STALL", "30")
     monkeypatch.setattr(videoworker, "AUDIO_AFTER_BACK_S", 0.4)
     caplog.set_level(logging.DEBUG)
 
@@ -1254,7 +1254,7 @@ def test_audio_that_stops_when_the_camera_s_clock_starts_again_is_fetched_within
     assert any("the video timestamps went back 11930 s" in r.getMessage() for r in caplog.records)
     assert not play(at=30, back=2 ** 30 / 90000, audio_goes=False)[1]      # the audio goes on: nothing to fetch
     assert not play(at=30, back=1.0)[1]                                    # a second back is no new clock: the usual wait
-    monkeypatch.setenv("NOVA_AUDIO_STALL", "0")                            # switched off stays switched off
+    monkeypatch.setenv("SARA_AUDIO_STALL", "0")                            # switched off stays switched off
     assert not play(at=30, back=2 ** 30 / 90000)[1]
 
 
@@ -1515,7 +1515,7 @@ def test_an_accel_this_machine_has_no_gpu_for_is_said_once(qapp, clip, monkeypat
 def test_a_gpu_decoder_that_does_not_keep_up_stays_and_is_named_once(qapp, caplog):
     """An NVIDIA ION of 2010 decoding a 15 Mbit/s camera through VA-API: 57 ms a picture, one every 40 ms.
     The camera ended the connection every six seconds and the log had nothing but `stream ended`.  For four
-    days Nova moved such a camera to the software decoder by itself; on a Raspberry Pi 5 that took a 2160p
+    days Sara moved such a camera to the software decoder by itself; on a Raspberry Pi 5 that took a 2160p
     stream off the board's decoder and filled the board.  A decoder that was asked for and delivers pictures
     stays, and the log says what would help."""
     caplog.set_level(logging.WARNING)
@@ -1629,7 +1629,7 @@ def test_a_gpu_decoder_is_not_named_for_one_late_stretch(qapp, caplog):
 
 
 def test_vdpau_without_an_x_display_is_said_once(qapp, monkeypatch):
-    """`nova record --accel vdpau` over ssh: `Cannot open the X11 display`, and a new try every few minutes."""
+    """`sara record --accel vdpau` over ssh: `Cannot open the X11 display`, and a new try every few minutes."""
     monkeypatch.setattr(videoworker, "accel_in_build", lambda a: True)
     monkeypatch.setattr(videoworker, "accel_obstacle", lambda a: None)
     w = _worker(accel="vdpau")
@@ -1749,8 +1749,8 @@ def test_a_hardware_decoder_is_announced_when_it_has_decoded(qapp, caplog):
     assert not dec.is_hw and not _said(caplog, "🚀") and _said(caplog, "produced no frames after 3 keyframes")
 
 
-# ---------------------------------------------------------------- what `nova status` is told
-def test_a_camera_that_is_not_on_the_decoder_it_was_given_says_so_for_nova_status(qapp):
+# ---------------------------------------------------------------- what `sara status` is told
+def test_a_camera_that_is_not_on_the_decoder_it_was_given_says_so_for_sara_status(qapp):
     """The line about a decoder that was left for the CPU is a warning, and the quiet presets (-l ERROR,
     -l CRITICAL) do not write warnings: whoever names a decoder could not see that it is not in use."""
     plain = _worker()

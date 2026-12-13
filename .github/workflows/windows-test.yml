@@ -1,6 +1,6 @@
 name: Windows test
 
-# By hand only (gh workflow run windows-test.yml, or Actions > Windows test > Run workflow): Nova on Windows the
+# By hand only (gh workflow run windows-test.yml, or Actions > Windows test > Run workflow): Sara on Windows the
 # two ways docs/install.md describes (Option A python.org CPython + PyPI wheels, Option B MSYS2 UCRT64), each
 # with pytest and an end-to-end run from the launcher. The runners have no GPU, no GPU driver and no audio
 # device: hardware decoding falls back to software, and MSYS2's Qt cannot open a window there (no software GL).
@@ -37,9 +37,9 @@ jobs:
           gh release download $env:MEDIAMTX -R bluenviron/mediamtx -p "mediamtx_$($env:MEDIAMTX)_windows_amd64.zip" -D mtx
           Expand-Archive mtx\*.zip -DestinationPath mtx
           ffmpeg -hide_banner -version | Select-Object -First 1
-      - name: nova doctor
+      - name: sara doctor
         shell: cmd
-        run: nova.bat doctor
+        run: sara.bat doctor
       - name: OpenGL as Qt and PyOpenGL see it
         if: always()
         shell: cmd
@@ -48,16 +48,16 @@ jobs:
         if: always()
         shell: cmd
         run: venv\Scripts\python -m pytest -rs
-      - name: End to end, no GPU driver (nova.bat start/status/restart/stop, 5 windows)
+      - name: End to end, no GPU driver (sara.bat start/status/restart/stop, 5 windows)
         if: always()
         timeout-minutes: 15
         shell: cmd
-        run: venv\Scripts\python .github\wintest\e2e.py --launcher "cmd /c nova.bat" --mediamtx mtx\mediamtx.exe --gl fails --out e2e-out
-      - name: End to end, no windows (nova.bat record, 4 cameras)
+        run: venv\Scripts\python .github\wintest\e2e.py --launcher "cmd /c sara.bat" --mediamtx mtx\mediamtx.exe --gl fails --out e2e-out
+      - name: End to end, no windows (sara.bat record, 4 cameras)
         if: always()
         timeout-minutes: 15
         shell: cmd
-        run: venv\Scripts\python .github\wintest\e2e.py --launcher "cmd /c nova.bat" --mediamtx mtx\mediamtx.exe --gl headless --out e2e-headless
+        run: venv\Scripts\python .github\wintest\e2e.py --launcher "cmd /c sara.bat" --mediamtx mtx\mediamtx.exe --gl headless --out e2e-headless
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -115,11 +115,11 @@ jobs:
         run: |
           gh release download $env:MEDIAMTX -R bluenviron/mediamtx -p "mediamtx_$($env:MEDIAMTX)_windows_amd64.zip" -D mtx
           Expand-Archive mtx\*.zip -DestinationPath mtx
-      - name: nova doctor
-        run: ./nova doctor
+      - name: sara doctor
+        run: ./sara doctor
       - name: launcher help
         if: always()
-        run: ./nova -h > help.txt && head -5 help.txt
+        run: ./sara -h > help.txt && head -5 help.txt
       - name: OpenGL as Qt and PyOpenGL see it
         if: always()
         run: venv/bin/python .github/wintest/gldiag.py
@@ -133,11 +133,11 @@ jobs:
         if: always()
         continue-on-error: true
         timeout-minutes: 15
-        run: venv/bin/python .github/wintest/e2e.py --launcher "sh ./nova" --mediamtx mtx/mediamtx.exe --ffmpeg ffmpeg --gl fails --out e2e-out
-      - name: End to end, no windows (./nova record, 4 cameras)
+        run: venv/bin/python .github/wintest/e2e.py --launcher "sh ./sara" --mediamtx mtx/mediamtx.exe --ffmpeg ffmpeg --gl fails --out e2e-out
+      - name: End to end, no windows (./sara record, 4 cameras)
         if: always()
         timeout-minutes: 15
-        run: venv/bin/python .github/wintest/e2e.py --launcher "sh ./nova" --mediamtx mtx/mediamtx.exe --ffmpeg ffmpeg --gl headless --out e2e-headless
+        run: venv/bin/python .github/wintest/e2e.py --launcher "sh ./sara" --mediamtx mtx/mediamtx.exe --ffmpeg ffmpeg --gl headless --out e2e-headless
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -335,7 +335,7 @@ def test_a_file_that_is_read_is_never_doubted(monkeypatch):
 
 
 def test_the_steps_can_be_kept_as_they_come(monkeypatch):
-    monkeypatch.setenv("NOVA_TIMESTAMP_STEPS", "keep")
+    monkeypatch.setenv("SARA_TIMESTAMP_STEPS", "keep")
     clock, tl = _clocked(monkeypatch)
     outs = _feed(tl, clock, [(i * 0.1, 50.0 + i * 0.1) for i in range(20)]
                  + [(2.0 + i * 0.1, 51.9 + 1.1 + i * 0.1) for i in range(5)]      # forward: a gap
@@ -388,7 +388,7 @@ def test_ten_minutes_of_a_camera_whose_sender_reports_do_not_fit(monkeypatch):
         assert max(settled) - min(settled) < 0.05, kind
     assert abs(err["a"][-1] - err["v"][-1]) < 0.7        # as they started (bursts of 0.4 and 0.64 s)
 
-    monkeypatch.setenv("NOVA_TIMESTAMP_STEPS", "keep")
+    monkeypatch.setenv("SARA_TIMESTAMP_STEPS", "keep")
     watch, old = _record(monkeypatch, packets)
     assert old["v"][-1] - old["v"][0] > 20 and old["a"][-1] - old["a"][0] > 20     # what it was
 

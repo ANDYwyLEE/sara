@@ -1,4 +1,4 @@
-"""recent.py: a camera's last packets kept in memory, and the stills `nova look` makes of them."""
+"""recent.py: a camera's last packets kept in memory, and the stills `sara look` makes of them."""
 import io
 import logging
 
@@ -95,14 +95,14 @@ def test_the_memory_a_camera_may_take_is_limited_whatever_the_time(cam, caplog):
     held = r.held()
     assert held["bytes"] <= 20_000 < held["bytes"] + 20_000 and len(r._kept) < 60
     said = [m for m in caplog.messages if "--recent" in m]
-    assert len(said) == 1 and "NOVA_RECENT_MB" in said[0]   # said once, not for every packet
+    assert len(said) == 1 and "SARA_RECENT_MB" in said[0]   # said once, not for every packet
     assert which(pixels(r.look()[0])) == 59                 # the newest is still there
 
 
 def test_megabytes_come_from_the_environment(monkeypatch):
-    monkeypatch.setenv("NOVA_RECENT_MB", "64")
+    monkeypatch.setenv("SARA_RECENT_MB", "64")
     assert Recent(60).max_bytes == 64 << 20 and Recent().max_bytes == recent.KEPT_BYTES
-    monkeypatch.setenv("NOVA_RECENT_MB", "many")
+    monkeypatch.setenv("SARA_RECENT_MB", "many")
     assert Recent(60).max_bytes == recent.RECENT_MB << 20
 
 
@@ -385,7 +385,7 @@ def test_a_camera_that_only_keeps_its_packets_is_not_decoded(app, cam, tmp_path,
     finally:
         videoworker._VideoDecode.open = real
     assert not opened and w._session_frames == 60 and w.size() == (W, H)
-    assert any("First packet (h264 320x180) not decoded: its packets are kept for `nova look`" in m for m in caplog.messages)
+    assert any("First packet (h264 320x180) not decoded: its packets are kept for `sara look`" in m for m in caplog.messages)
     assert len(w.recent._kept) == 60
     assert which(pixels(w.recent.look()[0])) == 59
 
@@ -398,7 +398,7 @@ def test_without_that_a_headless_camera_is_decoded_as_ever(app, cam, tmp_path, c
 
 
 def test_core_says_when_nothing_takes_a_camera_s_pictures(app, tmp_path, monkeypatch):
-    import novacore
+    import saracore
     made = []
 
     class Worker:
@@ -412,12 +412,12 @@ def test_core_says_when_nothing_takes_a_camera_s_pictures(app, tmp_path, monkeyp
     stub = lambda *a, **kw: type("P", (), {"stat_sig": type("S", (), {"connect": lambda self, f: None})(),      # noqa: E731
                                            "set_dir": lambda self, d: None, "set_interval": lambda self, i: None})()
     for name in ("AudioPlayer", "AVRecorder", "AVStreamer"):
-        monkeypatch.setattr(novacore, name, stub)
-    monkeypatch.setattr(novacore, "VideoWorker", Worker)
-    monkeypatch.setattr(novacore, "KeepAwake", lambda name: None)
+        monkeypatch.setattr(saracore, name, stub)
+    monkeypatch.setattr(saracore, "VideoWorker", Worker)
+    monkeypatch.setattr(saracore, "KeepAwake", lambda name: None)
 
     def core(headless, recent, record=False, target=None):
-        novacore.NovaCore("rtsp://10.0.0.9/s", 30, False, None, headless, record, None, False, "cam", str(tmp_path),
+        saracore.SaraCore("rtsp://10.0.0.9/s", 30, False, None, headless, record, None, False, "cam", str(tmp_path),
                           str(tmp_path), None, None, target, recent=recent)
         return made[-1].kept_only, made[-1].recent_s
 
@@ -439,8 +439,8 @@ def test_trouble_with_that_memory_is_not_the_camera_s(app, cam, tmp_path, caplog
 
 # ---------------------------------------------------------------- end to end
 
-def test_nova_look_gets_a_still_from_a_running_camera(tmp_path, monkeypatch):
-    """nova.py --headless --recent, asked over its control channel as `nova look` asks: the camera is not
+def test_sara_look_gets_a_still_from_a_running_camera(tmp_path, monkeypatch):
+    """sara.py --headless --recent, asked over its control channel as `sara look` asks: the camera is not
     decoded, and the still is one of its pictures."""
     import os
     import signal
@@ -455,7 +455,7 @@ def test_nova_look_gets_a_still_from_a_running_camera(tmp_path, monkeypatch):
     address = cams.control_address("looked")
     src = camera(tmp_path, n=60)
     log = tmp_path / "out.log"
-    cmd = [sys.executable, "-u", os.path.join(root, "nova.py"), "--headless", "--recent", "30s", "-i", src, "-n", "looked",
+    cmd = [sys.executable, "-u", os.path.join(root, "sara.py"), "--headless", "--recent", "30s", "-i", src, "-n", "looked",
            "--snapshot-dir", str(tmp_path / "snap"), "--control", address, "-l", "INFO"]
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if windows else {}
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=root)
@@ -468,7 +468,7 @@ def test_nova_look_gets_a_still_from_a_running_camera(tmp_path, monkeypatch):
         while time.time() < deadline and p.poll() is None and not (reply and reply.get("ok")):
             time.sleep(0.5)
             reply = cams.control(address, {"cmd": "look", "path": path}, timeout=30)
-        assert p.poll() is None, "nova.py exited early:\n" + said()
+        assert p.poll() is None, "sara.py exited early:\n" + said()
         assert reply and reply["ok"], f"{reply}\n{said()}"
         assert (reply["width"], reply["height"]) == (W, H) and 0 <= which(pixels(open(path, "rb").read())) < 60
         sheet = cams.control(address, {"cmd": "look", "path": path, "from": time.time() - 30, "tiles": 4}, timeout=30)
@@ -479,11 +479,11 @@ def test_nova_look_gets_a_still_from_a_running_camera(tmp_path, monkeypatch):
         try:
             p.wait(timeout=30)
         except subprocess.TimeoutExpired:
-            assert windows, "nova.py did not quit on SIGINT:\n" + said()
+            assert windows, "sara.py did not quit on SIGINT:\n" + said()
     finally:
         if p.poll() is None:
             p.kill()
             p.wait()
     out = said()
-    assert "not decoded: its packets are kept for `nova look`" in out and "First frame" not in out, out
+    assert "not decoded: its packets are kept for `sara look`" in out and "First frame" not in out, out
     assert "Traceback" not in out, out

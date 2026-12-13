@@ -1,4 +1,4 @@
-"""examples/detector: the example of a detector beside Nova, run as a user runs it, against a `nova` that is the real
+"""examples/detector: the example of a detector beside Sara, run as a user runs it, against a `sara` that is the real
 launcher (cams.main) with the made-up cameras of api_world, each call in a process of its own.  The world's gate
 shows a still scene with a mark that moves 25 pixels a picture; its streams end with the reasons a test gives."""
 import json
@@ -17,21 +17,21 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DETECTOR = os.path.join(ROOT, "examples", "detector", "detector.py")
 
 FAKE = '''#!{python}
-"""`nova` of the made-up cameras: every call a world of its own (the world's clock stands still), the calls written
-down with what they printed; the n-th stream ends with the n-th reason of FAKE_NOVA_ENDS."""
+"""`sara` of the made-up cameras: every call a world of its own (the world's clock stands still), the calls written
+down with what they printed; the n-th stream ends with the n-th reason of FAKE_SARA_ENDS."""
 import contextlib, io, json, os, sys
 sys.path[:0] = [{root!r}, {tests!r}]
 import api_world, cams, relay
-here = os.environ["FAKE_NOVA_DIR"]
+here = os.environ["FAKE_SARA_DIR"]
 log = os.path.join(here, "calls")
 calls = [json.loads(x) for x in open(log)] if os.path.exists(log) else []
 streams = sum(c["args"][0] == "stream" for c in calls)
-ends = json.loads(os.environ.get("FAKE_NOVA_ENDS") or "[]")
+ends = json.loads(os.environ.get("FAKE_SARA_ENDS") or "[]")
 reason = ends[streams] if streams < len(ends) else "stopped"
 world = os.path.join(here, f"world{{len(calls)}}-{{os.getpid()}}")
 os.makedirs(world)
 w = api_world.World(world)
-w.stop_streams = not os.environ.get("FAKE_NOVA_OPEN")       # (open: the camera goes on sending nothing new)
+w.stop_streams = not os.environ.get("FAKE_SARA_OPEN")       # (open: the camera goes on sending nothing new)
 end_all = relay.Relay.end_all
 relay.Relay.end_all = lambda self, code, message, wait=0.0: end_all(self, reason, f"the test ends it: {{reason}}", wait)
 if sys.argv[1] == "stream":
@@ -55,21 +55,21 @@ sys.exit(code)
 
 
 @pytest.fixture
-def nova(tmp_path):
+def sara(tmp_path):
     if os.name == "nt":
-        pytest.skip("nova stream is not on Windows yet")
-    fake = tmp_path / "nova"
+        pytest.skip("sara stream is not on Windows yet")
+    fake = tmp_path / "sara"
     fake.write_text(FAKE.format(python=sys.executable, root=ROOT, tests=os.path.join(ROOT, "tests")))
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     return fake
 
 
-def run(nova, tmp_path, *args, ends=(), open_=False, **kw):
-    env = dict(os.environ, FAKE_NOVA_DIR=str(tmp_path), FAKE_NOVA_ENDS=json.dumps(list(ends)),
+def run(sara, tmp_path, *args, ends=(), open_=False, **kw):
+    env = dict(os.environ, FAKE_SARA_DIR=str(tmp_path), FAKE_SARA_ENDS=json.dumps(list(ends)),
                QT_QPA_PLATFORM="offscreen")
     if open_:
-        env["FAKE_NOVA_OPEN"] = "1"
-    return subprocess.Popen([sys.executable, DETECTOR, *args, "--nova", str(nova)], env=env, text=True,
+        env["FAKE_SARA_OPEN"] = "1"
+    return subprocess.Popen([sys.executable, DETECTOR, *args, "--sara", str(sara)], env=env, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
 
 
@@ -94,13 +94,13 @@ def holds(region, box, slack=4):
             and (ry + rh) * h >= bottom - slack)
 
 
-def test_the_example_notes_the_moving_mark_reopens_after_each_end_and_gives_up_when_the_camera_stops(nova, tmp_path):
+def test_the_example_notes_the_moving_mark_reopens_after_each_end_and_gives_up_when_the_camera_stops(sara, tmp_path):
     """One note per stream (the mark moves all through its 20 pictures: one thing, ended with the stream), its
-    region around the mark in the picture of its moment, written by the real `nova note` (in a thread of the
+    region around the mark in the picture of its moment, written by the real `sara note` (in a thread of the
     example's own, beside its next stream).  After `fell_behind` it
     asks again from its last picture and looks at none twice (memory begins that stream at a key picture it has
     seen); after `changed` again from now; `stopped` ends it with exit 1."""
-    p = run(nova, tmp_path, "gate", ends=["fell_behind", "changed", "stopped"])
+    p = run(sara, tmp_path, "gate", ends=["fell_behind", "changed", "stopped"])
     out, err = p.communicate(timeout=120)
     assert p.returncode == 1, err
     got = calls(tmp_path)
@@ -120,10 +120,10 @@ def test_the_example_notes_the_moving_mark_reopens_after_each_end_and_gives_up_w
     assert len(out.splitlines()) == 2 and "the stream ended: stopped" in err
 
 
-def test_sigterm_ends_its_stream_writes_what_it_saw_and_exits_0(nova, tmp_path):
-    """SIGTERM (and SIGINT) end the example as its user means it: its `nova stream` ends with `closed` and exit 0,
+def test_sigterm_ends_its_stream_writes_what_it_saw_and_exits_0(sara, tmp_path):
+    """SIGTERM (and SIGINT) end the example as its user means it: its `sara stream` ends with `closed` and exit 0,
     the thing it was watching is noted, and it exits 0 with nothing on standard error but its own lines."""
-    p = run(nova, tmp_path, "gate", open_=True)
+    p = run(sara, tmp_path, "gate", open_=True)
     try:
         deadline = time.time() + 60
         while not (tmp_path / "streaming").exists() and time.time() < deadline:
@@ -143,17 +143,17 @@ def test_sigterm_ends_its_stream_writes_what_it_saw_and_exits_0(nova, tmp_path):
     assert "Traceback" not in err and len(out.splitlines()) == 1
 
 
-def test_a_camera_without_event_files_is_told_before_anything_is_watched(nova, tmp_path):
+def test_a_camera_without_event_files_is_told_before_anything_is_watched(sara, tmp_path):
     """Notes go into the camera's event files: the world's yard writes none, so the example says what its owner
     switches on and exits 1 before it opens a stream (with --dry it would watch and print)."""
-    p = run(nova, tmp_path, "yard")
+    p = run(sara, tmp_path, "yard")
     out, err = p.communicate(timeout=60)
     assert p.returncode == 1 and "--events" in err and out == ""
     assert [c["args"][0] for c in calls(tmp_path)] == ["cameras"]
 
 
-def test_dry_prints_the_notes_it_would_write_and_writes_none(nova, tmp_path):
-    p = run(nova, tmp_path, "gate", "--dry")
+def test_dry_prints_the_notes_it_would_write_and_writes_none(sara, tmp_path):
+    p = run(sara, tmp_path, "gate", "--dry")
     out, err = p.communicate(timeout=60)
     assert p.returncode == 1, err                                   # (the stream ends: the camera was stopped)
     assert [c["args"][0] for c in calls(tmp_path)] == ["stream"]

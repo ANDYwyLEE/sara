@@ -1,4 +1,4 @@
-"""keep.py and `nova keep`: how long recordings and event files stay.  The one part of Nova that deletes, so every
+"""keep.py and `sara keep`: how long recordings and event files stay.  The one part of Sara that deletes, so every
 condition a file must meet before it goes is a test here, each with real files in a temporary folder: what is
 not the recorder's, what is in a sub-folder or behind a link, the file being written and young files, folders two
 cameras share and folders such as the home folder, rules out of range, a clock set back or forward, a full disk,
@@ -222,12 +222,12 @@ def test_two_cameras_that_share_a_folder_are_refused_and_nothing_is_deleted(tmp_
                                                                                    ev / "yard")}).refused is None
 
 
-@pytest.mark.parametrize("which", ["root", "home", "above home", "nova", "empty", "unset"])
+@pytest.mark.parametrize("which", ["root", "home", "above home", "sara", "empty", "unset"])
 def test_a_folder_such_as_the_root_or_the_home_folder_is_refused(tmp_path, monkeypatch, which):
     """Nothing is ever listed there: plan() is not reached."""
     home = tmp_path / "home"
     days_of(home, 3)
-    folder = {"root": os.path.abspath(os.sep), "home": str(home), "above home": str(tmp_path), "nova": ROOT,
+    folder = {"root": os.path.abspath(os.sep), "home": str(home), "above home": str(tmp_path), "sara": ROOT,
               "empty": "", "unset": None}[which]
     monkeypatch.setattr(keep, "plan", lambda *a, **k: pytest.fail("plan() reached for " + which))
     got = keep.enforce(str(tmp_path / "cameras.ini"), "gate", {"recording folder": folder, "events folder": None},
@@ -250,7 +250,7 @@ def _short(path):
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows' ways of naming one folder: drive letters, \\\\?\\, 8.3 names, case")
 def test_on_windows_every_name_of_a_folder_is_that_folder_to_the_guards(tmp_path):
-    """A disk's root, the home folder, Nova's folder and another camera's folder are refused under any name Windows
+    """A disk's root, the home folder, Sara's folder and another camera's folder are refused under any name Windows
     gives them: either slash, any case, the \\\\?\\ prefix (realpath keeps it where it is given: the home folder
     named so was let through), an 8.3 name; a folder on another drive is never inside one on this drive."""
     home = tmp_path / "home"
@@ -262,7 +262,7 @@ def test_on_windows_every_name_of_a_folder_is_that_folder_to_the_guards(tmp_path
         if name:
             assert keep.unsafe(name) == "its folder is the home folder or a folder above it", name
     for name in ("\\\\?\\" + keep.HERE, keep.HERE.upper()):
-        assert keep.unsafe(name) == "its folder is Nova's own folder or a folder above it", name
+        assert keep.unsafe(name) == "its folder is Sara's own folder or a folder above it", name
     rec = tmp_path / "videos" / "A Long Camera Folder"
     files = days_of(rec, 5)
     for other in ("\\\\?\\" + str(rec), str(rec).lower(), _short(rec), _short(rec.parent)):
@@ -494,7 +494,7 @@ def test_the_keeper_wakes_when_the_recorder_finishes_a_file(tmp_path):
 
 def test_the_keeper_follows_a_rule_that_changes_while_the_camera_runs(tmp_path):
     """A rule shortened while the camera records: the next run deletes more, never the file being written; the
-    camera's event files go by the rule's days, else by NOVA_EVENTS_DAYS (activity.py)."""
+    camera's event files go by the rule's days, else by SARA_EVENTS_DAYS (activity.py)."""
     rec = tmp_path / "videos" / "gate"
     config = str(tmp_path / "cameras.ini")
     files = days_of(rec, 10)
@@ -529,7 +529,7 @@ def test_activity_leaves_old_event_files_to_a_rule_by_days(tmp_path):
     assert not os.path.exists(old)
 
 
-# ---------------------------------------------------------------- nova keep
+# ---------------------------------------------------------------- sara keep
 
 def world(tmp_path, extra_ini=""):
     """A cameras.ini of three cameras whose folders are this test's."""
@@ -542,7 +542,7 @@ def world(tmp_path, extra_ini=""):
     return str(ini), v, e
 
 
-def nova(ini, *words):
+def sara(ini, *words):
     import io
     import contextlib
     out = io.StringIO()
@@ -561,30 +561,30 @@ def test_a_rule_that_would_delete_asks_first_and_yes_does_it(tmp_path):
     gate = days_of(v / "gate", 100, size=2000)
     yard = days_of(v / "yard", 3)
     evs = [day_file(e / "gate", NOW - k * DAY) for k in (120, 100, 2)]
-    code, got = nova(ini, "--days", "90")
+    code, got = sara(ini, "--days", "90")
     assert code == 0 and [r["step"] for r in got] == ["confirm"] * 3
     g = got[0]
-    assert g["hint"] == "nova keep --days 90 --yes" and g["days"] == 90
+    assert g["hint"] == "sara keep --days 90 --yes" and g["days"] == 90
     assert g["recordings_deleted"]["files"] == 10 and g["recordings_deleted"]["bytes"] == 20000
     began = os.path.getmtime(gate[0]) - 1800
     assert began - 60 < g["recordings_deleted"]["from"]["t"] <= began               # (its name's minute)
     assert g["recordings_deleted"]["to"]["t"] == pytest.approx(os.path.getmtime(gate[9]), abs=0.01)
     assert g["event_files_deleted"]["files"] == 2 and got[1]["recordings_deleted"] is None
     assert len(os.listdir(v / "gate")) == 100 and keep.rule_of(ini, "gate") is None     # nothing set, nothing gone
-    code, dry = nova(ini, "gate", "--days", "90", "--dry")
+    code, dry = sara(ini, "gate", "--days", "90", "--dry")
     assert dry[0]["step"] == "dry" and dry[0]["recordings_deleted"] == g["recordings_deleted"]
     assert len(os.listdir(v / "gate")) == 100 and keep.rule_of(ini, "gate") is None
-    code, done = nova(ini, "--days", "90", "--yes")
+    code, done = sara(ini, "--days", "90", "--yes")
     assert code == 0 and done[0]["step"] == "set" and done[0]["recordings_deleted"] == g["recordings_deleted"]
     assert sorted(os.listdir(v / "gate")) == sorted(os.path.basename(p) for p in gate[10:])
     assert not os.path.exists(evs[0]) and not os.path.exists(evs[1]) and os.path.exists(evs[2])
     assert all(os.path.exists(p) for p in yard) and keep.rule_of(ini, "yard")["days"] == 90
     assert done[0]["recorded"]["files"] == 90
-    code, read = nova(ini)
+    code, read = sara(ini)
     assert [r["step"] for r in read] == ["read"] * 3 and read[0]["recordings_deleted"] is None
-    code, again = nova(ini, "gate", "--days", "80")                 # shorter: asks again
+    code, again = sara(ini, "gate", "--days", "80")                 # shorter: asks again
     assert again[0]["step"] == "confirm" and keep.rule_of(ini, "gate")["days"] == 90
-    code, none = nova(ini, "gate", "--none")
+    code, none = sara(ini, "gate", "--none")
     assert none[0]["step"] == "set" and none[0]["days"] is None and keep.rule_of(ini, "gate") is None
     for r in got + dry + done + read + again + none:
         assert api.check_reply("keep", r) == [], r
@@ -593,23 +593,23 @@ def test_a_rule_that_would_delete_asks_first_and_yes_does_it(tmp_path):
 def test_a_rule_that_deletes_nothing_now_is_set_at_once(tmp_path):
     ini, v, e = world(tmp_path)
     days_of(v / "gate", 10)
-    code, got = nova(ini, "gate", "--days", "365")
+    code, got = sara(ini, "gate", "--days", "365")
     assert got[0]["step"] == "set" and got[0]["recordings_deleted"] is None and keep.rule_of(ini, "gate")["days"] == 365
 
 
-def test_nova_keep_refuses_cameras_that_share_a_folder_and_says_why(tmp_path):
+def test_sara_keep_refuses_cameras_that_share_a_folder_and_says_why(tmp_path):
     ini, v, e = world(tmp_path, "[shed]\nname = gate\nurl = rtsp://192.0.2.4/\nopts = --recording-dir "
                                 f"{tmp_path / 'videos'}\n")
     files = days_of(v / "gate", 10)
-    code, got = nova(ini, "gate", "--days", "2", "--yes")
+    code, got = sara(ini, "gate", "--days", "2", "--yes")
     assert code == 1 and got[0]["error"] == "refused" and "shed" in got[0]["message"]
     assert len(os.listdir(v / "gate")) == 10 and keep.rule_of(ini, "gate") is None
-    code, read = nova(ini, "gate", "shed")
+    code, read = sara(ini, "gate", "shed")
     assert all(r["ok"] and "the same folder" in r["refused"] for r in read)
     assert all(os.path.exists(p) for p in files)
 
 
-def test_nova_keep_on_a_full_disk_makes_room_first_then_writes_the_rule(tmp_path, monkeypatch):
+def test_sara_keep_on_a_full_disk_makes_room_first_then_writes_the_rule(tmp_path, monkeypatch):
     ini, v, e = world(tmp_path)
     days_of(v / "gate", 10)
     real = keep.write_rules
@@ -622,12 +622,12 @@ def test_nova_keep_on_a_full_disk_makes_room_first_then_writes_the_rule(tmp_path
         return real(*a, **k)
 
     monkeypatch.setattr(keep, "write_rules", write)
-    code, got = nova(ini, "gate", "--days", "5", "--yes")
+    code, got = sara(ini, "gate", "--days", "5", "--yes")
     assert calls == [10, 5] and got[0]["step"] == "set" and got[0]["recordings_deleted"]["files"] == 5
     assert keep.rule_of(ini, "gate")["days"] == 5
 
 
-def test_nova_serve_enforces_the_rules_of_cameras_that_do_not_run_and_leaves_the_others(tmp_path, monkeypatch):
+def test_sara_serve_enforces_the_rules_of_cameras_that_do_not_run_and_leaves_the_others(tmp_path, monkeypatch):
     ini, v, e = world(tmp_path)
     gate = days_of(v / "gate", 10)
     yard = days_of(v / "yard", 10)
@@ -649,7 +649,7 @@ def test_nova_serve_enforces_the_rules_of_cameras_that_do_not_run_and_leaves_the
     assert all(os.path.exists(p) for p in yard) and all(os.path.exists(p) for p in gate[8:])
 
 
-def test_the_launcher_answers_nova_keep_without_qt_or_pyav(tmp_path):
+def test_the_launcher_answers_sara_keep_without_qt_or_pyav(tmp_path):
     ini, v, e = world(tmp_path)
     days_of(v / "gate", 3)
     script = f"import sys; sys.path.insert(0, {ROOT!r}); import cams; cams.read_pids = lambda: {{}}; " \

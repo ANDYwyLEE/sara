@@ -70,7 +70,7 @@ def _fit_font(p, font, size, min_size, box_w, box_h, flags, text):
     return br
 
 
-class Nova(QOpenGLWindow):
+class Sara(QOpenGLWindow):
     def __init__(
         self,
         core,
@@ -133,11 +133,11 @@ class Nova(QOpenGLWindow):
         self._held_screen = None    # (identity, whole area) of the place's monitor when the hold began
         self._held_among = None     # the screens there were then: [(identity, whole area)]
         self._screens_known = self._arrangement()      # the screens as they were when last quiet
-        # sway and Hyprland ignore the positions a window asks for; there Nova places it through their IPC
+        # sway and Hyprland ignore the positions a window asks for; there Sara places it through their IPC
         plat = QGuiApplication.platformName()          # not for offscreen windows (tests, --headless)
         self.wm = Placer.for_session() if plat == "xcb" or plat.startswith("wayland") else None
         if self.wm:
-            logging.info(f"[Nova] {self.wm.name}: placing the window through the compositor's IPC")
+            logging.info(f"[Sara] {self.wm.name}: placing the window through the compositor's IPC")
         self.store = WindowStore()                 # this window's own file: no lock shared with other windows
         saved_geom, saved_zoom = self.store.read(self.url_hash)
         g = geometry or saved_geom                 # --geometry (a layout) wins over the remembered place
@@ -152,7 +152,7 @@ class Nova(QOpenGLWindow):
                 fit = self._fit_on_screen(x, y, w, h)
                 self._geom(*fit)
                 if fit != (x, y, w, h):
-                    logging.info(f"[Nova] remembered place {x},{y},{w},{h} is on no screen; "
+                    logging.info(f"[Sara] remembered place {x},{y},{w},{h} is on no screen; "
                                  f"opened at {','.join(map(str, fit))} until its monitor is back")
                     self._geom_hold = True
                     self._held_place = f"{x},{y},{w},{h}"
@@ -160,12 +160,12 @@ class Nova(QOpenGLWindow):
                 self.resize(320, 180)
         else:
             if g:
-                logging.warning(f"[Nova] ⚠️ ignoring geometry {str(g)[:60]!r}: not x,y,w,h with a positive size")
+                logging.warning(f"[Sara] ⚠️ ignoring geometry {str(g)[:60]!r}: not x,y,w,h with a positive size")
             # No place on record. Left to the system, Windows opens every such window at the same spot
-            # (13 cameras: one pile of 320x180 windows); `nova start` numbers them and each takes its cell.
+            # (13 cameras: one pile of 320x180 windows); `sara start` numbers them and each takes its cell.
             t = parse_tile(tile) if tile else None
             if tile and not t:
-                logging.warning(f"[Nova] ⚠️ ignoring tile {str(tile)[:20]!r}: not I/N with 1 <= I <= N")
+                logging.warning(f"[Sara] ⚠️ ignoring tile {str(tile)[:20]!r}: not I/N with 1 <= I <= N")
             if t:
                 p = self._primary_rect()
                 self._geom(*tile_rect(t[0], t[1], (p.x(), p.y(), p.width(), p.height()), self.grid))
@@ -180,11 +180,11 @@ class Nova(QOpenGLWindow):
         z = zoom or saved_zoom
         self.z_ratio = parse_zoom(z) if z else None
         if z and self.z_ratio is None:
-            logging.warning(f"[Nova] ⚠️ ignoring zoom {str(z)[:60]!r}: not rx,ry,rw,rh inside the picture")
+            logging.warning(f"[Sara] ⚠️ ignoring zoom {str(z)[:60]!r}: not rx,ry,rw,rh inside the picture")
         self.z_ratio = self.z_ratio or (0.0, 0.0, 1.0, 1.0)
 
         # Persist geometry/zoom within 2 s of a change, not only at exit: a crash loses nothing and
-        # `nova layout save` sees the windows where they are now.
+        # `sara layout save` sees the windows where they are now.
         self._persisted = None
         self._persist_timer = QTimer(self)
         self._persist_timer.setInterval(2000)
@@ -239,7 +239,7 @@ class Nova(QOpenGLWindow):
         if self.wm.try_attach() or time.monotonic() - self._wm_attach_t0 > FIND_TIMEOUT_S:
             if not self.wm.ready:
                 self._wm_timer.stop()
-                logging.warning(f"[Nova] {self.wm.name} never showed this window; placement is the compositor's")
+                logging.warning(f"[Sara] {self.wm.name} never showed this window; placement is the compositor's")
                 self.wm = None          # from now on Qt's own geometry and window state, as anywhere else
 
     def _set_geometry(self, x, y, w, h):
@@ -552,7 +552,7 @@ class Nova(QOpenGLWindow):
         self.update()
 
     def place(self, geometry=None, zoom=None):
-        """Put the window where a layout says, while it runs (`nova layout apply`, via control.py):
+        """Put the window where a layout says, while it runs (`sara layout apply`, via control.py):
         geometry 'x,y,w,h' and zoom 'rx,ry,rw,rh', each optional. Counts as the user's own move."""
         self._placed_by_user()
         if self.is_fullscreen(): self.show_normal()
@@ -681,7 +681,7 @@ class Nova(QOpenGLWindow):
         if self.is_running:
             self.is_running = False
             if self.helper.is_on(): self.helper.off()
-            #self.core.stop() # check nova.py
+            #self.core.stop() # check sara.py
             self._persist_timer.stop()
             self._screen_timer.stop()
             self._persist(force=True)
@@ -718,7 +718,7 @@ class Nova(QOpenGLWindow):
         return not self.is_fullscreen() and not self._isMaximized()
 
     def _normal_geometry(self) -> QRect:
-        """Geometry outside fullscreen / maximized: exiting in those states (nova stop, Ctrl-C, closing the
+        """Geometry outside fullscreen / maximized: exiting in those states (sara stop, Ctrl-C, closing the
         window) used to write the screen-sized rectangle over the window's place."""
         if self.wm:          # where the compositor had it when last normal: Qt may not know, or may be wrong
             r = self.wm.normal_rect()
@@ -823,7 +823,7 @@ class Nova(QOpenGLWindow):
             self._held_among = self._screens_known
             n = self._nearest([whole for _, whole in self._held_among], g)
             self._held_screen = None if n is None else self._held_among[n]
-            logging.debug(f"[Nova] screens changed: keeping the place {self._held_place} on record "
+            logging.debug(f"[Sara] screens changed: keeping the place {self._held_place} on record "
                           f"(on {self._held_screen}, among {self._held_among})")
         self._screen_timer.start()          # settle SCREEN_SETTLE_MS after the last change
 
@@ -833,7 +833,7 @@ class Nova(QOpenGLWindow):
         The screens are as they were when the hold began: the place itself.  Its monitor is there, with
         its corner elsewhere: the place went with it.  (A MacBook's lid is closed with a second monitor
         beside it: that monitor's corner goes from 1512,0 to 0,0 and macOS leaves its windows where they
-        are on it.  The old numbers are 1512 further to the right there, and Nova put the windows back
+        are on it.  The old numbers are 1512 further to the right there, and Sara put the windows back
         to them: December 2026.)  Its monitor is not there, or cannot be told from another: None, even
         when the numbers are on some screen, which is then another monitor's.  A place that was on no
         screen when the window opened has no monitor on record: it is back when it is on a screen."""
@@ -863,10 +863,10 @@ class Nova(QOpenGLWindow):
         if place is None or there is not None:
             if there is not None:
                 if there != place:
-                    logging.info(f"[Nova] screens changed: its monitor is elsewhere among the screens, and the "
+                    logging.info(f"[Sara] screens changed: its monitor is elsewhere among the screens, and the "
                                  f"place {self._held_place} with it: {_geom_str(there)}")
                 if normal and self.geometry() != there:
-                    logging.info(f"[Nova] screens changed: back to {_geom_str(there)}")
+                    logging.info(f"[Sara] screens changed: back to {_geom_str(there)}")
                     self._set_geometry(there.x(), there.y(), there.width(), there.height())
                 elif not normal and there != place:
                     self._normal_geom = QRect(there)     # full screen or maximized: where it goes back to
@@ -912,7 +912,7 @@ class Nova(QOpenGLWindow):
         return self._isFullScreen() or self._fullscrn_flag
 
     def _kept_max(self):
-        """The maximized flag Qt holds, to request again with fullscreen on and off where Nova places the window:
+        """The maximized flag Qt holds, to request again with fullscreen on and off where Sara places the window:
         Hyprland reports every native window maximized, and on the unset_maximized that showFullScreen() and
         showNormal() send for it, it maximized the window for real (3400x1400 instead of its place)."""
         return self.windowStates() & Qt.WindowMaximized

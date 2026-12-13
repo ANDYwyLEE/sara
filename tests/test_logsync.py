@@ -64,7 +64,7 @@ def test_uncaught_exceptions_go_through_logging(monkeypatch):
     (logging.INFO, av.logging.INFO), (logsync.VERBOSE_LEVEL, av.logging.INFO), (12, av.logging.INFO),
     (logging.DEBUG, av.logging.VERBOSE), (logsync.TRACE_LEVEL, av.logging.DEBUG), (1, av.logging.DEBUG),
 ])
-def test_ffmpeg_threshold_follows_the_nova_level(level, threshold):
+def test_ffmpeg_threshold_follows_the_sara_level(level, threshold):
     assert logsync.av_threshold(level) == threshold
 
 
@@ -77,7 +77,7 @@ def root_handler(monkeypatch):
     root = logging.getLogger()
     old_level, old_av, old_libav = root.level, av.logging.get_level(), logging.getLogger("libav").level
     root.addHandler(h)
-    monkeypatch.delenv("NOVA_AV_LOG", raising=False)
+    monkeypatch.delenv("SARA_AV_LOG", raising=False)
     try:
         yield records, h
     finally:
@@ -104,13 +104,13 @@ def test_setup_sets_threshold_logger_and_filters(root_handler, monkeypatch):
     logging.getLogger().setLevel(logging.INFO)
     logsync.setup_av_logging()
     assert not loader.isEnabledFor(logging.INFO)
-    monkeypatch.setenv("NOVA_AV_LOG", "trace")                   # raw: FFmpeg's threshold, no noise rules
+    monkeypatch.setenv("SARA_AV_LOG", "trace")                   # raw: FFmpeg's threshold, no noise rules
     logsync.setup_av_logging()
     assert av.logging.get_level() == av.logging.TRACE and logging.getLogger("libav").level == 1
     assert [type(f).__name__ for f in h.filters] == ["CredentialMaskFilter"]
-    monkeypatch.setenv("NOVA_AV_LOG", "loud")
+    monkeypatch.setenv("SARA_AV_LOG", "loud")
     logsync.setup_av_logging()
-    assert av.logging.get_level() == av.logging.INFO and any("NOVA_AV_LOG='loud'" in r for r in records)
+    assert av.logging.get_level() == av.logging.INFO and any("SARA_AV_LOG='loud'" in r for r in records)
 
 
 def test_noise_is_demoted_or_dropped(root_handler):
@@ -162,7 +162,7 @@ def test_the_scaler_s_line_about_a_full_range_picture_is_debug(root_handler):
         av.logging.set_skip_repeated(skip)
 
 
-def test_pyavs_unused_option_report_for_nova_s_protocol_options_is_debug(root_handler):
+def test_pyavs_unused_option_report_for_sara_s_protocol_options_is_debug(root_handler):
     records, h = root_handler
     logging.getLogger().setLevel(logging.INFO)
     logsync.setup_av_logging()
@@ -192,9 +192,9 @@ def test_libva_s_own_messages_follow_the_level(monkeypatch):
                         (logging.INFO, "1"), (logging.ERROR, "1"), (logging.CRITICAL, "0")):
         logsync.libva_level(level)
         assert os.environ["LIBVA_MESSAGING_LEVEL"] == want, level
-    logsync.libva_level(logging.CRITICAL, raw=True)              # NOVA_AV_LOG: everything
+    logsync.libva_level(logging.CRITICAL, raw=True)              # SARA_AV_LOG: everything
     assert os.environ["LIBVA_MESSAGING_LEVEL"] == "2"
-    monkeypatch.setattr(logsync, "_libva_level_ours", False)     # set by the user before Nova started
+    monkeypatch.setattr(logsync, "_libva_level_ours", False)     # set by the user before Sara started
     monkeypatch.setenv("LIBVA_MESSAGING_LEVEL", "2")
     logsync.libva_level(logging.CRITICAL)
     assert os.environ["LIBVA_MESSAGING_LEVEL"] == "2"

@@ -4,7 +4,7 @@
 # "Qt" for libpyside.  They take the place of the wheel's two files; the wheel's modules (QtCore.abi3.so, ...) stay
 # as they are.  NumPy support in libshiboken when PYTHON has NumPy: built against NumPy 2's headers it works with
 # NumPy 1.x and 2.x (the wheel's was built against 1.x and warns under 2).  macos-catalina.sh calls it; it also
-# builds on Linux (where Nova's tests were run with its result).
+# builds on Linux (where Sara's tests were run with its result).
 #
 #   build-pyside-runtime.sh SRC PYTHON QTPREFIX OUT
 #     SRC       pyside-setup 6.4.3 with the patch applied

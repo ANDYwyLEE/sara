@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run Nova's motion rule over the samples cameras wrote (`--events`), and print what it calls motion: events per
+"""Run Sara's motion rule over the samples cameras wrote (`--events`), and print what it calls motion: events per
 camera per hour, and every stretch it called active.  For choosing the rule's constants on real cameras without
 running them again, and for seeing what a change of a constant would have done.
 
@@ -11,7 +11,7 @@ EVENTS_DIR is the folder of the cameras' folders (`events/` under --output-dir, 
 name, every one without.  The rule replayed is activity.py's own (an Activity is fed each second's pictures as
 the samples count them: one key picture of `key_bytes`, one of `largest_other_bytes` and the rest of
 `other_bytes` shared out, and the second's `changed_cells`), so what it prints is what the camera would have
-written from the same pictures.  Samples written by a Nova before 2026-12-12 have no `largest_other_bytes`: their
+written from the same pictures.  Samples written by a Sara before 2026-12-12 have no `largest_other_bytes`: their
 seconds are fed as pictures of one size, which makes the plain mean of the rule before (the tool says how many).
 --plain replays the size rule as it was before then (the largest picture not left out, the median as baseline);
 --written prints the motion events the cameras wrote instead (whatever rule they ran then).  To replay the rule
@@ -110,7 +110,7 @@ def main(argv=None):
         print(f"{name}: {len(ends)} events, {active:.0f} s active"
               + (f" of {seen} s with pictures" if seen is not None else "") + f"  [{per_hour}]")
         if old and not rule.plain:
-            print(f"    {old} of these {seen} s have no largest_other_bytes (written by a Nova before 2026-12-12): "
+            print(f"    {old} of these {seen} s have no largest_other_bytes (written by a Sara before 2026-12-12): "
                   "their mean is the plain one, the largest picture not left out")
         if o.quiet_list:
             continue

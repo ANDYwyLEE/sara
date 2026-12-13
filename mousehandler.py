@@ -30,8 +30,8 @@ ZONE_CURSOR = {
 
 WHEEL_NOTCH = 120   # QWheelEvent.angleDelta() of one wheel notch; hi-res wheels and touchpads send fractions
 # Pushing the wheel away zooms in, pulling it toward you zooms out, as maps, image viewers and games do.
-# NOVA_WHEEL_INVERT=1 ([env] in cameras.ini) for the other way round.
-WHEEL_INVERT = os.environ.get("NOVA_WHEEL_INVERT", "").strip().lower() in ("1", "true", "yes", "on")
+# SARA_WHEEL_INVERT=1 ([env] in cameras.ini) for the other way round.
+WHEEL_INVERT = os.environ.get("SARA_WHEEL_INVERT", "").strip().lower() in ("1", "true", "yes", "on")
 
 class MouseHdlr:
     def __init__(self, parent, key_modifier):

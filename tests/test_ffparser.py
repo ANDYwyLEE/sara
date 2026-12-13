@@ -125,7 +125,7 @@ def test_removed_options_are_not_taken_for_encoder_options():
     o = FFmpegParser.parse("-stimeout 5000000 -vsync 0")
     assert o.enc_v == {} and o.open == {}
     assert o.ignored == ["-stimeout", "-vsync"]
-    assert "-timeout" in o.warnings[0] and "NOVA_TIMEOUT" in o.warnings[0]
+    assert "-timeout" in o.warnings[0] and "SARA_TIMEOUT" in o.warnings[0]
 
 
 def test_dash_i_splits_input_and_output_like_an_ffmpeg_command_line():

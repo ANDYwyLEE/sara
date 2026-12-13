@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Three things make a report fixable: what you did, what Nova said, and what your machine runs.
-        Nova masks passwords and stream keys in its own output; please still look over everything you paste.
+        Three things make a report fixable: what you did, what Sara said, and what your machine runs.
+        Sara masks passwords and stream keys in its own output; please still look over everything you paste.
   - type: textarea
     id: what
     attributes:
@@ -20,14 +20,14 @@ body:
       label: How was the camera started?
       description: The exact command line, or the camera's `cameras.ini` section without the password or stream key.
       render: shell
-      placeholder: ./nova run gate --opengl --accel cuda -l DEBUG
+      placeholder: ./sara run gate --opengl --accel cuda -l DEBUG
     validations:
       required: true
   - type: textarea
     id: doctor
     attributes:
-      label: Output of `nova doctor`
-      description: Run `./nova doctor` (Windows `nova doctor`) in the Nova folder and paste the whole output. It lists versions, drivers, the FFmpeg build and your settings with secrets masked.
+      label: Output of `sara doctor`
+      description: Run `./sara doctor` (Windows `sara doctor`) in the Sara folder and paste the whole output. It lists versions, drivers, the FFmpeg build and your settings with secrets masked.
       render: text
     validations:
       required: true
@@ -35,13 +35,13 @@ body:
     id: log
     attributes:
       label: Log
-      description: "`./nova run ID -l DEBUG` reproduces the problem in the terminal; `logs/ID.log` holds a launched camera's log. The lines around the problem are enough."
+      description: "`./sara run ID -l DEBUG` reproduces the problem in the terminal; `logs/ID.log` holds a launched camera's log. The lines around the problem are enough."
       render: text
   - type: input
     id: camera
     attributes:
       label: Camera
-      description: Brand, model, codec and resolution of the stream (`nova doctor` cannot know these).
+      description: Brand, model, codec and resolution of the stream (`sara doctor` cannot know these).
       placeholder: Hikvision DS-2CD2143, H.265 2688x1520; sub stream H.264 640x360
   - type: checkboxes
     id: secrets

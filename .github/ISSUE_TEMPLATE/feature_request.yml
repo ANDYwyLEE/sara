@@ -1,11 +1,11 @@
 name: Feature request
-description: Something Nova should do
+description: Something Sara should do
 labels: [enhancement]
 body:
   - type: markdown
     attributes:
       value: |
-        Nova is a viewer first: cameras as windows on your desktop, placed and zoomed the way you work; recording and streaming are its companions.
+        Sara is a viewer first: cameras as windows on your desktop, placed and zoomed the way you work; recording and streaming are its companions.
         Event recording, motion detection and multi-user servers are an NVR's job and are out of scope. Everything else is worth asking.
   - type: textarea
     id: problem
@@ -17,7 +17,7 @@ body:
   - type: textarea
     id: proposal
     attributes:
-      label: What would you like Nova to do?
+      label: What would you like Sara to do?
       description: A key, an option, a launcher command, a line in cameras.ini. If you have seen it elsewhere, say where.
     validations:
       required: true

@@ -1,11 +1,11 @@
-"""`nova stream`: a camera's video packets, live, as a Matroska stream, for a program that decodes them itself (a
-detector that watches every picture).  It opens Nova's stream in place of the camera's address and keeps its code;
-the camera has one connection, Nova's, with Nova's reconnects.
+"""`sara stream`: a camera's video packets, live, as a Matroska stream, for a program that decodes them itself (a
+detector that watches every picture).  It opens Sara's stream in place of the camera's address and keeps its code;
+the camera has one connection, Sara's, with Sara's reconnects.
 
 In the camera's process (Relay, one per camera, beside its memory of packets, recent.Recent): the decoder's thread
 hands every video packet it keeps to each reader's queue and goes on; it never waits for a reader.  Each reader has
 a thread of its own that writes its packets, as they came, into its connection: the camera's control channel
-(control.py), which the launcher's `nova stream` copies to its standard output and `nova serve` into an HTTP reply.
+(control.py), which the launcher's `sara stream` copies to its standard output and `sara serve` into an HTTP reply.
 A reader that falls more than BEHIND_S behind is dropped: its queue is emptied at once and it is told why, as far
 as it reads on.  So a reader that is slow, stalls or vanishes costs the camera nothing but its own queue.
 
@@ -14,7 +14,7 @@ stream: CodecPrivate as FFmpeg writes it, the date), then one Cluster per packet
 muxer gives a packet out only when the next one comes: a picture's interval late, 100 ms at 10 a second; it has no
 call to flush through PyAV.)  A picture's timestamp is the moment its packet came less the stream's start, in
 milliseconds, and the start is the Matroska date (and the tag START_T, seconds since 1970): a reader's t of a
-picture is START_T + its timestamp, which is the moment `nova look --at` takes, and a hole in the camera's stream
+picture is START_T + its timestamp, which is the moment `sara look --at` takes, and a hole in the camera's stream
 is a hole in time.
 
 Between the camera and the launcher the stream goes in pieces: b"D" + 4 bytes of length + bytes of the Matroska
@@ -181,7 +181,7 @@ class Relay:
             try:
                 r.put(kept, now)
             except Exception as e:          # a reader's trouble ends that reader, never the camera's memory
-                r.end("stopped", f"Nova could not hand the stream on: {type(e).__name__}: {e}")
+                r.end("stopped", f"Sara could not hand the stream on: {type(e).__name__}: {e}")
 
     def end_all(self, code, message, wait=0.0):
         """End every stream (the camera stops); wait up to `wait` s for their last words to be written."""
@@ -204,7 +204,7 @@ class Relay:
         except Exception as e:                  # a reply all the same: the caller never waits for one in vain
             from api import failure
             logging.warning(f"[Relay] a stream could not begin: {type(e).__name__}: {e}")
-            refused, r = failure("failed", f"Nova could not begin the stream: {type(e).__name__}: {e}"), None
+            refused, r = failure("failed", f"Sara could not begin the stream: {type(e).__name__}: {e}"), None
         try:
             sock.settimeout(SEND_S)
             if r is None:
@@ -241,7 +241,7 @@ class Relay:
                                        f"one has ended."), None, None, None
             if time.monotonic() >= deadline:
                 return failure("no_pictures", f"no key picture has come in {WAIT_KEY_S:g} s: the camera is not "
-                                              f"sending (`nova cameras` says why); ask again later."), None, None, None
+                                              f"sending (`sara cameras` says why); ask again later."), None, None, None
             time.sleep(0.05)
         history, notes = kept[i:], []
         if start is not None and start < kept[i].t - 1.0:

@@ -1,6 +1,6 @@
 """An --opengl window where the GPU's driver stops below OpenGL 3.3.  The shaders are '#version 330 core':
 the window closed at start, or the process ended with a segmentation fault at the first OpenGL call, and
-`nova doctor` said the OpenGL was fine.  At OpenGL 3.1 (a Raspberry Pi 4 and 5) the window draws with the
+`sara doctor` said the OpenGL was fine.  At OpenGL 3.1 (a Raspberry Pi 4 and 5) the window draws with the
 same shaders in GLSL 1.40, and from OpenGL 2.1 on (a Raspberry Pi 3, Intel graphics of 2010) in GLSL 1.20
 with luminance textures; below that the camera is shown in the window that needs no shader."""
 import os
@@ -26,38 +26,38 @@ def qapp():
 def test_the_question_has_an_answer_on_every_machine(qapp):
     """None where a context for the shaders is there, and where no context can be made at all (the offscreen
     platform of a runner): never an exception before the window."""
-    from novagl import opengl_offered
+    from saragl import opengl_offered
     have = opengl_offered()
     assert have is None or have.startswith("OpenGL "), have
 
 
 def test_the_shaders_in_glsl_1_40_are_the_same_shaders():
-    import novagl
-    for source in (novagl.VERTEX_SHADER, novagl.FRAGMENT_SHADER):
-        older = novagl.glsl_140(source)
+    import saragl
+    for source in (saragl.VERTEX_SHADER, saragl.FRAGMENT_SHADER):
+        older = saragl.glsl_140(source)
         assert older.strip().startswith("#version 140") and "layout" not in older and "330" not in older
         assert older.split("\n", 2)[2].replace(" ", "") == source.replace("layout (location = 0) ", "").replace(
             "layout (location = 1) ", "").split("\n", 2)[2].replace(" ", "")
-    vertex = novagl.glsl_140(novagl.VERTEX_SHADER)
-    assert all(f"in vec{n} {name};" in vertex for n, name in zip((3, 2), novagl.ATTRIBUTES))    # bound by name
+    vertex = saragl.glsl_140(saragl.VERTEX_SHADER)
+    assert all(f"in vec{n} {name};" in vertex for n, name in zip((3, 2), saragl.ATTRIBUTES))    # bound by name
 
 
 def test_the_shaders_in_glsl_1_20_are_the_same_shaders():
     """OpenGL 2.1 (a Raspberry Pi 3's GPU): no `in`/`out`, no texture(), no output variable, and no
     two-channel texture, so NV12's chroma is read from luminance and alpha."""
-    import novagl
-    vertex, fragment = novagl.glsl_120(novagl.VERTEX_SHADER), novagl.glsl_120(novagl.FRAGMENT_SHADER)
+    import saragl
+    vertex, fragment = saragl.glsl_120(saragl.VERTEX_SHADER), saragl.glsl_120(saragl.FRAGMENT_SHADER)
     for older in (vertex, fragment):
         assert older.strip().startswith("#version 120") and "layout" not in older
         assert not [line for line in older.splitlines() if line.startswith(("in ", "out "))]
-    assert all(f"attribute vec{n} {name};" in vertex for n, name in zip((3, 2), novagl.ATTRIBUTES))
+    assert all(f"attribute vec{n} {name};" in vertex for n, name in zip((3, 2), saragl.ATTRIBUTES))
     assert "varying vec2 TexCoord;" in vertex and "varying vec2 TexCoord;" in fragment
-    assert "texture(" not in fragment and fragment.count("texture2D(") == novagl.FRAGMENT_SHADER.count("texture(")
+    assert "texture(" not in fragment and fragment.count("texture2D(") == saragl.FRAGMENT_SHADER.count("texture(")
     assert "out vec4" not in fragment and fragment.count("gl_FragColor") == 2 and " FragColor" not in fragment
     assert "texture2D(tex1, TexCoord).ra" in fragment and ".rg" not in fragment
     same = lambda text: text.split("\n", 2)[2].replace(" ", "")
     assert same(fragment).replace("gl_FragColor", "FragColor").replace("texture2D(", "texture(").replace(
-        ".ra;", ".rg;").replace("varying", "in") == same(novagl.glsl_140(novagl.FRAGMENT_SHADER)).replace(
+        ".ra;", ".rg;").replace("varying", "in") == same(saragl.glsl_140(saragl.FRAGMENT_SHADER)).replace(
         "outvec4FragColor;\n", "")
 
 
@@ -108,19 +108,19 @@ def mesa_2_0(tmp_path):
 
 
 def _a_window(env, test_clip, tmp_path):
-    """What nova.py --opengl says while it shows the clip for a second or two in that environment."""
-    log = tmp_path / "nova.log"
-    cmd = [sys.executable, "-u", os.path.join(ROOT, "nova.py"), "-i", str(test_clip), "-n", "gl", "--opengl",
+    """What sara.py --opengl says while it shows the clip for a second or two in that environment."""
+    log = tmp_path / "sara.log"
+    cmd = [sys.executable, "-u", os.path.join(ROOT, "sara.py"), "-i", str(test_clip), "-n", "gl", "--opengl",
            "-l", "DEBUG"]
     with open(log, "w") as f:
         p = subprocess.Popen(cmd, cwd=tmp_path, env=env, stdout=f, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline and "First frame" not in log.read_text(errors="replace"):
-                assert p.poll() is None, f"nova.py ended with {p.returncode}:\n" + log.read_text(errors="replace")
+                assert p.poll() is None, f"sara.py ended with {p.returncode}:\n" + log.read_text(errors="replace")
                 time.sleep(0.2)
             time.sleep(1.5)                      # a second of drawing
-            assert p.poll() is None, f"nova.py ended with {p.returncode}:\n" + log.read_text(errors="replace")
+            assert p.poll() is None, f"sara.py ended with {p.returncode}:\n" + log.read_text(errors="replace")
         finally:
             if p.poll() is None:
                 p.send_signal(signal.SIGINT)
@@ -138,7 +138,7 @@ def test_an_opengl_window_draws_on_opengl_3_1(mesa_3_1, test_clip, tmp_path):
     assert "OpenGL (GPU) mode" in said and "initializeGL done. GL 3.1" in said and "First frame" in said, said
     assert "--opengl needs" not in said and "Standard (CPU) mode" not in said, said
     for bad in ("Shader Error", "initializeGL Error", "OpenGL could not be initialised", "Rendering failed",
-                "[NovaGL] ❌", "Traceback"):
+                "[SaraGL] ❌", "Traceback"):
         assert bad not in said, said
 
 
@@ -146,7 +146,7 @@ def _draws(said, version):
     assert "OpenGL (GPU) mode" in said and f"initializeGL done. GL {version}" in said and "First frame" in said, said
     assert "--opengl needs" not in said and "Standard (CPU) mode" not in said, said
     for bad in ("Shader Error", "initializeGL Error", "OpenGL could not be initialised", "Rendering failed",
-                "Render Error", "[NovaGL] ❌", "Traceback"):
+                "Render Error", "[SaraGL] ❌", "Traceback"):
         assert bad not in said, said
 
 
@@ -169,7 +169,7 @@ def test_an_opengl_window_below_opengl_2_1_is_drawn_without_it(mesa_2_0, test_cl
 
 
 def _colours(env, **more):
-    """What tests/gl_pixels.py reads back from a NovaGL window that was given pictures of (200, 60, 30)."""
+    """What tests/gl_pixels.py reads back from a SaraGL window that was given pictures of (200, 60, 30)."""
     out = subprocess.run([sys.executable, os.path.join(ROOT, "tests", "gl_pixels.py")], env=dict(env, **more), cwd=ROOT,
                          capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stdout + out.stderr
@@ -184,7 +184,7 @@ def _colours(env, **more):
     return lines["GL"]
 
 
-@pytest.mark.skipif(not os.environ.get("NOVA_TEST_MAC"), reason="set NOVA_TEST_MAC=1 on a Mac whose user is logged in to test its OpenGL")
+@pytest.mark.skipif(not os.environ.get("SARA_TEST_MAC"), reason="set SARA_TEST_MAC=1 on a Mac whose user is logged in to test its OpenGL")
 def test_a_mac_draws_the_colours_and_its_driver_has_nothing_to_say():
     """Apple Silicon's driver wrote a line into every camera's log, whatever -l said: "UNSUPPORTED (log once):
     POSSIBLE ISSUE: unit 1 GLD_TEXTURE_INDEX_2D is unloadable and bound to sampler type (Float) - using zero

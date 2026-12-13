@@ -1,4 +1,4 @@
-"""`nova doctor`: a machine summary for bug reports, with every secret masked."""
+"""`sara doctor`: a machine summary for bug reports, with every secret masked."""
 import os
 import subprocess
 import sys
@@ -14,7 +14,7 @@ INI = """\
 opts = -t rtmp://a.rtmp.youtube.com/live2/abcd-efgh-ijkl-mnop --accel cuda
 
 [env]
-NOVA_TIMEOUT = 5000000
+SARA_TIMEOUT = 5000000
 SECRET_TOKEN = hunter2
 
 [front]
@@ -41,13 +41,13 @@ def test_report_masks_every_secret(ini):
     for s in ("S3cretA", "S3cretB", "abcd-efgh-ijkl-mnop", "hunter2"):
         assert s not in out
     assert all(s == "***" for s in find_secrets(out))      # the finder matches the mask itself
-    for label in ("Nova", "Python", "OS", "Qt", "PyAV", "FFmpeg", "HW devices", "Audio", "Config", "Settings",
+    for label in ("Sara", "Python", "OS", "Qt", "PyAV", "FFmpeg", "HW devices", "Audio", "Config", "Settings",
                   "Storage", "Checks"):
         assert label in out, label
     assert "2 cameras (1 enabled)" in out
     assert "[front] -r" in out                               # per-camera options, masked
     assert "live2/***" in out                                # the stream key in [defaults]
-    assert "NOVA_TIMEOUT=5000000" in out and "SECRET_TOKEN=" in out
+    assert "SARA_TIMEOUT=5000000" in out and "SECRET_TOKEN=" in out
 
 
 def test_report_without_cameras_ini(tmp_path):
@@ -68,11 +68,11 @@ def test_launcher_verb(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(doctor, "gl_line", lambda python=None: "n/a (test)")
     assert (cams.main(["doctor"]) or 0) == 0
     out = capsys.readouterr().out
-    assert "Nova doctor" in out and "not found" in out and "n/a (test)" in out
+    assert "Sara doctor" in out and "not found" in out and "n/a (test)" in out
 
 
 def test_doctor_runs_as_a_camera_would(tmp_path, monkeypatch):
-    """`nova doctor` looked at the machine with its own environment, not the cameras': with a PyAV built
+    """`sara doctor` looked at the machine with its own environment, not the cameras': with a PyAV built
     against a private FFmpeg (LD_LIBRARY_PATH in [env]) or GALLIUM_DRIVER = d3d12 under WSL it reported
     a wheel-less PyAV and llvmpipe for cameras that ran on the GPU."""
     ini = tmp_path / "cameras.ini"
@@ -99,7 +99,7 @@ def test_doctor_with_a_python_that_is_not_there_still_reports(tmp_path, monkeypa
     monkeypatch.setattr(doctor, "gl_line", lambda python=None: "n/a (test)")
     assert (cams.main(["-c", str(ini), "doctor"]) or 0) == 0
     out = capsys.readouterr().out
-    assert "cannot run" in out and "no" in out and "Nova doctor" in out
+    assert "cannot run" in out and "no" in out and "Sara doctor" in out
 
 
 def test_xmeye_cameras_need_python_dvr(tmp_path, monkeypatch):
@@ -129,7 +129,7 @@ def test_opengl_pyopengl_cannot_reach(monkeypatch, tmp_path):
 
 
 def test_opengl_in_windows_session_0_is_not_blamed_on_the_driver(monkeypatch, tmp_path):
-    """nova doctor over ssh (Windows session 0, no GPU) on a PC whose AMD driver works: Qt falls back to
+    """sara doctor over ssh (Windows session 0, no GPU) on a PC whose AMD driver works: Qt falls back to
     opengl32sw.dll there, and the report told the user to install the GPU driver (2026-11-11)."""
     line = ("windows: VMware, Inc. / Gallium 0.4 on llvmpipe (LLVM 3.6, 128 bits) / 3.0 Mesa 11.2.2 "
             "(context 3.0, Qt's software opengl32sw.dll), PyOpenGL cannot use it (GLError 1282)")
@@ -141,7 +141,7 @@ def test_opengl_in_windows_session_0_is_not_blamed_on_the_driver(monkeypatch, tm
 
 
 def test_software_opengl_under_wsl_names_the_direct3d_driver(monkeypatch, tmp_path):
-    """A fresh Ubuntu 26.04 under WSL2 drew Nova's windows with llvmpipe, 38 % of a core where Mesa's
+    """A fresh Ubuntu 26.04 under WSL2 drew Sara's windows with llvmpipe, 38 % of a core where Mesa's
     Direct3D 12 driver takes 15: Mesa has the driver and did not choose it."""
     line = "xcb: Mesa / llvmpipe (LLVM 21.1.8, 256 bits) / 4.5 (Core Profile) Mesa 26.0.8 (context 4.5)"
     monkeypatch.setattr(doctor, "gl_line", lambda python=None: line)
@@ -159,7 +159,7 @@ def test_no_opengl_context_says_windows_need_one(monkeypatch, tmp_path):
     without a GPU driver crashed at the first window), so "falls back to QPainter" was wrong."""
     monkeypatch.setattr(doctor, "gl_line", lambda python=None: "windows: no OpenGL context at all")
     out = doctor.report(config=str(tmp_path / "none.ini"))
-    assert "Nova windows need one with or without --opengl" in out and "falls back to QPainter" not in out
+    assert "Sara windows need one with or without --opengl" in out and "falls back to QPainter" not in out
 
 
 def test_a_board_without_a_v4l2_decoder_is_told_what_its_codec_list_means(monkeypatch, tmp_path):
@@ -206,7 +206,7 @@ def test_an_opengl_context_below_2_1_is_named(monkeypatch, tmp_path):
 
 
 def test_pyav_newer_than_the_minimum_is_fine(monkeypatch, tmp_path):
-    """requirements.txt names the oldest PyAV Nova supports (19.0.2: protocol options reach avio_open2, PyAV
+    """requirements.txt names the oldest PyAV Sara supports (19.0.2: protocol options reach avio_open2, PyAV
     PR #2437); a newer one is no reason to warn, an older one is."""
     import av
     assert doctor.av_minimum() == "19.0.2"
@@ -286,7 +286,7 @@ def test_quick_sync_check_says_what_is_missing(monkeypatch):
     mark, text = check({"qsv"}, [intel], err, installed=True)
     assert mark == "⚠" and "apt install" not in text and "docs/custom-ffmpeg.md" in text
     assert check({"qsv"}, [intel], None, installed=True)[0] == "✓"
-    monkeypatch.setattr(doctor.shutil, "which", lambda tool: None)    # no package manager Nova knows
+    monkeypatch.setattr(doctor.shutil, "which", lambda tool: None)    # no package manager Sara knows
     assert "apt" not in check({"qsv"}, [intel], err)[1] and "Quick Sync runtime" in check({"qsv"}, [intel], err)[1]
     for tool, word in (("dnf", "RPM Fusion"), ("zypper", "libmfx-gen1_2"), ("pacman", "vpl-gpu-rt")):
         monkeypatch.setattr(doctor.shutil, "which", lambda t, tool=tool: "/usr/bin/" + t if t == tool else None)
@@ -311,7 +311,7 @@ def test_the_intel_runtime_is_found_with_its_driver(monkeypatch, tmp_path):
 
 
 def test_vaapi_check_names_the_gpu_without_vaapi():
-    """--gpu N is /dev/dri/renderD(128+N) for VAAPI. With NOVA_GPU_DEVICES = 0,1 on a machine whose second
+    """--gpu N is /dev/dri/renderD(128+N) for VAAPI. With SARA_GPU_DEVICES = 0,1 on a machine whose second
     node is an NVIDIA card, every other camera decoded in software and only its own log said so."""
     gpus = [("NVIDIA", "10de:2684", "nvidia", "renderD130"), ("Intel", "8086:a780", "i915", "renderD128"),
             ("NVIDIA", "10de:2684", "nvidia", "renderD129")]
@@ -325,7 +325,7 @@ def test_vaapi_check_names_the_gpu_without_vaapi():
     assert [m for m, _ in only_bad] == ["⚠"] and "VAAPI answers on renderD128 (--gpu 0)" in only_bad[0][1]
     assert doctor.vaapi_check({0}, gpus, probe)[0][0] == "✓" and len(doctor.vaapi_check({0}, gpus, probe)) == 1
     assert doctor.vaapi_check({0}, gpus, lambda node: "") == []        # a build without VAAPI
-    # no --gpu anywhere: the node Nova looks for itself (here an AMD GPU behind an NVIDIA card)
+    # no --gpu anywhere: the node Sara looks for itself (here an AMD GPU behind an NVIDIA card)
     gpus = [("NVIDIA", "10de:2882", "nvidia", "renderD128"), ("AMD", "1002:13c0", "amdgpu", "renderD129")]
     probe = lambda node: None if node.endswith("renderD129") else "OSError: Failed to initialise VAAPI connection"
     lines = doctor.vaapi_check({None}, gpus, probe, auto="renderD129")
@@ -340,7 +340,7 @@ def test_vaapi_check_names_the_gpu_without_vaapi():
 def test_the_gpu_indexes_of_a_configuration():
     from types import SimpleNamespace as C
     cams = [C(opts="--gpu 2", enabled=True), C(opts="--gpu 5", enabled=False), C(opts="-r", enabled=True)]
-    assert doctor.config_gpus({"opts": "--opengl --accel vaapi"}, {"NOVA_GPU_DEVICES": "0,1"}, cams) == {0, 1, 2}
+    assert doctor.config_gpus({"opts": "--opengl --accel vaapi"}, {"SARA_GPU_DEVICES": "0,1"}, cams) == {0, 1, 2}
     assert doctor.config_gpus({"opts": "--accel vaapi --gpu=3"}, {}, []) == {3}
     assert doctor.config_gpus({}, {}, []) == {None}                    # nothing named: VAAPI looks, cuda takes 0
     assert doctor.config_gpus({"opts": "--accel vaapi"}, {}, cams) == {None, 2}
@@ -526,13 +526,13 @@ def test_the_report_of_a_machine_whose_nvidia_card_has_no_driver(tmp_path, monke
 
 
 def test_qt_modules_that_do_not_load_are_named():
-    """openSUSE's minimal system has no libgssapi_krb5: QtNetwork did not load, and `nova start` started
-    cameras that died at once; nova.py by hand ran fine, so nothing pointed at the library."""
+    """openSUSE's minimal system has no libgssapi_krb5: QtNetwork did not load, and `sara start` started
+    cameras that died at once; sara.py by hand ran fine, so nothing pointed at the library."""
     assert doctor.qt_module_errors(("QtCore",)) == []
     (m, why), = doctor.qt_module_errors(("QtNoSuchModule",))
     assert m == "QtNoSuchModule" and "QtNoSuchModule" in why
     (mark, text), = doctor.qt_modules_check([("QtNetwork", "libgssapi_krb5.so.2: cannot open shared object file")])
-    assert mark == "⚠" and "PySide6.QtNetwork does not load (libgssapi_krb5.so.2" in text and "nova start" in text
+    assert mark == "⚠" and "PySide6.QtNetwork does not load (libgssapi_krb5.so.2" in text and "sara start" in text
     assert doctor.qt_modules_check([("QtGui", "No module named 'PySide6'")]) == []     # the Qt line says that
     assert doctor.qt_modules_check([]) == []
 
@@ -648,7 +648,7 @@ def test_the_nvidia_driver_verdict_fits_the_build(monkeypatch, tmp_path):
 
 
 def test_the_report_does_not_import_what_the_cpu_cannot_run(monkeypatch, tmp_path):
-    """With PySide6 6.12 on a CPU without SSE4.2, `nova doctor` itself ended with an illegal instruction."""
+    """With PySide6 6.12 on a CPU without SSE4.2, `sara doctor` itself ended with an illegal instruction."""
     wheels = [("PySide6", "6.12.0", "6.9.3"), ("numpy", "2.5.4", "2.3.5")]
     monkeypatch.setattr(doctor, "blocked_wheels", lambda: wheels)
     monkeypatch.setattr(doctor, "cpu_message", lambda w=None: "this CPU has no SSE4.2, and PySide6 6.12.0 and numpy 2.5.4 are built for it")

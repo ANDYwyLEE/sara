@@ -38,7 +38,7 @@ CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 CACHE_FILE = os.path.join(CURRENT_DIR, ".uri_cache.json")
 CACHE_EXPIRE_DAYS = 1
 
-# Shortcut schemes -> default port of what Nova talks to first: the device's management interface
+# Shortcut schemes -> default port of what Sara talks to first: the device's management interface
 # (ONVIF: probed; XMeye: DVRIP; Hikvision, Dahua, Axis: HTTP; Reolink: HTTPS then HTTP), or the RTSP
 # port itself for the schemes that only build a URL (Tapo, Uniview).  Resolvers: _RESOLVERS below.
 SHORTCUT_DEFAULT_PORTS = {"onvif": None, "xmeye": 34567, "hik": 80, "dahua": 80, "reolink": None,
@@ -100,7 +100,7 @@ def _call(should_stop, fn, *args, **kwargs):
         try: box["r"] = fn(*args, **kwargs)
         except BaseException as e: box["e"] = e
         finally: done.set()
-    threading.Thread(target=run, name="nova-resolve", daemon=True).start()
+    threading.Thread(target=run, name="sara-resolve", daemon=True).start()
     while not done.wait(0.2):
         if should_stop():
             raise ResolveStopped()
@@ -665,7 +665,7 @@ def _net_error(e, timeout):
     if "exceeded" in err: return "Max retries exceeded"
     return "Network Error"
 
-BODY_LIMIT = 4_000_000      # bytes of a device's answer Nova reads at most: a misbehaving device must not fill memory
+BODY_LIMIT = 4_000_000      # bytes of a device's answer Sara reads at most: a misbehaving device must not fill memory
 
 def _body(resp, limit=BODY_LIMIT):
     """The response body, read in bounded form (requests would read all of it); bytes.
@@ -708,9 +708,9 @@ def _quiet_dvrip():
     """python-dvr logs every DVRIP packet at DEBUG (login hash and config dumps included; the masking
     filter hides the secrets).  Like the ONVIF SOAP bodies, show them at TRACE only."""
     lg = logging.getLogger("dvrip")
-    if not getattr(lg, "_nova_filtered", False):
+    if not getattr(lg, "_sara_filtered", False):
         lg.addFilter(lambda r: r.levelno > logging.DEBUG or logging.getLogger().getEffectiveLevel() <= 5)
-        lg._nova_filtered = True
+        lg._sara_filtered = True
 
 def _resolve_xmeye(info, should_stop=None):
     """XMeye / XiongMai (DVRIP on 34567): the RTSP port and on/off switch from the NetWork.RTSP config,
@@ -1018,7 +1018,7 @@ def _public(resolver, default_port):
 
 def find_stream(scheme, user, pwd, host, port=None, should_stop=None):
     """The rtsp:// URL, credentials in it, that a shortcut scheme gives for the main stream of the device
-    at `host`; None when it gives none.  For `nova find`, which asks while the user looks on and tries
+    at `host`; None when it gives none.  For `sara find`, which asks while the user looks on and tries
     the next way itself: failures are logged at DEBUG and nothing is cached."""
     scheme = SCHEME_ALIASES.get(scheme, scheme)
     info = {'user': user, 'pwd': pwd, 'ip': host, 'host': _url_host(host),

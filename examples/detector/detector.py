@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""A detector beside Nova: it watches one camera's pictures and leaves what it finds with the camera as notes.
+"""A detector beside Sara: it watches one camera's pictures and leaves what it finds with the camera as notes.
 
     python3 detector.py gate              watch the camera `gate` and write a note for each thing it finds
     python3 detector.py gate --dry        print the notes it would write, write none
-    python3 detector.py gate --nova "/opt/nova/nova -c /etc/nova/cameras.ini"
+    python3 detector.py gate --sara "/opt/sara/sara -c /etc/sara/cameras.ini"
 
-It uses three of Nova's commands and nothing else of Nova's (their pages: `nova api cameras`, `stream`, `note`):
+It uses three of Sara's commands and nothing else of Sara's (their pages: `sara api cameras`, `stream`, `note`):
 
-    nova cameras ID --json    once at the start: does the camera keep event files, where notes go?
-    nova stream ID --json     the camera's video, live, as Matroska on standard output; one JSON line on standard
+    sara cameras ID --json    once at the start: does the camera keep event files, where notes go?
+    sara stream ID --json     the camera's video, live, as Matroska on standard output; one JSON line on standard
                               error when it begins (where its time 0 is), one when it ends (why)
-    nova note ID ...          one finding, written into the camera's event record: `nova events` gives it to every
+    sara note ID ...          one finding, written into the camera's event record: `sara events` gives it to every
                               program and AI agent that asks
 
 The "model" is a stand-in: the grey difference between two pictures a few tenths of a second apart, and the box
 around what changed. Put a real one into `detect()` below; nothing else needs to know.
 
-Standard library, PyAV and numpy (both are Nova's own dependencies). Not on Windows: `nova stream` is not yet.
+Standard library, PyAV and numpy (both are Sara's own dependencies). Not on Windows: `sara stream` is not yet.
 """
 import argparse
 import json
@@ -41,7 +41,7 @@ AGAIN_S = 5.0               # how long to wait before asking again for a stream 
 
 # ------------------------------------------------------------------------------------------- the model's place
 # A real detector calls its model here, with the same answer: a list of (kind, region, confidence, text), where
-# kind is a word of a-z, 0-9 and _ (never `motion`, `sound`, `lost`, `back` or `note`: those are Nova's own),
+# kind is a word of a-z, 0-9 and _ (never `motion`, `sound`, `lost`, `back` or `note`: those are Sara's own),
 # region is (left, top, width, height) as fractions of the picture, confidence 0 to 1 and text a short label.
 
 SMALL = 160     # the difference is taken on the picture made about this many pixels wide
@@ -131,11 +131,11 @@ class Things:
 
 
 class Notes:
-    """Writes the notes, in a thread of its own: each `nova note` is a process (some 70 ms), and the stream is
+    """Writes the notes, in a thread of its own: each `sara note` is a process (some 70 ms), and the stream is
     read on meanwhile (a reader more than 10 s behind the camera is dropped)."""
 
-    def __init__(self, nova, camera, dry, stop):
-        self.nova, self.camera, self.dry, self.stop = nova, camera, dry, stop
+    def __init__(self, sara, camera, dry, stop):
+        self.sara, self.camera, self.dry, self.stop = sara, camera, dry, stop
         self.q, self.refused = queue.Queue(), None
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
@@ -154,11 +154,11 @@ class Notes:
 
     def command(self, thing):
         t, (x, y, w, h), confidence, text = thing.best
-        # --at: the picture it was seen best in, with that picture's region, so that `nova look ID --at T
-        # --zoom REGION` shows it; the whole stretch in data, for `nova clip ID --from FROM --to TO`
+        # --at: the picture it was seen best in, with that picture's region, so that `sara look ID --at T
+        # --zoom REGION` shows it; the whole stretch in data, for `sara clip ID --from FROM --to TO`
         data = {"confidence": round(confidence, 2), "from": round(thing.first, 3), "to": round(thing.last, 3),
                 "seconds": round(thing.last - thing.first, 1), "pictures": thing.pictures}
-        return self.nova + ["note", self.camera, "--kind", thing.kind, "--by", BY, "--at", f"{t:.3f}",
+        return self.sara + ["note", self.camera, "--kind", thing.kind, "--by", BY, "--at", f"{t:.3f}",
                             "--region", f"{x:.4f},{y:.4f},{w:.4f},{h:.4f}", "--text", text,
                             "--data", json.dumps(data), "--json"]
 
@@ -188,11 +188,11 @@ class Notes:
 
 
 class Reader:
-    """`nova stream`, read as the manual's page says: the first line on standard error, the video on standard
+    """`sara stream`, read as the manual's page says: the first line on standard error, the video on standard
     output, the last line on standard error. stop() ends it from anywhere (a signal handler, another thread)."""
 
-    def __init__(self, nova, camera, fps):
-        self.nova, self.camera, self.every = nova, camera, 1.0 / fps
+    def __init__(self, sara, camera, fps):
+        self.sara, self.camera, self.every = sara, camera, 1.0 / fps
         self.p, self.stopping = None, threading.Event()
 
     def stop(self):
@@ -203,7 +203,7 @@ class Reader:
 
     def watch(self, since, look):
         """One stream, from `since` (a moment) or from now -> (why it ended, the moment of the last picture)."""
-        cmd = self.nova + ["stream", self.camera, "--json"] + (["--from", f"{since:.3f}"] if since else [])
+        cmd = self.sara + ["stream", self.camera, "--json"] + (["--from", f"{since:.3f}"] if since else [])
         self.p = p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
         if self.stopping.is_set():
             self.stop()
@@ -218,7 +218,7 @@ class Reader:
                 video = c.streams.video[0]
                 video.thread_type = "AUTO"
                 for frame in c.decode(video):
-                    t = start + float(frame.pts * video.time_base)     # when its packet came to Nova: a WHEN
+                    t = start + float(frame.pts * video.time_base)     # when its packet came to Sara: a WHEN
                     if since and round(t, 3) <= round(since, 3):
                         continue                # (from `since` it begins at the key picture before: seen already)
                     last = t
@@ -233,8 +233,8 @@ class Reader:
 
 
 def reply_line(p):
-    """One reply line of `nova stream`, from its standard error -> a dict. What is not one (no such command, a
-    Nova without `stream`) comes as a failure."""
+    """One reply line of `sara stream`, from its standard error -> a dict. What is not one (no such command, a
+    Sara without `stream`) comes as a failure."""
     line = p.stderr.readline()
     try:
         return json.loads(line)
@@ -244,19 +244,19 @@ def reply_line(p):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="An example detector beside Nova: notes what changes in a camera.")
-    ap.add_argument("camera", help="the camera's id, as `nova cameras` lists it")
-    ap.add_argument("--nova", default="nova", help="the command that runs Nova's launcher (default: nova)")
+    ap = argparse.ArgumentParser(description="An example detector beside Sara: notes what changes in a camera.")
+    ap.add_argument("camera", help="the camera's id, as `sara cameras` lists it")
+    ap.add_argument("--sara", default="sara", help="the command that runs Sara's launcher (default: sara)")
     ap.add_argument("--fps", type=float, default=5.0, help="pictures looked at a second (default: 5)")
     ap.add_argument("--dry", action="store_true", help="print the notes it would write, write none")
     args = ap.parse_args()
-    nova = shlex.split(args.nova)
-    if not shutil.which(nova[0]):
-        say(f"there is no command {nova[0]}: give Nova's launcher with --nova")
+    sara = shlex.split(args.sara)
+    if not shutil.which(sara[0]):
+        say(f"there is no command {sara[0]}: give Sara's launcher with --sara")
         return 2
 
     if not args.dry:                            # notes go into the camera's event files: does it keep them?
-        p = subprocess.run(nova + ["cameras", args.camera, "--json"], capture_output=True, text=True)
+        p = subprocess.run(sara + ["cameras", args.camera, "--json"], capture_output=True, text=True)
         reply = json.loads(p.stdout.splitlines()[0]) if p.stdout.strip() else {"ok": False, "error": "failed",
                                                                                 "message": p.stderr.strip()}
         if not reply["ok"]:
@@ -267,8 +267,8 @@ def main():
                 f"opts in cameras.ini and starts it again (or run this with --dry)")
             return 1
 
-    reader = Reader(nova, args.camera, args.fps)
-    notes = Notes(nova, args.camera, args.dry, reader.stop)
+    reader = Reader(sara, args.camera, args.fps)
+    notes = Notes(sara, args.camera, args.dry, reader.stop)
     things = Things(notes)
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: reader.stop())

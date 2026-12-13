@@ -1,11 +1,11 @@
-"""Windows end to end on a CI runner: real Nova windows started by the launcher, fed by a local RTSP server.
+"""Windows end to end on a CI runner: real Sara windows started by the launcher, fed by a local RTSP server.
 
 mediamtx serves two looped clips (cam1 H.264+AAC, cam2 H.264 only), published with the ffmpeg binary.
 Five cameras: QPainter, OpenGL, --accel d3d11va, --accel qsv (both fall back to software on a GPU-less
 runner) and one recording 5 s segments. Checks start, status over the named pipe, restart, recording,
 stop, logs, and saves screenshots. Every check is reported; the exit code is 1 if any failed.
 
-    python .github/wintest/e2e.py --launcher "cmd /c nova.bat" --mediamtx mediamtx.exe --out e2e-out
+    python .github/wintest/e2e.py --launcher "cmd /c sara.bat" --mediamtx mediamtx.exe --out e2e-out
 """
 import argparse
 import glob
@@ -27,7 +27,7 @@ stagger = 0.3
 opts = -l DEBUG
 
 [env]
-NOVA_MIN_RECORD_INTERVAL = 1
+SARA_MIN_RECORD_INTERVAL = 1
 
 [qp]
 name = QPainter
@@ -131,7 +131,7 @@ def launcher(cmd, *args, timeout=180):
     t = time.time()
     r = subprocess.run(LAUNCHER + [cmd, *args], cwd=ROOT, capture_output=True, text=True, timeout=timeout)
     out = (r.stdout + r.stderr).strip()
-    print(f"$ nova {cmd} {' '.join(args)}  -> rc {r.returncode} in {time.time() - t:.1f}s\n{out}\n", flush=True)
+    print(f"$ sara {cmd} {' '.join(args)}  -> rc {r.returncode} in {time.time() - t:.1f}s\n{out}\n", flush=True)
     return r.returncode, out, time.time() - t
 
 
@@ -185,14 +185,14 @@ def grep(path, *words, limit=12):
 def main():
     global LAUNCHER
     ap = argparse.ArgumentParser()
-    ap.add_argument("--launcher", required=True, help='e.g. "cmd /c nova.bat" or "sh ./nova"')
+    ap.add_argument("--launcher", required=True, help='e.g. "cmd /c sara.bat" or "sh ./sara"')
     ap.add_argument("--mediamtx", required=True)
     ap.add_argument("--ffmpeg", default="ffmpeg")
     ap.add_argument("--out", required=True)
     ap.add_argument("--env", action="append", default=[], help="KEY=VALUE for cameras.ini [env]")
     ap.add_argument("--gl", choices=("works", "fails", "headless"), required=True,
                     help="fails: no usable OpenGL here, the --opengl camera must fail cleanly at start; "
-                         "headless: `nova record` without windows (no OpenGL needed), gl left out")
+                         "headless: `sara record` without windows (no OpenGL needed), gl left out")
     a = ap.parse_args()
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8", errors="backslashreplace")
@@ -234,15 +234,15 @@ def main():
                 return 1
 
         rc, txt, _ = launcher("list")
-        check("nova list", rc == 0 and all(c in txt for c in CAMS))
+        check("sara list", rc == 0 and all(c in txt for c in CAMS))
         rc, txt, dt = launcher("record", *live) if headless else launcher("start")
         if headless:
-            check("nova record: 4 running", rc == 0 and "4 running" in txt, f"{dt:.1f}s")
+            check("sara record: 4 running", rc == 0 and "4 running" in txt, f"{dt:.1f}s")
         elif gl_ok:
-            check("nova start: 5 running", rc == 0 and "5 running" in txt, f"{dt:.1f}s")
+            check("sara start: 5 running", rc == 0 and "5 running" in txt, f"{dt:.1f}s")
         else:
             # within EARLY_EXIT_GRACE (1.5 s) `start` reports it; a slower GL failure shows in status
-            check("nova start: the others running", "gl: starting" in txt and ("5 running" in txt or "4 running" in txt),
+            check("sara start: the others running", "gl: starting" in txt and ("5 running" in txt or "4 running" in txt),
                   f"rc {rc}, {dt:.1f}s")
         ok, txt = wait_video(live)
         check("status: every camera reports video 640x360 over its control channel", ok)
@@ -254,7 +254,7 @@ def main():
             screenshot(os.path.join(out, "wall-1.png"))
 
         rc, txt, dt = launcher("restart", "qp" if not gl_ok else "gl")
-        check(f"nova restart {'gl' if gl_ok else 'qp'}", rc == 0, f"{dt:.1f}s")
+        check(f"sara restart {'gl' if gl_ok else 'qp'}", rc == 0, f"{dt:.1f}s")
         ok, _ = wait_video(["gl" if gl_ok else "qp"])
         check("back after restart", ok)
 
@@ -271,8 +271,8 @@ def main():
             check("headless: every camera records", all("record on" in status_blocks(txt).get(i, "") for i in live),
                   ", ".join(sorted(dirs)))
         rc, txt, dt = launcher("stop")
-        check("nova stop", rc == 0, f"{dt:.1f}s")
-        check("nova stop under 10 s", dt < 10, f"{dt:.1f}s")
+        check("sara stop", rc == 0, f"{dt:.1f}s")
+        check("sara stop under 10 s", dt < 10, f"{dt:.1f}s")
         rc, txt, _ = launcher("status")
         check("status after stop: nothing launched", "no launched cameras" in txt, txt)
 
@@ -305,13 +305,13 @@ def main():
             except av.error.FFmpegError as e:
                 check(f"recording {os.path.basename(fpath)} decodes", False, str(e))
         check("a recorded segment holds >= 100 frames (5 s at 25 fps)", frames and max(frames) >= 100, str(frames))
-        wdir = os.path.join(os.environ.get("APPDATA", ""), "nova", "windows") if os.name == "nt" else None
+        wdir = os.path.join(os.environ.get("APPDATA", ""), "sara", "windows") if os.name == "nt" else None
         if wdir and not headless:
             inis = glob.glob(os.path.join(wdir, "*.conf"))
             for f in inis:
                 with open(f, encoding="utf-8", errors="replace") as fh:
                     print(f"--- {f}\n{fh.read().strip()}", flush=True)
-            check("window places saved in %APPDATA%\\nova\\windows", len(inis) >= 2, f"{len(inis)} files")
+            check("window places saved in %APPDATA%\\sara\\windows", len(inis) >= 2, f"{len(inis)} files")
     finally:
         try:
             launcher("stop", timeout=60)

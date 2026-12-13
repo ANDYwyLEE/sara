@@ -1,4 +1,4 @@
-"""recordings.py: `nova look` and `nova clip` of the recordings on disk.  The files are made by the real
+"""recordings.py: `sara look` and `sara clip` of the recordings on disk.  The files are made by the real
 recorder (recorder.AVRecorder), fed a camera's packets or pictures at the moments they came, the way a camera's
 process does; picture i shows i as six squares (test_recent.camera), so a still says which picture it is."""
 import os
@@ -218,7 +218,7 @@ def test_the_file_being_written_holds_what_memory_no_longer_does(tmp_path, monke
     assert [s.growing for s in src.segments] == [True] and src.segments[0].name.endswith("_output.mp4")
     for i in range(45):                                     # every moment so far: from the file or from memory
         t = times[i] + 0.5 / FPS
-        if t >= cam.memory.held()["from"]["t"]:            # memory holds it, as `nova look` asks (cams._covers)
+        if t >= cam.memory.held()["from"]["t"]:            # memory holds it, as `sara look` asks (cams._covers)
             data, _ = cam.memory.look(at=t)
         else:
             data, _ = recordings.look(src, at=t)

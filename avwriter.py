@@ -42,7 +42,7 @@ def _muxer_refuses(fmt: str, encoder_name: str):
     prores_videotoolbox and mp4); None where it takes it, cannot say (MPEG-TS, HLS) or this build has no such
     encoder (that one fails to open, and says so).  The four families of FORMAT_FAMILIES are sorted by name;
     whatever else -e names passed for H.264, went to the muxer, which refused the stream, and the recording
-    was started again and again without one picture: `-e prores_videotoolbox`, an encoder `nova doctor` lists
+    was started again and again without one picture: `-e prores_videotoolbox`, an encoder `sara doctor` lists
     on a Mac, on an Apple M6 (2026-12-07)."""
     try:
         codec = av.Codec(encoder_name, "w")
@@ -185,7 +185,7 @@ def _make_hwaccel(device_type, device):
 
 def _encoder_hwaccel(encoder_name, gpu_idx=None):
     """The hardware device an encoder has to be handed, or None.  The VAAPI encoders take pictures that live
-    on the GPU: given the device, PyAV (19) puts Nova's system-memory pictures there itself.  The device is
+    on the GPU: given the device, PyAV (19) puts Sara's system-memory pictures there itself.  The device is
     the DRM render node that --gpu counts, as for decoding; with no --gpu (None) the first node that can
     have VAAPI (util.vaapi_node)."""
     if encoder_name.lower().endswith("_vaapi"):
@@ -209,12 +209,12 @@ def _encoder_lock_path():
     None: no private place for it (probe without the lock)."""
     rt = os.environ.get("XDG_RUNTIME_DIR")
     if rt and os.path.isdir(rt) and os.access(rt, os.W_OK | os.X_OK):      # not another user's, kept by su/sudo -u
-        return os.path.join(rt, "nova_encoder_init.lock")      # 0700, the user's own (systemd)
+        return os.path.join(rt, "sara_encoder_init.lock")      # 0700, the user's own (systemd)
     base = tempfile.gettempdir()
     if not hasattr(os, "getuid"):
-        return os.path.join(base, "nova_encoder_init.lock")    # Windows: the temp dir is per user
+        return os.path.join(base, "sara_encoder_init.lock")    # Windows: the temp dir is per user
     uid = os.getuid()
-    d = os.path.join(base, f"nova-{uid}")
+    d = os.path.join(base, f"sara-{uid}")
     try:
         try: os.mkdir(d, 0o700)
         except FileExistsError: pass
@@ -412,10 +412,10 @@ NET_TIMEOUT_US = 10_000_000
 _bad_timeout_warned = False
 
 def _net_timeout_us():
-    """NOVA_TIMEOUT in microseconds. A value that is not a positive number used to raise here, and
+    """SARA_TIMEOUT in microseconds. A value that is not a positive number used to raise here, and
     the stream never started; it now falls back to the default with one warning."""
     global _bad_timeout_warned
-    v = os.getenv("NOVA_TIMEOUT")
+    v = os.getenv("SARA_TIMEOUT")
     if v is None or not v.strip():
         return NET_TIMEOUT_US
     try:
@@ -425,7 +425,7 @@ def _net_timeout_us():
         pass
     if not _bad_timeout_warned:
         _bad_timeout_warned = True
-        logging.warning(f"[AVWriter] NOVA_TIMEOUT={v!r} is not a positive number of microseconds; "
+        logging.warning(f"[AVWriter] SARA_TIMEOUT={v!r} is not a positive number of microseconds; "
                         f"using {NET_TIMEOUT_US} ({NET_TIMEOUT_US // 1_000_000} s)")
     return NET_TIMEOUT_US
 
@@ -437,7 +437,7 @@ def _net_timeouts(path):
 
     PyAV opens the output with avio_open2(..., NULL): protocol options such as rw_timeout,
     tcp_nodelay or SRT's latency never reach the protocol, so a stalled RTMP server used to block
-    the writer (and `nova stop`) forever. PyAV's deadline is the only write timeout there is."""
+    the writer (and `sara stop`) forever. PyAV's deadline is the only write timeout there is."""
     if not is_network_target(path): return None
     t = max(1.0, _net_timeout_us() / 1_000_000)
     return max(LIVE_OPEN_TIMEOUT, t), t
@@ -484,8 +484,8 @@ def _determine_output_format(path, user_fmt=None):
 
 
 def _keep_steps() -> bool:
-    """NOVA_TIMESTAMP_STEPS=keep: every step of the source's timestamps is written as it comes."""
-    return os.getenv("NOVA_TIMESTAMP_STEPS", "").strip().lower() == "keep"
+    """SARA_TIMESTAMP_STEPS=keep: every step of the source's timestamps is written as it comes."""
+    return os.getenv("SARA_TIMESTAMP_STEPS", "").strip().lower() == "keep"
 
 
 class TimestampWatch:
@@ -800,7 +800,7 @@ class AVWriter:
         self.silence = False
         self.metadata = dict(metadata or {})
         # stamp_start (a recording): the moment the file's first picture came to this computer goes into the file
-        # (recordings.START_TAG), for `nova look` and `nova clip` to find its pictures by.  first_came: that moment
+        # (recordings.START_TAG), for `sara look` and `sara clip` to find its pictures by.  first_came: that moment
         # where the caller knows it (the camera's memory of its packets); else when the picture reaches the writer
         self.stamp_start, self.first_came = stamp_start, first_came
         self.start_t = None             # that moment, once the first picture is written
@@ -1072,7 +1072,7 @@ class AVWriter:
             else:
                 self.v_stream.pix_fmt = user_pf
 
-        # what Nova's pictures are converted to. Remembered here: once a hardware encoder that was handed a
+        # what Sara's pictures are converted to. Remembered here: once a hardware encoder that was handed a
         # device is open, the stream names the GPU format (vaapi), which no picture can be converted to.
         self._v_pix_fmt = self.v_stream.pix_fmt
 
@@ -1126,7 +1126,7 @@ class AVWriter:
         v_ctx.options.update(final_v_opts)
 
         if self.stamp_start:
-            # (as the ffmpeg program does) which encoder made the file's pictures: `nova clip --as copy` of a
+            # (as the ffmpeg program does) which encoder made the file's pictures: `sara clip --as copy` of a
             # recording says it; a file of the camera's own packets (-e copy) has none
             try: self.v_stream.metadata["encoder"] = self.v_encoder
             except Exception as e: logging.debug(f"[AVWriter] encoder tag not set: {e}")
@@ -1418,7 +1418,7 @@ class AVWriter:
             self._report_unused(self.v_stream.codec_context, "video encoder", self._applied_v)
 
     def encoder_note(self):
-        """For `nova status`: the encoder in use when it is not the one that was asked for (-e, or the
+        """For `sara status`: the encoder in use when it is not the one that was asked for (-e, or the
         hardware encoder that goes with --accel), and why; None when it is.  As VideoWorker.accel_note:
         the log's line about it is a warning, which a quiet camera does not write."""
         accel, asked, source, _, allowed = self._enc_args
@@ -1440,7 +1440,7 @@ class AVWriter:
         return f"{used}{cpu}: no hardware encoder is in use for --accel {accel}{why}"
 
     def copy_note(self, why):
-        """For `nova status`: this writer encodes where -e copy was asked for, and why."""
+        """For `sara status`: this writer encodes where -e copy was asked for, and why."""
         used = self.v_encoder
         cpu = " on the CPU" if any(used in names for names in SOFTWARE_ENCODERS.values()) else ""
         return f"{used}{cpu} in place of -e copy ({why})"
@@ -1482,7 +1482,7 @@ class AVWriter:
         if "nvenc" in failed and self.gpu_idx not in (0, None):
             # --gpu N with fewer NVIDIA cards than that: the same encoder on GPU 0 before giving it up
             logging.warning(f"[AVWriter] ⚠️ {failed} does not open on GPU {self.gpu_idx} ({err}); trying GPU 0 "
-                            f"(--gpu / NOVA_GPU_DEVICES count the NVIDIA cards, nvidia-smi lists them)")
+                            f"(--gpu / SARA_GPU_DEVICES count the NVIDIA cards, nvidia-smi lists them)")
             self.gpu_idx = 0
             self._rebuild(failed)
             return

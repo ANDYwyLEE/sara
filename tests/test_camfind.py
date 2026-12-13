@@ -1,4 +1,4 @@
-"""nova find: the search, the question to a camera, and what is written to cameras.ini."""
+"""sara find: the search, the question to a camera, and what is written to cameras.ini."""
 import hashlib
 import ipaddress
 import os
@@ -427,7 +427,7 @@ def test_xmeye_and_a_server_that_plays_any_path(camera, monkeypatch):
     # whatever is asked plays: no path says more than "/"
     loose = camera(any_path=True)
     assert camfind.stream_url(_device(loose), "admin", "secret")[0] == f"rtsp://admin:secret@127.0.0.1:{loose.port}/"
-    assert sorted(set(loose.asked))[0] == "/" and len(set(loose.asked)) == 2 and loose.asked[-1].startswith("/nova-find-")
+    assert sorted(set(loose.asked))[0] == "/" and len(set(loose.asked)) == 2 and loose.asked[-1].startswith("/sara-find-")
 
 
 def test_what_a_stream_sends():
@@ -482,12 +482,12 @@ def test_the_first_cameras_ini_is_made_from_the_template(tmp_path):
                               os.path.join(root, "cameras.example.ini")) is True
     text = ini.read_text()
     assert camfind.sections(str(ini)) == ["defaults", "env", "cam7"]            # the template's cameras are not ours
-    assert "NOVA_TIMEOUT = 10000000" in text and "\nopts = " in text and "frontdoor" not in text.split("[env]")[1]
+    assert "SARA_TIMEOUT = 10000000" in text and "\nopts = " in text and "frontdoor" not in text.split("[env]")[1]
     if os.name != "nt":
         assert os.stat(ini).st_mode & 0o777 == 0o600                             # it holds passwords
     import cams
     defaults, env, listed = cams.load(str(ini), quiet=True)
-    assert [c.id for c in listed] == ["cam7"] and "opts" in defaults and env["NOVA_TIMEOUT"] == "10000000"
+    assert [c.id for c in listed] == ["cam7"] and "opts" in defaults and env["SARA_TIMEOUT"] == "10000000"
     other = tmp_path / "other.ini"
     camfind.add_camera(str(other), "a", "", "rtsp://192.0.2.7/x", str(tmp_path / "no-template.ini"))
     assert other.read_text() == "[defaults]\nopts =\n\n[a]\nurl = rtsp://192.0.2.7/x\n"
@@ -520,7 +520,7 @@ def _machine(monkeypatch, system, gpus=(), devices=()):
     ("windows", [("AMD", "1002:1638", "amdwddmg")], ["cuda", "d3d11va"], "d3d11va"),
 ])
 def test_a_new_cameras_ini_gets_the_preset_for_this_machine(tmp_path, monkeypatch, system, gpus, devices, accel):
-    """The template's preset in use is Linux with NVIDIA.  nova find wrote it as it is on an iMac of 2012, whose
+    """The template's preset in use is Linux with NVIDIA.  sara find wrote it as it is on an iMac of 2012, whose
     camera then said `--accel cuda is not in use (this FFmpeg build was made without cuda (it has:
     videotoolbox)): decoded on the CPU`."""
     _machine(monkeypatch, system, gpus, devices)
@@ -563,7 +563,7 @@ def test_ids_and_the_cameras_already_listed():
 
 # ---------------------------------------------------------------- the command
 class Talk:
-    """The terminal of `nova find`: what it printed, and the lines typed at its questions."""
+    """The terminal of `sara find`: what it printed, and the lines typed at its questions."""
 
     def __init__(self, *typed):
         self.typed, self.out, self.asked = list(typed), [], []
@@ -605,7 +605,7 @@ def test_find_lists_asks_and_adds(tmp_path, camera, monkeypatch):
     assert "secret" not in talk.text and "other@" not in talk.text and "rtsp://admin:***@127.0.0.1" in talk.text
     assert "Looking for cameras on 192.0.2.0/24 (253 addresses, about " in talk.text and "2 found" in talk.text
     assert "the camera refused this user name and password" in talk.text and two.refused == 1 and one.refused == 0
-    assert "2 added. nova start cam1 opens the first" in talk.text
+    assert "2 added. sara start cam1 opens the first" in talk.text
     assert 'Numbers ("all" for the 2 new; Enter: none)' in talk.asked[0] and "these 2 cameras" in talk.asked[1]
 
 
@@ -632,7 +632,7 @@ def test_find_marks_the_cameras_it_has_and_adds_nothing_unasked(tmp_path, camera
     # not at a terminal: the list, and no question
     talk = Talk()
     assert _find(tmp_path, talk, [_device(cam)], monkeypatch, interactive=False) == 0
-    assert "1 of them is not in cameras.ini. Run nova find in a terminal" in talk.text and not talk.asked
+    assert "1 of them is not in cameras.ini. Run sara find in a terminal" in talk.text and not talk.asked
     # nothing found; a word that names no network
     talk = Talk()
     assert _find(tmp_path, talk, [], monkeypatch) == 0 and "None found" in talk.text
@@ -664,7 +664,7 @@ def test_find_gives_up_on_a_camera_before_it_locks_the_account(tmp_path, camera,
     assert _find(tmp_path, talk, [_device(cam), _device(good)], monkeypatch) == 0
     assert cam.refused == camfind.TRIES == 3 and f"left out after {camfind.TRIES} tries" in talk.text
     assert camfind.sections(str(tmp_path / "cameras.ini")) == ["defaults", "cam1"]      # the one that took it
-    assert "1 added. nova start cam1 opens it" in talk.text
+    assert "1 added. sara start cam1 opens it" in talk.text
     # Enter at the user name leaves a camera out after the first refusal; Ctrl-C keeps what was added
     cam2 = camera()
     talk = Talk("1 2 3", "admin", "secret", "", "one", "", KeyboardInterrupt())
@@ -694,4 +694,4 @@ def test_the_launcher_knows_find_without_a_cameras_ini(tmp_path, monkeypatch):
     ini.write_text("[yard]\nurl = rtsp://u:p@192.0.2.1/x\n")
     os.chmod(ini, 0o600)
     assert cams.main(["-c", str(ini), "find"]) == 0 and seen["cameras"] == ["yard"] and seen["words"] == []
-    assert "nova find" in cams.USAGE
+    assert "sara find" in cams.USAGE

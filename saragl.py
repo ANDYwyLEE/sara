@@ -11,7 +11,7 @@ except ImportError:
     print("Error: PyOpenGL is required. Run 'pip install PyOpenGL PyOpenGL_accelerate'")
     sys.exit(1)
 
-from view import Nova, OSD_LAYERS
+from view import Sara, OSD_LAYERS
 
 GL_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FE
 
@@ -29,7 +29,7 @@ RENDER_FAILED = "Rendering failed (OpenGL)\nsee the log"
 # included, and the window's process took 11 % of a core in place of 19.5 % for a 1080p camera at 17 fps (13 %
 # in place of 23 % at 23 fps; the GPU 33 mW in place of 28).  An Intel iMac's Radeon takes the picture itself
 # as fast as the buffer (0.9 ms for both planes either way), so it is left as it was, as every other driver is.
-# None: Nova decides so; True and False are for measuring.
+# None: Sara decides so; True and False are for measuring.
 UNPACK_BUFFER = None
 
 
@@ -77,7 +77,7 @@ def opengl_offered():
         if version is not None and version != CONTEXTS[0]:
             # GLX gives its newest context when 3.3 is asked of a driver that stops at 3.1; EGL (a native
             # Wayland window) gives none at all.  The window is then asked for with what was given here.
-            logging.info(f"[NovaGL] the GPU's driver gives no OpenGL {CONTEXTS[0][0]}.{CONTEXTS[0][1]} context "
+            logging.info(f"[SaraGL] the GPU's driver gives no OpenGL {CONTEXTS[0][0]}.{CONTEXTS[0][1]} context "
                          f"here: the window is asked for with OpenGL {version[0]}.{version[1]}")
             QSurfaceFormat.setDefaultFormat(context_format(version, QSurfaceFormat.defaultFormat()))
         # Qt reads the version the driver gave when the context is made; current on a surface as well,
@@ -98,7 +98,7 @@ def opengl_offered():
             if current:
                 ctx.doneCurrent()
     except Exception as e:
-        logging.debug(f"[NovaGL] the OpenGL version could not be asked for: {e!r}")
+        logging.debug(f"[SaraGL] the OpenGL version could not be asked for: {e!r}")
         return None
 
 
@@ -195,7 +195,7 @@ COEF_BT709 = (1.5748, 0.1873, 0.4681, 1.8556)
 
 def check_compile_status(shader, name):
     if not glGetShaderiv(shader, GL_COMPILE_STATUS):
-        logging.error(f"[NovaGL] ❌ Shader Error [{name}]: {glGetShaderInfoLog(shader).decode()}")
+        logging.error(f"[SaraGL] ❌ Shader Error [{name}]: {glGetShaderInfoLog(shader).decode()}")
         return False
     return True
 
@@ -206,8 +206,8 @@ def _enum_int(v, default):
         return default
 
 
-class NovaGL(Nova):
-    def __init__(self, core, grid=20, border=False, **place):       # place: geometry, zoom, tile (view.Nova)
+class SaraGL(Sara):
+    def __init__(self, core, grid=20, border=False, **place):       # place: geometry, zoom, tile (view.Sara)
         self.shader_program = None
         self.VAO = self.VBO = self.EBO = self.VAO_static = self.VBO_static = None
         self.video_texture = None
@@ -229,7 +229,7 @@ class NovaGL(Nova):
         super().__init__(core, grid, border, **place)
 
     def _surface_format(self):
-        # Applied by Nova.__init__ *before* show(): a 3.3 core profile for the '#version 330 core'
+        # Applied by Sara.__init__ *before* show(): a 3.3 core profile for the '#version 330 core'
         # shaders (macOS gives a legacy 2.1 context otherwise).  A driver that stops at 3.1 or 3.2
         # gives that, and _init_gl takes the shaders in GLSL 1.40; where it had to be asked for by
         # its number (opengl_offered), the default format holds that number.
@@ -243,10 +243,10 @@ class NovaGL(Nova):
 
     def initializeGL(self):
         if not self._init_gl():
-            # fatal: nova.py exits non-zero, so `nova start` reports a failure, not "exited with code 0"
+            # fatal: sara.py exits non-zero, so `sara start` reports a failure, not "exited with code 0"
             self.gl_init_failed = True
-            # CRITICAL: `nova start` runs cameras at that level, and the cause belongs in logs/ID.log
-            logging.critical(f"[NovaGL] OpenGL could not be initialised, the window closes: "
+            # CRITICAL: `sara start` runs cameras at that level, and the cause belongs in logs/ID.log
+            logging.critical(f"[SaraGL] OpenGL could not be initialised, the window closes: "
                              f"{getattr(self, '_gl_init_error', '?')}")
             QTimer.singleShot(0, self.close)
 
@@ -367,16 +367,16 @@ class NovaGL(Nova):
             try:
                 if "GL_EXT_texture_filter_anisotropic" in exts:
                     self.max_anisotropy = float(glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT))
-                    logging.debug(f"[NovaGL] Anisotropic Filtering Supported: {self.max_anisotropy}")
+                    logging.debug(f"[SaraGL] Anisotropic Filtering Supported: {self.max_anisotropy}")
             except Exception:
                 pass
             self.shader_program = prog
             glViewport(0, 0, self.width(), self.height())
             ver = glGetString(GL_VERSION)
-            logging.debug(f"[NovaGL] initializeGL done. GL {ver.decode() if ver else '?'}")
+            logging.debug(f"[SaraGL] initializeGL done. GL {ver.decode() if ver else '?'}")
             return True
         except Exception:
-            logging.error(f"[NovaGL] initializeGL Error: {traceback.format_exc()}")
+            logging.error(f"[SaraGL] initializeGL Error: {traceback.format_exc()}")
             self._gl_init_error = traceback.format_exc(limit=0).strip()
             return False
 
@@ -415,7 +415,7 @@ class NovaGL(Nova):
             return
         if self._gl_failures:
             if self._gl_failures >= GL_REBUILD_AFTER:         # the counterpart of the rebuild warning
-                logging.info(f"[NovaGL] rendering works again after {self._gl_failures} failed frames")
+                logging.info(f"[SaraGL] rendering works again after {self._gl_failures} failed frames")
             self._gl_failures = 0
 
     def _paint_frame(self):
@@ -456,7 +456,7 @@ class NovaGL(Nova):
         now = time.monotonic()
         if self._gl_reported_at is None or now - self._gl_reported_at >= GL_LOG_INTERVAL:
             more = f" ({self._gl_unreported - 1} more failed frames since the last report)" if self._gl_unreported > 1 else ""
-            logging.error(f"[NovaGL] Render Error{more}: {traceback.format_exc()}")
+            logging.error(f"[SaraGL] Render Error{more}: {traceback.format_exc()}")
             self._gl_reported_at = now
             self._gl_unreported = 0
         try:                                     # leave a clean state for the next attempt
@@ -466,7 +466,7 @@ class NovaGL(Nova):
             pass
         n = self._gl_failures
         if n == GL_REBUILD_AFTER and (self._gl_rebuilt_at is None or now - self._gl_rebuilt_at >= GL_LOG_INTERVAL):
-            logging.warning(f"[NovaGL] {n} frames in a row failed to render; rebuilding the OpenGL state")
+            logging.warning(f"[SaraGL] {n} frames in a row failed to render; rebuilding the OpenGL state")
             self._gl_rebuilt_at = now
             if not self._rebuild_gl():
                 self._give_up(e)
@@ -477,7 +477,7 @@ class NovaGL(Nova):
         """Not a failure that a second try or new GL objects change: said once, in the log and, since a
         camera started with -l CRITICAL writes no errors, in the window."""
         self._gl_dead = True
-        logging.error(f"[NovaGL] {e}: this camera cannot be drawn with --opengl here. Start it without --opengl "
+        logging.error(f"[SaraGL] {e}: this camera cannot be drawn with --opengl here. Start it without --opengl "
                       f"(the CPU then converts the pictures), or with the camera's second, smaller stream.")
         self.show_render_error(f"{str(e)[0].upper()}{str(e)[1:]}\nstart this camera without --opengl")
 
@@ -491,8 +491,8 @@ class NovaGL(Nova):
         self._gl_dead = True
         ctx = self.context()
         lost = " (the OpenGL context is lost)" if ctx is not None and not ctx.isValid() else ""
-        logging.error(f"[NovaGL] rendering keeps failing{lost}, {self._gl_failures} frames in a row, last error: "
-                      f"{e!r}. OpenGL rendering stopped for this window; restart the camera (nova restart ID) "
+        logging.error(f"[SaraGL] rendering keeps failing{lost}, {self._gl_failures} frames in a row, last error: "
+                      f"{e!r}. OpenGL rendering stopped for this window; restart the camera (sara restart ID) "
                       f"or run it without --opengl.")
         self.show_render_error(RENDER_FAILED)
 
@@ -688,10 +688,10 @@ class NovaGL(Nova):
         for fn, obj in objs:
             if obj:
                 try: fn(1, [obj])
-                except Exception as e: logging.debug(f"[NovaGL] delete: {e}")
+                except Exception as e: logging.debug(f"[SaraGL] delete: {e}")
         if self.shader_program:
             try: glDeleteProgram(self.shader_program)
-            except Exception as e: logging.debug(f"[NovaGL] delete: {e}")
+            except Exception as e: logging.debug(f"[SaraGL] delete: {e}")
         self.VAO = self.VBO = self.EBO = self.VAO_static = self.VBO_static = None
         self.video_texture = None
         self.plane_tex = []
@@ -710,5 +710,5 @@ class NovaGL(Nova):
                     self._delete_gl_objects()
                 self.doneCurrent()
             except Exception as e:
-                logging.debug(f"[NovaGL] cleanup: {e}")
+                logging.debug(f"[SaraGL] cleanup: {e}")
         super().cleanup()

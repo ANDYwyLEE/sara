@@ -1,16 +1,16 @@
-"""How long a camera's recordings and event files stay (`nova keep`): a rule per camera, set by a person or an
-agent, and Nova's own enforcement of it.  No scheduler is asked of anyone: the camera's process enforces its rule
-when it finishes a recording file and every hour (Keeper), `nova serve` every hour for the cameras that do not
-(cams.keep_unattended), and `nova keep --yes` when it sets a rule.  When nothing of Nova runs nothing is deleted;
+"""How long a camera's recordings and event files stay (`sara keep`): a rule per camera, set by a person or an
+agent, and Sara's own enforcement of it.  No scheduler is asked of anyone: the camera's process enforces its rule
+when it finishes a recording file and every hour (Keeper), `sara serve` every hour for the cameras that do not
+(cams.keep_unattended), and `sara keep --yes` when it sets a rule.  When nothing of Sara runs nothing is deleted;
 the next start does it.
 
-This is the one part of Nova that destroys what cannot be brought back, so it is narrow.  A file is deleted only
+This is the one part of Sara that destroys what cannot be brought back, so it is narrow.  A file is deleted only
 when all of these hold (each one is a test in tests/test_keep.py):
-  1. A rule is set for the camera (`nova keep ID --days N` and/or `--gb N`, in keep.json in Nova's settings
+  1. A rule is set for the camera (`sara keep ID --days N` and/or `--gb N`, in keep.json in Sara's settings
      folder, under the cameras.ini it was set for).  Without one nothing is deleted here (event files still age out
-     after NOVA_EVENTS_DAYS, as before: activity.py).
+     after SARA_EVENTS_DAYS, as before: activity.py).
   2. The camera's folders are its own: neither the same as nor inside (nor around) a folder of another camera of
-     its cameras.ini, and none of them the root of a disk, the home folder or a folder above it, or Nova's own
+     its cameras.ini, and none of them the root of a disk, the home folder or a folder above it, or Sara's own
      folder or one above it.  Otherwise the camera is refused, whole, with the reason.
   3. The file lies directly in the camera's recording folder and has a name the recorder gives (recordings.py:
      YYYYMMDD_HHMM_HHMM.ext, YYYYMMDD_HHMM_recovered.ext, with _N where a name was taken; ext one of
@@ -36,7 +36,7 @@ Every deleted file is one line in the log (what, how large, which stretch, why);
 said once per process and the others go on.  One process enforces at a time (a lock beside keep.json); a file
 another process removed first is passed over.
 
-No Qt, no PyAV: the launcher, nova serve and the camera's own thread run this."""
+No Qt, no PyAV: the launcher, sara serve and the camera's own thread run this."""
 import contextlib
 import datetime
 import errno
@@ -51,15 +51,15 @@ import time
 import recordings
 from activity import _DAY_FILE, append_line
 
-RULES = "keep.json"             # in Nova's settings folder (util.config_dir): {"rules": {cameras.ini: {id: rule}}}
+RULES = "keep.json"             # in Sara's settings folder (util.config_dir): {"rules": {cameras.ini: {id: rule}}}
 LOCK = "keep.lock"              # beside it: one enforcement at a time, across processes
-LOG = "keep.log"                # beside it: every file any Nova process deleted, one line each
+LOG = "keep.log"                # beside it: every file any Sara process deleted, one line each
 DAY_S = 86400.0
-GB = 1 << 30                    # a gigabyte as Nova counts it everywhere (`nova cameras`, `df -h`)
+GB = 1 << 30                    # a gigabyte as Sara counts it everywhere (`sara cameras`, `df -h`)
 MIN_DAYS, MAX_DAYS = 1, 3650    # the table's range (api.py): a day to ten years
 MIN_GB, MAX_GB = 1, 100000      # a gigabyte to 100 TB
 YOUNG_S = 3600.0                # a file written to (or named) within this is never deleted
-HOUR_S = 3600.0                 # a camera's process and nova serve enforce this often (and a camera at each file)
+HOUR_S = 3600.0                 # a camera's process and sara serve enforce this often (and a camera at each file)
 STEP_S = 600.0                  # a step of the clock this large against the monotonic clock ...
 HOLD_S = DAY_S                  # ... holds a camera's deletions this long (Keeper)
 LOCK_WAIT_S = 30.0              # a run that cannot have the lock in this time is left for the next
@@ -133,7 +133,7 @@ def write_rules(config, changes, now=None, path=None):
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     with locked(path, wait_s=LOCK_WAIT_S) as got:
         if not got:
-            raise OSError(errno.EBUSY, "another Nova process holds the rules' lock")
+            raise OSError(errno.EBUSY, "another Sara process holds the rules' lock")
         data = read_rules(path)
         mine = data["rules"].setdefault(config_key(config), {})
         for cid, rule in changes.items():
@@ -222,7 +222,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def unsafe(folder, what="folder"):
-    """Why Nova will not delete in this folder (a sentence without the path: it can go over HTTP), or None."""
+    """Why Sara will not delete in this folder (a sentence without the path: it can go over HTTP), or None."""
     if not folder or not str(folder).strip():
         return f"its {what} is not set"
     real = _real(folder)
@@ -232,12 +232,12 @@ def unsafe(folder, what="folder"):
     if _inside(home, real):
         return f"its {what} is the home folder or a folder above it"
     if _inside(_real(HERE), real):
-        return f"its {what} is Nova's own folder or a folder above it"
+        return f"its {what} is Sara's own folder or a folder above it"
     return None
 
 
 def refusal(cid, mine, others):
-    """Why this camera's files are not Nova's to delete, or None.  mine: {"recording folder": path, "events
+    """Why this camera's files are not Sara's to delete, or None.  mine: {"recording folder": path, "events
     folder": path or None}; others: {camera id: the same} for every other camera of its cameras.ini."""
     for what, folder in mine.items():
         if not folder and what != "recording folder":
@@ -258,7 +258,7 @@ def refusal(cid, mine, others):
                 b = _real(g)
                 if _inside(a, b) or _inside(b, a):
                     same = "the same folder" if a == b else "one inside the other"
-                    return (f"its {what} and {other}'s {their_what} are {same}: Nova deletes nothing where two "
+                    return (f"its {what} and {other}'s {their_what} are {same}: Sara deletes nothing where two "
                             f"cameras' files can meet; give each camera a folder of its own (its name or "
                             f"--recording-dir / --events-dir in cameras.ini)")
     return None
@@ -513,7 +513,7 @@ def enforce(config, cid, folders, others, now=None, rule=None, who=None, log=Non
         return Run(rule, refused=why)
     with locked(rules) as got:
         if not got:
-            log.info(f"[Keep] {who}: another Nova process is enforcing rules; this run is left for the next")
+            log.info(f"[Keep] {who}: another Sara process is enforcing rules; this run is left for the next")
             return Run(rule)
         chosen = plan(rule, folders.get("recording folder"), folders.get("events folder"), now)
         if dry or not chosen:
@@ -562,7 +562,7 @@ class Keeper:
         self._tell_activity()
 
     def _tell_activity(self):
-        """Event files go by the rule's days where it has them; else the camera's own NOVA_EVENTS_DAYS."""
+        """Event files go by the rule's days where it has them; else the camera's own SARA_EVENTS_DAYS."""
         if self.activity is not None:
             self.activity.rule_days = self.rule["days"] if self.rule else None
 

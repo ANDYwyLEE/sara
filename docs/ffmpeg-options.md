@@ -1,14 +1,14 @@
-# Passing FFmpeg options to Nova (`--ffmpeg`)
+# Passing FFmpeg options to Sara (`--ffmpeg`)
 
-Nova talks to FFmpeg through its libraries (libavformat, libavcodec, libavfilter, via PyAV), not by running the `ffmpeg` program. Two consequences are worth understanding before reaching for `--ffmpeg`:
+Sara talks to FFmpeg through its libraries (libavformat, libavcodec, libavfilter, via PyAV), not by running the `ffmpeg` program. Two consequences are worth understanding before reaching for `--ffmpeg`:
 
-> Only **AVOptions** can take effect: options that a codec, a (de)muxer, a protocol or a filter defines. Options of the `ffmpeg` program itself (`-t`, `-ss`, `-map`, `-re`, `-fps_mode`, `-q`, `-af`, `-filter_complex`, …) have no library equivalent. Nova reports them once, with a hint when it has something for the purpose, and drops them.
+> Only **AVOptions** can take effect: options that a codec, a (de)muxer, a protocol or a filter defines. Options of the `ffmpeg` program itself (`-t`, `-ss`, `-map`, `-re`, `-fps_mode`, `-q`, `-af`, `-filter_complex`, …) have no library equivalent. Sara reports them once, with a hint when it has something for the purpose, and drops them.
 
 > PyAV does not expose everything the libraries can do; the list is in [What PyAV cannot pass on](#what-pyav-cannot-pass-on).
 
-A handful of program options are re-implemented by Nova because they are too useful to lose: `-vf`, `-r`, `-s`, `-pix_fmt`, `-ar`, `-ac`, `-metadata`, `-an`, `-f`, `-c:v`, `-c:a`, `-tag:v`, `-hwaccel_device`.
+A handful of program options are re-implemented by Sara because they are too useful to lose: `-vf`, `-r`, `-s`, `-pix_fmt`, `-ar`, `-ac`, `-metadata`, `-an`, `-f`, `-c:v`, `-c:a`, `-tag:v`, `-hwaccel_device`.
 
-Everything below was measured on 2026-10-14 with FFmpeg 9.0.2 (the FFmpeg bundled in the `av` 19.0.1 wheel) on an RTX 4090 with driver 595: software h264/hevc and h264_cuvid/hevc_cuvid decoders, libx264, libx265, h264_nvenc, hevc_nvenc, av1_nvenc, aac and libopus encoders, the mp4, flv, mpegts, hls and matroska muxers, through Nova's own code path.
+Everything below was measured on 2026-10-14 with FFmpeg 9.0.2 (the FFmpeg bundled in the `av` 19.0.1 wheel) on an RTX 4090 with driver 595: software h264/hevc and h264_cuvid/hevc_cuvid decoders, libx264, libx265, h264_nvenc, hevc_nvenc, av1_nvenc, aac and libopus encoders, the mp4, flv, mpegts, hls and matroska muxers, through Sara's own code path.
 
 ## How options are routed
 
@@ -25,11 +25,11 @@ Everything below was measured on 2026-10-14 with FFmpeg 9.0.2 (the FFmpeg bundle
 | a demuxer's or an input protocol's private option | `av.open(url, options=…)` | `rtsp_transport rtsp_flags allowed_media_types reorder_queue_size buffer_size timeout user_agent`; `tcp_nodelay rw_timeout reconnect headers`; v4l2 `input_format` |
 | a muxer's private option | `av.open(target, "w", options=…)` | `movflags frag_duration hls_* method flvflags mpegts_flags pcr_period segment_*` |
 | a hardware-device option | `av_hwdevice_ctx_create()` (the `--accel` device) | cuda `primary_ctx`; vaapi `kernel_driver connection_type driver`; qsv `child_device child_device_type` |
-| nothing Nova uses | the video encoder, with a warning | typos, options of codecs Nova never picks |
+| nothing Sara uses | the video encoder, with a warning | typos, options of codecs Sara never picks |
 
 **Duplicates.** A name defined on several sides goes to every one of them: `-threads 2` limits the decoder and the encoders, `-flags +low_delay` reaches both, `-fflags +nobuffer` the demuxer and the muxer. That is what the `ffmpeg` program does with an option it finds in more than one class; the difference is that `ffmpeg` also knows *where* in the command line the option stood. Three names mean different things per side and are settled by hand: `timeout` and `headers` stay on the input (the HLS muxer's `timeout` is a duration, not microseconds, and an HTTP camera's `Authorization` header must not reach an ingest server), `method` goes to the output (the HTTP method of HLS uploads).
 
-When the stream is open, Nova narrows the duplicates to the codec in use: the encoder gets only the options it defines itself, options of *other* encoders (`-cq` with libx264, `-crf` with nvenc, cuvid's `-resize` for a software decoder) are left out quietly, and a name no codec defines is passed through and reported if the codec does not take it either.
+When the stream is open, Sara narrows the duplicates to the codec in use: the encoder gets only the options it defines itself, options of *other* encoders (`-cq` with libx264, `-crf` with nvenc, cuvid's `-resize` for a software decoder) are left out quietly, and a name no codec defines is passed through and reported if the codec does not take it either.
 
 **`-i`.** Write the string like an `ffmpeg` command line and there is no doubt left: everything before `-i` is an input option (demuxer, protocol, decoder, hardware device), everything after it an output option (encoders, muxer). Before `-i`, `-f` is the input format and `-s`, `-r`, `-pix_fmt` are the capture-device options `video_size`, `framerate`, `pixel_format`, as in `ffmpeg`:
 
@@ -38,7 +38,7 @@ When the stream is open, Nova narrows the duplicates to the codec in use: the en
 --ffmpeg "-f v4l2 -s 1280x720 -r 30 -pix_fmt mjpeg -i -b:v 2M"      # a webcam, -i 0
 ```
 
-A URL after `-i` is ignored with a note (the camera is Nova's own `-i`). An input option given after `-i` is still applied to the input, with a note in the log.
+A URL after `-i` is ignored with a note (the camera is Sara's own `-i`). An input option given after `-i` is still applied to the input, with a note in the log.
 
 **Stream specifiers.** `-b:v` goes to the video encoder as `b`, `-b:a` to the audio encoder; anything with `:a` goes to the audio encoder. Without a specifier, audio-only options (`ab`, `ar`, `ac`, `cutoff`, `aac_*`, libopus options) find the audio encoder by themselves and options valid for both kinds (`b`, `profile`, `threads`, `compression_level`) go to the video side.
 
@@ -46,7 +46,7 @@ A URL after `-i` is ignored with a note (the camera is Nova's own `-i`). An inpu
 
 ## What PyAV cannot pass on
 
-- **Output protocol options** (`rtmp_live`, `rtmp_buffer`, `tcp_nodelay`, `rw_timeout`, SRT's `latency`, `passphrase`, `pbkeylen`, `streamid`, …): PyAV opens the output connection with `avio_open2(…, NULL)`, so no protocol option reaches an output. SRT takes them in the URL query (`srt://host:port?latency=200000&passphrase=…`); the write deadline of a stream comes from `NOVA_TIMEOUT`. Options of the *muxer* (`hls_*`, `movflags`, `flvflags`, `mpegts_*`) do arrive.
+- **Output protocol options** (`rtmp_live`, `rtmp_buffer`, `tcp_nodelay`, `rw_timeout`, SRT's `latency`, `passphrase`, `pbkeylen`, `streamid`, …): PyAV opens the output connection with `avio_open2(…, NULL)`, so no protocol option reaches an output. SRT takes them in the URL query (`srt://host:port?latency=200000&passphrase=…`); the write deadline of a stream comes from `SARA_TIMEOUT`. Options of the *muxer* (`hls_*`, `movflags`, `flvflags`, `mpegts_*`) do arrive.
 - **Input protocol options arrive**, with one exception: the RTSP demuxer opens its own connections and passes only its own `timeout`, `buffer_size` and `pkt_size` on, so `tcp_nodelay` and `rw_timeout` act on HTTP, TCP, UDP and SRT inputs but not on RTSP.
 - **Hardware-device options** act on the hwaccel path only (`--accel vaapi`, `videotoolbox`, `d3d11va`, and `cuda` for codecs without a cuvid decoder). The dedicated decoders (`h264_cuvid`, `hevc_qsv`, …) create their context themselves; cuvid takes `gpu`.
 - **Which GPU encodes** can be chosen for NVENC only (`gpu`, set from `--gpu`). The qsv, amf and mf encoders open on the system's default device of their kind; `-qsv_device` and `-vaapi_device` are options of the `ffmpeg` program. The VAAPI encoders are handed the DRM render node that `--gpu` counts (`/dev/dri/renderD(128+N)`), the same one as the decoder.
@@ -62,11 +62,11 @@ A URL after `-i` is ignored with a note (the camera is Nova's own `-i`). An inpu
 | `-rtsp_flags prefer_tcp\|filter_src` `-allowed_media_types video` | RTSP tuning; `video` skips the audio track altogether | |
 | `-probesize N` `-analyzeduration N` | shorter stream analysis → faster connect | |
 | `-fflags +nobuffer` `-max_delay N` `-buffer_size N` `-reorder_queue_size N` | latency / buffering | `nobuffer` also skips some initial frames |
-| `-timeout N` `-rw_timeout N` | socket timeouts in µs | or `NOVA_TIMEOUT`; `-stimeout` was renamed `-timeout` in FFmpeg 5 |
+| `-timeout N` `-rw_timeout N` | socket timeouts in µs | or `SARA_TIMEOUT`; `-stimeout` was renamed `-timeout` in FFmpeg 5 |
 | `-user_agent S` `-headers "K: v"` | RTSP / HTTP cameras | never forwarded to an output |
-| `-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max N` | HTTP(S) input reconnect | Nova reconnects by itself anyway |
+| `-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max N` | HTTP(S) input reconnect | Sara reconnects by itself anyway |
 | `-use_wallclock_as_timestamps 1` | demuxer stamps packets with the wall clock | for cameras with broken timestamps |
-| `-threads N` `-thread_type slice\|frame` | decoder threads | software decoders. Without them one thread decodes, and Nova adds frame threads by itself when that does not keep up with a camera (each one puts the picture a frame later); naming either option here switches that off |
+| `-threads N` `-thread_type slice\|frame` | decoder threads | software decoders. Without them one thread decodes, and Sara adds frame threads by itself when that does not keep up with a camera (each one puts the picture a frame later); naming either option here switches that off |
 | `-skip_frame nokey` | decode only keyframes | software decoders; cuvid accepts but ignores it. Cheap "one frame every GOP" preview |
 | `-skip_loop_filter all` `-skip_idct all` | faster, slightly blockier H.264 | software |
 | `-err_detect ignore_err` `-flags +low_delay` `-discard_damaged_percentage N` | tolerate broken streams / drop decoder delay | |
@@ -79,7 +79,7 @@ A URL after `-i` is ignored with a note (the camera is Nova's own `-i`). An inpu
 
 ## Video encoder
 
-Preset and tune **names differ per encoder**. When an encoder rejects your options Nova logs
+Preset and tune **names differ per encoder**. When an encoder rejects your options Sara logs
 
 ```
 WARN - [EncoderManager] ⚠️ h264_nvenc rejects your --ffmpeg options {'preset': 'veryfast'}: ... Trying the next encoder
@@ -139,7 +139,7 @@ Limits: frame-rate-changing filters (`fps`, `minterpolate`) are not supported �
 | `-cutoff 8000` | low-pass before encoding (aac, libopus) |
 | `-aac_coder twoloop -aac_pns 0 -profile:a aac_low` | aac private options. The coder is `fast` unless one is named (FFmpeg's own default is `twoloop`: [what each costs](recording.md#recording-without-an-encoder)) |
 | `-application lowdelay -vbr off -frame_duration 20 -packet_loss 10 -fec 1` | libopus private options |
-| `-an` | no audio track; also disables the silent track Nova adds to live streams |
+| `-an` | no audio track; also disables the silent track Sara adds to live streams |
 
 ## Container and muxer
 
@@ -160,7 +160,7 @@ Limits: frame-rate-changing filters (`fps`, `minterpolate`) are not supported �
 
 `-t -to -ss -sseof -y -n -map -re -readrate -fps_mode -vsync -shortest -copyts -start_at_zero -itsoffset -filter_complex -lavfi -af -bsf -q -qscale -frames -vframes -aframes -stream_loop -pass -hwaccel -hwaccel_output_format -init_hw_device -vaapi_device -qsv_device -max_muxing_queue_size -thread_queue_size -sample_fmt -channel_layout -force_key_frames`
 
-Nova logs them once at start, with the hint from the tables above, and ignores them.
+Sara logs them once at start, with the hint from the tables above, and ignores them.
 
 ## A custom FFmpeg
 
@@ -175,34 +175,34 @@ pytest tests/test_ffparser.py
 
 ```bash
 # Low-bandwidth archive: 5 fps, 600 kbit/s, 2 s keyframes, mono 16 kHz
-python nova.py -i rtsp://... -r --ffmpeg "-r 5 -b:v 600k -g 10 -ac 1 -ar 16000"
+python sara.py -i rtsp://... -r --ffmpeg "-r 5 -b:v 600k -g 10 -ac 1 -ar 16000"
 
 # Camera mounted on its side
-python nova.py -i rtsp://... -r --ffmpeg "-vf transpose=1"
+python sara.py -i rtsp://... -r --ffmpeg "-vf transpose=1"
 
 # Cheap preview of a 4K camera on a laptop: GPU downscale in the decoder (NVIDIA)
-python nova.py -i rtsp://... --accel cuda --opengl --ffmpeg "-resize 960x540"
+python sara.py -i rtsp://... --accel cuda --opengl --ffmpeg "-resize 960x540"
 
 # Keyframe-only monitoring (one frame per GOP, almost no CPU)
-python nova.py -i rtsp://... --ffmpeg "-skip_frame nokey"
+python sara.py -i rtsp://... --ffmpeg "-skip_frame nokey"
 
 # Lossy camera network: UDP transport, short probing
-python nova.py -i rtsp://... --ffmpeg "-rtsp_transport udp -probesize 500000 -analyzeduration 0"
+python sara.py -i rtsp://... --ffmpeg "-rtsp_transport udp -probesize 500000 -analyzeduration 0"
 
 # Decoder and encoder thread counts told apart, ffmpeg style
-python nova.py -i rtsp://... -r --ffmpeg "-threads 1 -i -threads 4 -preset veryfast"
+python sara.py -i rtsp://... -r --ffmpeg "-threads 1 -i -threads 4 -preset veryfast"
 
 # A USB webcam at 720p30 in MJPEG (the device is -i 0)
-python nova.py -i 0 --ffmpeg "-f v4l2 -input_format mjpeg -s 1280x720 -r 30"
+python sara.py -i 0 --ffmpeg "-f v4l2 -input_format mjpeg -s 1280x720 -r 30"
 
 # YouTube RTMP with explicit NVENC quality settings
-python nova.py -i rtsp://... -t rtmp://a.rtmp.youtube.com/live2/KEY --ffmpeg "-rc vbr -cq 26 -preset p5 -b:a 128k"
+python sara.py -i rtsp://... -t rtmp://a.rtmp.youtube.com/live2/KEY --ffmpeg "-rc vbr -cq 26 -preset p5 -b:a 128k"
 
 # YouTube HLS ingest, HEVC
-python nova.py -i rtsp://... --headless -e hevc_nvenc \
+python sara.py -i rtsp://... --headless -e hevc_nvenc \
   -t "https://a.upload.youtube.com/http_upload_hls?cid=KEY&copy=0&file=temp.m3u8" \
   --ffmpeg "-f hls -hls_time 2 -hls_list_size 4 -method PUT -vtag hvc1"
 
 # Software-only machine, low CPU
-python nova.py -i rtsp://... -r -e libx264 --ffmpeg "-preset ultrafast -crf 26 -threads 2"
+python sara.py -i rtsp://... -r -e libx264 --ffmpeg "-preset ultrafast -crf 26 -threads 2"
 ```

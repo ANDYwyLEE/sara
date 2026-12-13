@@ -1,5 +1,5 @@
 """What happened at a camera, written down while it happens: numbers for every second (samples) and the
-begin and end of what Nova's simple rule calls an event (`nova events`, `nova samples`).
+begin and end of what Sara's simple rule calls an event (`sara events`, `sara samples`).
 
 The decoder's thread hands every video packet here as it comes (its size, whether it begins a key picture,
 the time), the level of every sound frame it decodes, and every change of the connection; keypictures.py's
@@ -16,7 +16,7 @@ is.  The rule is simple on purpose, and a caller can redo it from the samples: n
 numbers do not show.
 
 In memory the last hour, always; on disk with --events (one line a minute of samples, one line a record).
-The camera's process writes its own records; `nova note` (the launcher, `nova serve`) appends notes, records written
+The camera's process writes its own records; `sara note` (the launcher, `sara serve`) appends notes, records written
 in from outside (a detector's plate, an agent's finding), into the same day files: every line goes in whole by
 append_line, whoever writes it.  A moment is this computer's clock at the packet's arrival."""
 import bisect
@@ -74,8 +74,8 @@ from api import stamp, moment       # a moment in a record: api.py's words (stam
 # An event is open while either signal is active and ends QUIET_S after the last active second or key picture
 # (pictures: 1.5 key picture intervals where that is longer, else one key picture interval that shows nothing
 # more would end it); `found_by` says which of the two found it.
-QUIET_S = api.MOTION_QUIET_S        # NOVA_QUIET_S: an event ends after this long without an active second / sound frame
-MAX_S = api.MOTION_MAX_S            # NOVA_EVENT_MAX_S: an event this long is cut ("more": true) and the baseline learned anew
+QUIET_S = api.MOTION_QUIET_S        # SARA_QUIET_S: an event ends after this long without an active second / sound frame
+MAX_S = api.MOTION_MAX_S            # SARA_EVENT_MAX_S: an event this long is cut ("more": true) and the baseline learned anew
 RELEARN_S = 60.0            # ... from this last stretch, active seconds and all: a change that stays ends by itself
 BACK_S = 5                  # seconds a slow camera's mean reaches back for its api.MOTION_PICTURES
 PAIR_S = 1.0                # (sound) two active frames within this begin an event (one is a hiccup)
@@ -85,22 +85,22 @@ PAIR_S = 1.0                # (sound) two active frames within this begin an eve
 # above SOUND_MIN_DB, two active frames within PAIR_S begin a `sound` event.  The test camera's G.711 sound:
 # a room's noise at -52 dBFS, a tone for two seconds at -27.
 BASE_S = 300.0              # the sound's baseline is the median of the loudest frame of each second this far back
-MARGIN_DB = 12.0            # NOVA_SOUND_DB
+MARGIN_DB = 12.0            # SARA_SOUND_DB
 SOUND_MIN_DB = -50.0        # quieter than this is no event whatever the baseline (digital silence is -100 here)
 LEARN_SOUND_S = 30          # seconds of sound it needs before the first event
 SILENCE_DB = -100.0         # the level of a frame of zeros (log10(0) has no number)
 # ---------------------------------------------------------------------- memory and files
 HOUR_S = 3600.0             # kept in memory, with or without --events
 MAX_EVENTS = 5000           # records in memory at most (an hour of a camera that drops its connection often)
-DAYS = 30                   # NOVA_EVENTS_DAYS: files of days older than this are removed by the camera's process
+DAYS = 30                   # SARA_EVENTS_DAYS: files of days older than this are removed by the camera's process
 KINDS = ("motion", "sound", "lost", "back")
 SAMPLES = "samples.jsonl"
 LINE_KEYS = ("t", "n", "b", "k", "l", "a", "c")    # a minute's line: its start, then arrays of 60 (seconds_of)
 EVENTS = "events.jsonl"
 _DAY_FILE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.(samples|events)\.jsonl$")
-# ---------------------------------------------------------------------- notes (`nova note`)
-# A note is a record written in from outside; Nova stores and serves it and never reads its meaning.  Its kind is a
-# word of its writer's (`plate`, `fox`), never one of Nova's own, nor `note`, which `nova events --kind` takes for
+# ---------------------------------------------------------------------- notes (`sara note`)
+# A note is a record written in from outside; Sara stores and serves it and never reads its meaning.  Its kind is a
+# word of its writer's (`plate`, `fox`), never one of Sara's own, nor `note`, which `sara events --kind` takes for
 # every note.  Bounds: a line of 4000 bytes at most (a day file is read whole by a search), `text` 200 characters
 # (a plate, a label), `by` 32; a stretch of a day at most (a search reads one day's file beyond its end for it,
 # day_files); a moment at most a minute ahead of this computer's clock and not older than the days kept.
@@ -114,7 +114,7 @@ NOTE_AHEAD_S = 60.0
 # At most NOTES_PER_S notes a second per camera, counted across every process that writes them (a file beside the
 # day files holds the moments of the last second's notes): a writer that runs away fills no disk.  Ten a second
 # is far beyond what a detector reports (a camera of the owner's: 2 to 47 reports a day) and what an agent writes.
-NOTES_PER_S = 10            # NOVA_NOTES_PER_S
+NOTES_PER_S = 10            # SARA_NOTES_PER_S
 RATE_FILE = "notes.rate"
 _rate_clock = time.time     # the rate counts real seconds, whatever clock the notes' moments come from
 
@@ -132,15 +132,15 @@ class Rule:
     """The constants of the rules, with the environment's overrides (api.py has the defaults)."""
     def __init__(self, ratio=None, floor=None, quiet=None, max_s=None, margin=None, base_s=None, steady_s=None,
                  base_q=None, plain=False):
-        self.ratio = _env_float("NOVA_MOTION_RATIO", api.MOTION_RATIO, 1.0) if ratio is None else ratio
-        self.floor = _env_float("NOVA_MOTION_FLOOR", api.MOTION_FLOOR, 0.0) if floor is None else floor
-        self.base_s = _env_float("NOVA_MOTION_BASE_S", api.MOTION_BASE_S, 10.0) if base_s is None else base_s
+        self.ratio = _env_float("SARA_MOTION_RATIO", api.MOTION_RATIO, 1.0) if ratio is None else ratio
+        self.floor = _env_float("SARA_MOTION_FLOOR", api.MOTION_FLOOR, 0.0) if floor is None else floor
+        self.base_s = _env_float("SARA_MOTION_BASE_S", api.MOTION_BASE_S, 10.0) if base_s is None else base_s
         self.steady_s = api.MOTION_STEADY_S if steady_s is None else steady_s
-        self.quiet = _env_float("NOVA_QUIET_S", QUIET_S, 0.5) if quiet is None else quiet
-        self.max_s = _env_float("NOVA_EVENT_MAX_S", MAX_S, 10.0) if max_s is None else max_s
-        self.margin = _env_float("NOVA_SOUND_DB", MARGIN_DB, 1.0) if margin is None else margin
+        self.quiet = _env_float("SARA_QUIET_S", QUIET_S, 0.5) if quiet is None else quiet
+        self.max_s = _env_float("SARA_EVENT_MAX_S", MAX_S, 10.0) if max_s is None else max_s
+        self.margin = _env_float("SARA_SOUND_DB", MARGIN_DB, 1.0) if margin is None else margin
         self.plain = bool(plain)    # the size rule before WP5c: the second's largest picture in, the median
-        q = _env_float("NOVA_MOTION_BASE_Q", api.MOTION_BASE_Q, 0.5) if base_q is None else base_q
+        q = _env_float("SARA_MOTION_BASE_Q", api.MOTION_BASE_Q, 0.5) if base_q is None else base_q
         self.base_q = 0.5 if plain else q if 0.5 <= q <= 1.0 else api.MOTION_BASE_Q
 
 
@@ -149,7 +149,7 @@ def second_mean(seconds, plain=False):
     oldest first: the mean size of the second's pictures that are not key pictures (a second with key bytes has
     one key picture) without the largest of them, where that leaves api.MOTION_PICTURES; a second with fewer: the
     mean of all of them, over that second and as many before it as make api.MOTION_PICTURES pictures; None where
-    they do not.  `plain`, or a largest of None (samples of a Nova before December 2026's WP5c): the mean of all."""
+    they do not.  `plain`, or a largest of None (samples of a Sara before December 2026's WP5c): the mean of all."""
     pictures, key_bytes, other_bytes, largest = seconds[-1]
     others = pictures - (1 if key_bytes else 0)
     if not plain and largest is not None and others - 1 >= api.MOTION_PICTURES:
@@ -224,7 +224,7 @@ def day_of(t):
 
 
 def folder_name(camera_name):
-    """The folder of a camera's files under events/ (and videos/): what NovaCore makes of its name."""
+    """The folder of a camera's files under events/ (and videos/): what SaraCore makes of its name."""
     return re.sub(r'[^\w.\-]+', '_', str(camera_name or "")).strip(".") or "camera"
 
 
@@ -313,8 +313,8 @@ class Activity:
         self._events = deque()          # records of the last hour
         # on disk
         self.folder = folder
-        self._days = int(_env_float("NOVA_EVENTS_DAYS", DAYS, 1))
-        self.rule_days = None           # a `nova keep` rule's days: its keeper (keep.py) removes the old files then
+        self._days = int(_env_float("SARA_EVENTS_DAYS", DAYS, 1))
+        self.rule_days = None           # a `sara keep` rule's days: its keeper (keep.py) removes the old files then
         self._cleaned = None            # the day old files were last removed on
         self._write_failed = False
         if folder:
@@ -387,7 +387,7 @@ class Activity:
         with self._lock:
             t = self._now(None)
             self._slot(t)
-            self._end_all(t, "Nova stopped")
+            self._end_all(t, "Sara stopped")
             self._flush_minute()
 
     def _conn_up(self, t):
@@ -624,7 +624,7 @@ class Activity:
         return pick(recs, start, end, kinds, ends)
 
     def summary(self):
-        """For `nova status`: the events of the last hour, {"motion": n, "sound": n, "lost": n, "last": t of
+        """For `sara status`: the events of the last hour, {"motion": n, "sound": n, "lost": n, "last": t of
         the last one, "dir": the folder written to or None}."""
         with self._lock:
             recs = list(self._events)
@@ -680,7 +680,7 @@ def begin_of(rec):
 
 
 def is_note(rec):
-    """A record written in from outside (`nova note`): it says who wrote it, and its kind is none of Nova's."""
+    """A record written in from outside (`sara note`): it says who wrote it, and its kind is none of Sara's."""
     return isinstance(rec, dict) and "by" in rec and rec.get("kind") not in KINDS
 
 
@@ -820,7 +820,7 @@ def _exclusive(fd):
 
 def append_line(path, data):
     """Append one line (bytes ending in a newline) to a day file, whole, beside any other process that appends to
-    it the same way: the camera's own process, `nova note` from the launcher, `nova serve`.
+    it the same way: the camera's own process, `sara note` from the launcher, `sara serve`.
 
     What keeps it whole: the file is opened to append (O_APPEND: on Linux and macOS each write goes to the end
     at once, in the kernel; Windows' C library seeks to the end and then writes, two steps), and the writer holds
@@ -870,13 +870,13 @@ def _finite(text):
 def make_note(kind, by, start, end, now, region=None, text=None, data=None, days=None):
     """The record of a note -> (record, None), or (None, why not: a sentence).  start/end: its stretch (seconds
     since 1970; the same for a moment).  `data`: a JSON object as text, or None.  `days`: the event files' days
-    (a `nova keep` rule's; else NOVA_EVENTS_DAYS)."""
-    days = days or int(_env_float("NOVA_EVENTS_DAYS", DAYS, 1))
+    (a `sara keep` rule's; else SARA_EVENTS_DAYS)."""
+    days = days or int(_env_float("SARA_EVENTS_DAYS", DAYS, 1))
     if not isinstance(kind, str) or not NOTE_KIND.match(kind):
         return None, f"a note's kind is one word of lower-case letters a-z, digits and _, beginning with a letter, " \
                      f"32 characters at most, not {str(kind)[:40]!r}"
     if kind in KINDS + (NOTE,):
-        return None, f"{kind!r} is one of Nova's own kinds ({', '.join(KINDS)}; `note` means every note): a " \
+        return None, f"{kind!r} is one of Sara's own kinds ({', '.join(KINDS)}; `note` means every note): a " \
                      f"note takes a word of its own, such as `plate` or `fox`"
     if not isinstance(by, str) or not by.strip() or len(by) > NOTE_BY or any(c < " " or c == "\x7f" for c in by):
         return None, f"`--by` names who writes the note in 1 to {NOTE_BY} characters, without control characters"
@@ -939,7 +939,7 @@ def _rate_ok(folder, per_s):
 
 
 def notes_per_s():
-    return int(_env_float("NOVA_NOTES_PER_S", NOTES_PER_S, 1))
+    return int(_env_float("SARA_NOTES_PER_S", NOTES_PER_S, 1))
 
 
 def write_note(folder, rec):

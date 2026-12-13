@@ -1,4 +1,4 @@
-"""nova find: the cameras on this machine's networks, and a cameras.ini section for the ones chosen.
+"""sara find: the cameras on this machine's networks, and a cameras.ini section for the ones chosen.
 
 The search asks nothing that needs a password: an ONVIF discovery probe, a TCP connection to the usual
 RTSP ports, RTSP's OPTIONS.  The probe goes to every address by itself as well as to the multicast
@@ -58,7 +58,7 @@ PROBE = ('<?xml version="1.0" encoding="UTF-8"?>'
          '<w:Action e:mustUnderstand="true">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action>'
          '</e:Header><e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></e:Body></e:Envelope>')
 
-# Main-stream paths of the makers Nova has shortcuts for (auth.py), then forms many cameras share.  Asked
+# Main-stream paths of the makers Sara has shortcuts for (auth.py), then forms many cameras share.  Asked
 # with the user's own name and password, after the camera has accepted them: a wrong path is a 404.
 RTSP_PATHS = (
     "/Streaming/Channels/101",                   # Hikvision, Annke, HiLook
@@ -151,7 +151,7 @@ def local_networks():
 
 def hosts_of(word):
     """The addresses a word on the command line names: a network ('192.168.2.0/24'), an address, or a
-    host name.  ValueError with the reason when it names none, or a range Nova does not search."""
+    host name.  ValueError with the reason when it names none, or a range Sara does not search."""
     try:
         net = ipaddress.ip_network(word, strict=False)
     except ValueError:
@@ -337,7 +337,7 @@ def parse_probe_match(text, sender):
 
 def _options(target):
     host, port = target
-    return f"OPTIONS rtsp://{host}:{port}/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: Nova\r\n\r\n".encode()
+    return f"OPTIONS rtsp://{host}:{port}/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: Sara\r\n\r\n".encode()
 
 
 def server_line(answer):
@@ -500,7 +500,7 @@ def _answer(sock):
 
 
 def _authorization(method, url, user, pwd, challenges):
-    """The Authorization line for the server's challenge, Digest before Basic; None for one Nova has
+    """The Authorization line for the server's challenge, Digest before Basic; None for one Sara has
     no answer to."""
     digest = next((c for c in challenges if c.lower().startswith("digest")), None)
     if digest:
@@ -535,7 +535,7 @@ def _authorization(method, url, user, pwd, challenges):
 def describe(url, user="", pwd="", timeout=ASK_S):
     """(status, SDP, answered): what the RTSP server says to DESCRIBE of `url` (rtsp://host[:port]/path,
     without credentials).  200 with the stream's description; 401 with answered=True when it refused
-    this user name and password, with False when none were given or it asks in a way Nova cannot
+    this user name and password, with False when none were given or it asks in a way Sara cannot
     answer; 404 and the like for a path it does not have; 0 when it does not answer at all."""
     try:
         p = urlsplit(url)
@@ -544,7 +544,7 @@ def describe(url, user="", pwd="", timeout=ASK_S):
         return 0, "", False
 
     def ask(sock, cseq, authorization=None):
-        lines = [f"DESCRIBE {url} RTSP/1.0", f"CSeq: {cseq}", "Accept: application/sdp", "User-Agent: Nova"]
+        lines = [f"DESCRIBE {url} RTSP/1.0", f"CSeq: {cseq}", "Accept: application/sdp", "User-Agent: Sara"]
         if authorization:
             lines.append("Authorization: " + authorization)
         sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("utf-8"))
@@ -656,7 +656,7 @@ def stream_url(dev, user, pwd, say=lambda text: None, paths=RTSP_PATHS):
     if status == 0 and not dev.onvif:
         return None, f"RTSP does not answer on port {port}"
     root = status == 200 and "m=" in root_sdp
-    whatever = root and describe(f"{base}/nova-find-{uuid.uuid4().hex[:8]}", user, pwd)[0] == 200
+    whatever = root and describe(f"{base}/sara-find-{uuid.uuid4().hex[:8]}", user, pwd)[0] == 200
 
     tried = []
     if dev.onvif:
@@ -895,7 +895,7 @@ def _numbers(answer, count):
 
 
 def main(config, words, cameras, example, out=print, ask=input, ask_hidden=getpass.getpass, interactive=None):
-    """`nova find [NETWORK | ADDRESS ...]`.  Returns the exit code."""
+    """`sara find [NETWORK | ADDRESS ...]`.  Returns the exit code."""
     from util import mask_url
     name_of = os.path.basename(config)
     if interactive is None:
@@ -907,13 +907,13 @@ def main(config, words, cameras, example, out=print, ask=input, ask_hidden=getpa
         else:
             nets = local_networks()
             if not nets:
-                out("nova find: this machine has no network to search (name one: nova find 192.168.1.0/24)")
+                out("sara find: this machine has no network to search (name one: sara find 192.168.1.0/24)")
                 return 1
             small = [n for n in nets if n.network.num_addresses - 2 <= MAX_HOSTS]
             for n in nets:
                 if n not in small:
                     out(f"note: {n.network} has more than {MAX_HOSTS} addresses and is not searched "
-                        f"(name a part of it: nova find {n.ip}/24)")
+                        f"(name a part of it: sara find {n.ip}/24)")
             if not small:
                 return 1
             own = [n.ip for n in small]
@@ -921,7 +921,7 @@ def main(config, words, cameras, example, out=print, ask=input, ask_hidden=getpa
             hosts = [str(h) for n in dict.fromkeys(i.network for i in small) for h in n.hosts() if str(h) not in mine]
             where = ", ".join(str(n) for n in dict.fromkeys(i.network for i in small))
     except ValueError as e:
-        out(f"nova find: {e}")
+        out(f"sara find: {e}")
         return 1
     hosts = list(dict.fromkeys(hosts))
     out(f"Looking for cameras on {where} ({len(hosts)} address{'es' if len(hosts) != 1 else ''}, "
@@ -930,7 +930,7 @@ def main(config, words, cameras, example, out=print, ask=input, ask_hidden=getpa
     found = search(hosts, own)
     if not found:
         out(f"None found in {time.monotonic() - t0:.0f} s: nothing answered an ONVIF probe or RTSP on port "
-            f"{', '.join(map(str, RTSP_PORTS))}. A camera on another network can be named: nova find ADDRESS")
+            f"{', '.join(map(str, RTSP_PORTS))}. A camera on another network can be named: sara find ADDRESS")
         return 0
     have = listed(cameras)
     out(f"{len(found)} found in {time.monotonic() - t0:.0f} s:\n")
@@ -943,7 +943,7 @@ def main(config, words, cameras, example, out=print, ask=input, ask_hidden=getpa
     out("")
     if not interactive:
         out(f"{len(new)} of them {'is' if len(new) == 1 else 'are'} not in {name_of}. "
-            f"Run nova find in a terminal to add cameras: it asks for their user name and password.")
+            f"Run sara find in a terminal to add cameras: it asks for their user name and password.")
         return 0
     added = []
     try:
@@ -987,7 +987,7 @@ def main(config, words, cameras, example, out=print, ask=input, ask_hidden=getpa
             out(f"  found: {mask_url(url)}" + (f"  ({said})" if said else ""))
             wish = free_id("cam" + d.ip.split(".")[-1], taken)
             while True:
-                cid = ask(f"  id, as typed after nova start [{wish}]: ").strip() or wish
+                cid = ask(f"  id, as typed after sara start [{wish}]: ").strip() or wish
                 why = id_refusal(cid, taken)
                 if not why:
                     break
@@ -1008,8 +1008,8 @@ def main(config, words, cameras, example, out=print, ask=input, ask_hidden=getpa
     except (KeyboardInterrupt, EOFError):
         out("")
     if added:
-        out(f"\n{len(added)} added. nova start {added[0]} opens {'it' if len(added) == 1 else 'the first'}; "
-            f"nova list has them all.")
+        out(f"\n{len(added)} added. sara start {added[0]} opens {'it' if len(added) == 1 else 'the first'}; "
+            f"sara list has them all.")
     else:
         out("\nNothing added.")
     return 0

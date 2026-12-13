@@ -1,5 +1,5 @@
-"""The `nova` shell script: it starts cams.py with the venv's Python, and says what is needed when
-that venv was made with a Python older than Nova's."""
+"""The `sara` shell script: it starts cams.py with the venv's Python, and says what is needed when
+that venv was made with a Python older than Sara's."""
 import os
 import shutil
 import subprocess
@@ -14,14 +14,14 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the shell launc
 
 def _tree(tmp_path, version):
     """A copy of the launcher next to a venv whose Python is a script that prints what it was given."""
-    shutil.copy(os.path.join(ROOT, "nova"), tmp_path / "nova")
+    shutil.copy(os.path.join(ROOT, "sara"), tmp_path / "sara")
     (tmp_path / "venv" / "bin").mkdir(parents=True)
     if version:
         (tmp_path / "venv" / "lib" / f"python{version}" / "site-packages").mkdir(parents=True)
     py = tmp_path / "venv" / "bin" / "python"
     py.write_text('#!/bin/sh\necho "python ran: $*"\n')
     py.chmod(0o755)
-    return subprocess.run(["sh", str(tmp_path / "nova"), "status"], capture_output=True, text=True)
+    return subprocess.run(["sh", str(tmp_path / "sara"), "status"], capture_output=True, text=True)
 
 
 @pytest.mark.parametrize("version", ["3.9", "3.11"])

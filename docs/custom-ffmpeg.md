@@ -25,7 +25,7 @@ Output protocol options (SRT `latency`, `passphrase`, …) still go in the URL q
 
 ## Lessons learned
 
-- A source-built `av` links against the **system** libx264/libx265/libsrt at build time. A later OS upgrade (libx264.so.164 → .165) breaks both `~/deps/bin/ffmpeg` and the `av` module. Rebuild after distro upgrades, or link those libraries statically. It happens when the old libraries go, which may be later than the upgrade: a build made under Debian 11 ran on through two release upgrades and stopped at `apt autoremove`. Nova and `nova doctor` then say `av (PyAV) is installed but cannot load libx264.so.160: the FFmpeg it was built against has lost a system library …`.
+- A source-built `av` links against the **system** libx264/libx265/libsrt at build time. A later OS upgrade (libx264.so.164 → .165) breaks both `~/deps/bin/ffmpeg` and the `av` module. Rebuild after distro upgrades, or link those libraries statically. It happens when the old libraries go, which may be later than the upgrade: a build made under Debian 11 ran on through two release upgrades and stopped at `apt autoremove`. Sara and `sara doctor` then say `av (PyAV) is installed but cannot load libx264.so.160: the FFmpeg it was built against has lost a system library …`.
 - A venv that already has `av` keeps it: `pip install --no-binary av av` answers `Requirement already satisfied` and the wheel stays, with nothing to show for it but the missing `vaapi` (found on a second machine, November 2026). The recipes therefore say `--force-reinstall`.
 - `pip install -r requirements.txt` keeps a source build of 19.0.2 or newer (it asks for `av>=19.0.2`), but `pip install -U av` or a blanket `pip install -U` replaces it with the newest wheel. For a new PyAV release, run the `--no-binary av` command below again.
 - Always verify with `ffmpeg -hwaccels`, `ffmpeg -decoders | grep -E "cuvid|vaapi|qsv"` and `ffmpeg -protocols | grep srt` before building `av`.
@@ -72,7 +72,7 @@ ffmpeg -hide_banner -decoders | grep cuvid; ffmpeg -hide_banner -hwaccels | grep
 
 # av against it (pip fetches Cython and builds the extension; a minute or two). --force-reinstall, because the
 # venv of the install guide already holds the av wheel and pip would answer "Requirement already satisfied"
-cd ~/nova && . venv/bin/activate
+cd ~/sara && . venv/bin/activate
 PKG_CONFIG_PATH=$HOME/deps/lib/pkgconfig pip install --force-reinstall --no-binary av av --no-cache-dir
 LD_LIBRARY_PATH=$HOME/deps/lib python -c "import av; from av.codec.hwaccel import hwdevices_available as h; print(av.__version__, h())"
 ```
@@ -87,9 +87,9 @@ What to expect from the result:
 
 - **NVENC headers newer than the driver** build without a word and fail when a recording starts: `Driver does not support the required nvenc API version. Required: 13.1 Found: 13.0` in the log at `-l DEBUG`, and the recording goes to `libx264` (a 1080p camera at 10 fps: 47 % of a core where NVENC takes 5 %). The log line `[AVWriter] libx264 …` is the sign; install the release for your driver (`make -C nv-codec-headers install PREFIX=$HOME/deps` after `git checkout`), then `make && make install` in the FFmpeg folder again: only the NVENC and NVDEC files are recompiled, a few seconds, and `av` needs no rebuild.
 - **VAAPI decodes and records.** `--accel vaapi` attaches the device to the standard decoder (`HW decoder: h264 + vaapi hwaccel`) and records with `h264_vaapi`; `-e hevc_vaapi` works the same way. An Intel GPU needs its VA driver for that (`intel-media-va-driver-non-free` was installed here). A codec the GPU has no encoder for is refused and named: `-e av1_vaapi does not open here (Function not implemented); using h264_vaapi` on a UHD 770. Without a rate option the encoder keeps the quality constant (FFmpeg notes `No quality level set; using default (20)`): 1.8 Mbit/s for an indoor 1080p camera at 10 fps; `-b:v 2M` gives 2.0.
-- **Which GPU**: without `--gpu`, the first DRM render node that is not an NVIDIA card (their driver has no VAAPI): `renderD128` on a machine whose integrated GPU comes first, `renderD129` where an NVIDIA card does. `--gpu N` (or the launcher's `NOVA_GPU_DEVICES`) names `/dev/dri/renderD(128+N)` itself, decoder and encoder alike; a node without VAAPI answers `Failed to initialise VAAPI connection`, after which the camera decodes in software and records with the next encoder that opens. `nova doctor` lists which GPU is behind which node and whether VAAPI opens on the one the cameras get.
+- **Which GPU**: without `--gpu`, the first DRM render node that is not an NVIDIA card (their driver has no VAAPI): `renderD128` on a machine whose integrated GPU comes first, `renderD129` where an NVIDIA card does. `--gpu N` (or the launcher's `SARA_GPU_DEVICES`) names `/dev/dri/renderD(128+N)` itself, decoder and encoder alike; a node without VAAPI answers `Failed to initialise VAAPI connection`, after which the camera decodes in software and records with the next encoder that opens. `sara doctor` lists which GPU is behind which node and whether VAAPI opens on the one the cameras get.
 - **An AV1 camera needs the GPU with this build.** The recipe's FFmpeg has no software AV1 decoder (the wheel has libdav1d): with `--accel vaapi` on a GPU that decodes AV1 the camera is decoded there (`HW decoder: av1 + vaapi hwaccel`, a UHD 770: 3.6 % of a core for a 1080p stream at 25 fps), and without `--accel`, or on a GPU without an AV1 decoder, there is no picture, and the log says so: `❌ no picture from this camera here: it sends AV1, which this FFmpeg build decodes through a GPU only (libdav1d is not in it), and --accel=vaapi does not decode it here; retrying every 10 s` (a Celeron J4125's UHD 600; `and no --accel is given` without the option). `-e copy` is no way around it: a copy recording begins with the camera's first picture. FFmpeg's `--enable-libdav1d` (package `libdav1d-dev`) adds the software decoder; that was not built here.
-- **VDPAU decodes only** (`--accel vdpau`, `HW decoder: h264 + vdpau hwaccel`): it has no encoders, needs an X display (not a camera started over ssh without `DISPLAY`), and FFmpeg's VDPAU refuses a full-range stream (`Unsupported sw format: yuvj420p`); Nova says each of these in the log and decodes on the CPU. Run on an NVIDIA ION under `nouveau` and under NVIDIA's 340.108 driver.
+- **VDPAU decodes only** (`--accel vdpau`, `HW decoder: h264 + vdpau hwaccel`): it has no encoders, needs an X display (not a camera started over ssh without `DISPLAY`), and FFmpeg's VDPAU refuses a full-range stream (`Unsupported sw format: yuvj420p`); Sara says each of these in the log and decodes on the CPU. Run on an NVIDIA ION under `nouveau` and under NVIDIA's 340.108 driver.
 - **Access**: the render node belongs to the group `render`. A desktop login is given access to it; over ssh or in a service the user has to be in that group (`sudo usermod -aG render $USER`, then log in again), or VAAPI answers `No VA display found for device /dev/dri/renderD…` and the camera decodes in software.
 - Measured on the Intel GPU (UHD 770): a 1080p window with VAAPI decoding at 10 fps 2.4 % of a core, at 20 fps 5.8 %; decoding plus `h264_vaapi` recording 5 % and 200 MB per 10 fps camera, six cameras at once 42 % of a core.
 - Measured on an AMD GPU (the Radeon graphics of a Ryzen 9 9955HX, Mesa 26.0, a second machine built by this recipe, with an RTX 4060 as `renderD128` beside it): decoding plus `h264_vaapi` recording 1.9 % of a core at 10 fps and 3.0 % at 20 fps, 240 MB each; `-e hevc_vaapi` the same. At its default quality `h264_vaapi` wrote 2.0 Mbit/s there for the 1080p camera at 10 fps that Intel records in 1.8, and `hevc_vaapi` 1.4; `--ffmpeg "-b:v 2M"` gives 1.9. Run from an ssh login, with the user in the `render` group. `vainfo` lists no AV1 encoder for this GPU.
@@ -98,7 +98,7 @@ What to expect from the result:
 
 ## Raspberry Pi 5: the board's HEVC decoder
 
-A Raspberry Pi 5 decodes HEVC in hardware (H.264 it does not: [install.md](install.md#linux), arm64). Its decoder is driven through V4L2's request API, which FFmpeg does not have and Raspberry Pi's own branch of FFmpeg does: `test/9.0.2/main` of [jc-kynesim/rpi-ffmpeg](https://github.com/jc-kynesim/rpi-ffmpeg) is FFmpeg 9.0.2, the version `av` 19 is made for, with those patches (Raspberry Pi OS's `ffmpeg` package is built from the same repository, at 7.1). Built and run on a Pi 5 with Raspberry Pi OS 13 (kernel 6.18, driver `rpi-hevc-dec`), November 2026; the configure options are those of the system's package (`ffmpeg -buildconf`) and Nova's usual ones.
+A Raspberry Pi 5 decodes HEVC in hardware (H.264 it does not: [install.md](install.md#linux), arm64). Its decoder is driven through V4L2's request API, which FFmpeg does not have and Raspberry Pi's own branch of FFmpeg does: `test/9.0.2/main` of [jc-kynesim/rpi-ffmpeg](https://github.com/jc-kynesim/rpi-ffmpeg) is FFmpeg 9.0.2, the version `av` 19 is made for, with those patches (Raspberry Pi OS's `ffmpeg` package is built from the same repository, at 7.1). Built and run on a Pi 5 with Raspberry Pi OS 13 (kernel 6.18, driver `rpi-hevc-dec`), November 2026; the configure options are those of the system's package (`ffmpeg -buildconf`) and Sara's usual ones.
 
 ```bash
 sudo apt install -y pkg-config libx264-dev libx265-dev libopus-dev libgnutls28-dev libsrt-gnutls-dev \
@@ -113,7 +113,7 @@ git clone --depth 1 --branch test/9.0.2/main https://github.com/jc-kynesim/rpi-f
     # its summary has to say:  Enabled hwaccels: hevc_v4l2request
 make -j4 && make install                       # ten minutes on the Pi 5
 
-cd ~/nova && . venv/bin/activate
+cd ~/sara && . venv/bin/activate
 PKG_CONFIG_PATH=$HOME/deps/lib/pkgconfig pip install --force-reinstall --no-binary av av --no-cache-dir     # two and a half minutes
 LD_LIBRARY_PATH=$HOME/deps/lib python -c "import av; print([c.device_type.name for c in av.Codec('hevc', 'r').hardware_configs])"
 ```
@@ -130,10 +130,10 @@ opts = --accel drm              ; the cameras that send HEVC
 
 - The log says `First frame (hevc + drm hwaccel, HW)`. A camera that sends H.264 and is started with `--accel drm` is decoded on the CPU, with one line that says so (`this FFmpeg build decodes hevc through a DRM device, and the camera sends h264`); a camera that is switched to HEVC later gets the decoder at its next connection.
 - What it saves, in percent of one core, in a window with `--opengl`: a 2160p stream at 20 fps and 8 Mbit/s 29 % in place of 122 % (which needed two decoder threads); a 1080p camera at 25 fps 12 % in place of 22 % (at night, with next to nothing in the picture). A 2160p picture costs 6.5 ms of CPU, the copy out of the decoder's memory, against 42 ms decoded in software; the pictures are the same, value for value.
-- The decoder is one device, and the cameras take turns at it. Three at once (the 2160p stream, the 1080p camera at 25 fps and a 1080p stream at 10 fps, beside five H.264 cameras decoded on the CPU: eight windows, 38 % of the board) were all in time, and the 2160p pictures then took 47 ms of the 50 ms between them, nearly all of it waiting for their turn. More than that has not been tried; when a camera's pictures no longer all come out of the decoder, the log says so (`the GPU's decoder does not keep up with this camera … It stays in use`) and names what helps. Nova does not move the camera to the CPU by itself.
+- The decoder is one device, and the cameras take turns at it. Three at once (the 2160p stream, the 1080p camera at 25 fps and a 1080p stream at 10 fps, beside five H.264 cameras decoded on the CPU: eight windows, 38 % of the board) were all in time, and the 2160p pictures then took 47 ms of the 50 ms between them, nearly all of it waiting for their turn. More than that has not been tried; when a camera's pictures no longer all come out of the decoder, the log says so (`the GPU's decoder does not keep up with this camera … It stays in use`) and names what helps. Sara does not move the camera to the CPU by itself.
 - A camera's H.265+ mode (the same stream with its key pictures 3 to 6 s apart in place of 2) is decoded the same: 420 pictures of one live connection, decoded by the board's decoder and by the software decoder side by side, were equal value for value.
 - This build has H.264 and HEVC encoders (`libx264`, `libx265`), Opus, TLS and SRT, and no AV1 decoder; add what you need to the configure line.
-- The lines ran again as they are in December 2026, on a fresh Raspberry Pi OS 13 on an NVMe disk: FFmpeg in nine minutes, `av` in two and a quarter, and Nova's tests pass with the build.
+- The lines ran again as they are in December 2026, on a fresh Raspberry Pi OS 13 on an NVMe disk: FFmpeg in nine minutes, `av` in two and a quarter, and Sara's tests pass with the build.
 - A Raspberry Pi 4 has the same kind of HEVC decoder, and the lines above ran on one as they are (4 GB, November 2026): FFmpeg in 30 minutes, `av` in six. A 1080p HEVC camera at 25 fps took 34 % of a core there in a window with `--opengl`, in place of 47 %. For its H.264 cameras this build changes nothing: its `h264_v4l2m2m` hands out the same pictures in the device's memory as the wheel's ([install.md](install.md#linux), arm64).
 
 ## Windows (MSYS2 UCRT64)
@@ -154,7 +154,7 @@ make -j"$(nproc)" && make install
 export PATH=$HOME/deps/bin:$PATH
 
 # let Python find the DLLs in ~/deps/bin (the venv of the install guide, Option B)
-cd ~/nova && . venv/bin/activate
+cd ~/sara && . venv/bin/activate
 cat > "$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/sitecustomize.py" << 'PY'
 import os
 home = os.getenv('HOME')
@@ -181,7 +181,7 @@ mkdir -p ~/deps && cd ~/deps && git clone https://git.ffmpeg.org/ffmpeg.git && c
     --enable-videotoolbox --enable-audiotoolbox --extra-ldflags="-Wl,-rpath,$HOME/deps/lib"
 make -j"$(sysctl -n hw.ncpu)" && make install
 
-cd ~/nova && . venv/bin/activate
+cd ~/sara && . venv/bin/activate
 export CFLAGS="-I$HOME/deps/include -I/opt/local/include" LDFLAGS="-L$HOME/deps/lib -L/opt/local/lib"
 pip install --force-reinstall --no-binary av av --no-cache-dir
 pip install --no-binary pyaudio pyaudio --no-cache-dir

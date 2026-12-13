@@ -1,6 +1,6 @@
 PySide 6.4.3 on Python 3.12: Qt's own fixes, backported to the two runtime libraries (libshiboken6, libpyside6)
 and to the Python files libshiboken6 carries in it (shibokensupport).  For macOS 10.15 Catalina, where Qt 6.4 is
-the last Qt that runs and Python 3.12 is the oldest Python Nova and PyAV take: tools/catalina/macos-catalina.sh.
+the last Qt that runs and Python 3.12 is the oldest Python Sara and PyAV take: tools/catalina/macos-catalina.sh.
 
 Applies with `patch -p1` to Qt's source tarball pyside-setup-everywhere-src-6.4.3.tar.xz (download.qt.io,
 sha256 ab344f369eb949354f1069ce24962be5a5f03b93b27da081e3a01e5bc3581d4e) and to the tag v6.4.3 of

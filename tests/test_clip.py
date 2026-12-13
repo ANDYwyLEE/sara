@@ -1,4 +1,4 @@
-"""clip.py: `nova clip`, a stretch of a camera's memory written to a file as it came (copy), as its key pictures
+"""clip.py: `sara clip`, a stretch of a camera's memory written to a file as it came (copy), as its key pictures
 or as video made small; the control command and the launcher's `clip`."""
 import os
 import threading
@@ -342,7 +342,7 @@ def test_clips_go_to_the_cache_on_disk_which_cannot_fill_up(tmp_path, monkeypatc
         monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
     monkeypatch.setattr(cams.sys, "platform", "linux" if os.name != "nt" else cams.sys.platform)
     d, bad = cams.clip_dir()
-    assert d == os.path.join(str(tmp_path / "cache"), "nova", "clips") and bad is None
+    assert d == os.path.join(str(tmp_path / "cache"), "sara", "clips") and bad is None
     now = time.time()
 
     def made(name, mb, age):
@@ -370,14 +370,14 @@ def test_the_launcher_says_what_the_clip_holds():
     assert cams.clip_line("gate", reply) == (
         "gate  keys  15:40:00.0 to 15:45:00.0  300.0 s  151 pictures  640x360 h264  3.0 MB  1.2 s to make  /c/x.mp4\n"
         "      ! video only: a clip has no sound yet")
-    no = {"ok": False, "camera": "gate", "error": "busy", "message": "a clip is made.", "hint": "nova clip gate"}
-    assert cams.clip_line("gate", no) == "gate  busy: a clip is made.\n      hint: nova clip gate"
+    no = {"ok": False, "camera": "gate", "error": "busy", "message": "a clip is made.", "hint": "sara clip gate"}
+    assert cams.clip_line("gate", no) == "gate  busy: a clip is made.\n      hint: sara clip gate"
 
 
 # ---------------------------------------------------------------- end to end
 
-def test_nova_clip_gets_a_file_from_a_running_camera(tmp_path, monkeypatch):
-    """nova.py --headless --recent, asked over its control channel as `nova clip` asks."""
+def test_sara_clip_gets_a_file_from_a_running_camera(tmp_path, monkeypatch):
+    """sara.py --headless --recent, asked over its control channel as `sara clip` asks."""
     import signal
     import subprocess
     import sys
@@ -388,7 +388,7 @@ def test_nova_clip_gets_a_file_from_a_running_camera(tmp_path, monkeypatch):
     address = cams.control_address("clipped")
     src = camera(tmp_path, n=100)
     log = tmp_path / "out.log"
-    cmd = [sys.executable, "-u", os.path.join(root, "nova.py"), "--headless", "--recent", "30s", "-i", src, "-n", "clipped",
+    cmd = [sys.executable, "-u", os.path.join(root, "sara.py"), "--headless", "--recent", "30s", "-i", src, "-n", "clipped",
            "--snapshot-dir", str(tmp_path / "snap"), "--control", address, "-l", "INFO"]
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if windows else {}
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=root)
@@ -401,7 +401,7 @@ def test_nova_clip_gets_a_file_from_a_running_camera(tmp_path, monkeypatch):
         while time.time() < deadline and p.poll() is None and not (reply and reply.get("ok")):
             time.sleep(0.5)
             reply = cams.control(address, {"cmd": "clip", "path": path, "from": time.time() - 30}, timeout=30)
-        assert p.poll() is None, "nova.py exited early:\n" + said()
+        assert p.poll() is None, "sara.py exited early:\n" + said()
         assert reply and reply["ok"], f"{reply}\n{said()}"
         f = read(path)
         assert f.codec == "h264" and f.size == (W, H) and f.keys[0] and f.times[0] == 0.0
@@ -413,7 +413,7 @@ def test_nova_clip_gets_a_file_from_a_running_camera(tmp_path, monkeypatch):
         try:
             p.wait(timeout=30)
         except subprocess.TimeoutExpired:
-            assert windows, "nova.py did not quit on SIGINT:\n" + said()
+            assert windows, "sara.py did not quit on SIGINT:\n" + said()
     finally:
         if p.poll() is None:
             p.kill()

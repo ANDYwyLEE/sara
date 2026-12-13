@@ -1,6 +1,6 @@
-"""`nova note`: records written in from outside into a camera's event files (activity.make_note, write_note,
-append_line; cams.cmd_note; nova serve's POST).  Every line whole whoever writes it, found wherever an agent looks,
-stored and given back exactly, never taken for one of Nova's own, bounded, and over HTTP the owner's decision."""
+"""`sara note`: records written in from outside into a camera's event files (activity.make_note, write_note,
+append_line; cams.cmd_note; sara serve's POST).  Every line whole whoever writes it, found wherever an agent looks,
+stored and given back exactly, never taken for one of Sara's own, bounded, and over HTTP the owner's decision."""
 import json
 import multiprocessing
 import os
@@ -32,9 +32,9 @@ def lines_of(path):
 # ---------------------------------------------------------------- whole lines, whoever writes
 
 def _writer(folder, who, n, day_t):
-    """A process that writes n records into the camera's folder as one of Nova's writers does: "camera" as the
-    camera's own process (Activity._write), "note" as `nova note` (write_note: the rate's file, then the line)."""
-    os.environ["NOVA_NOTES_PER_S"] = "1000000"
+    """A process that writes n records into the camera's folder as one of Sara's writers does: "camera" as the
+    camera's own process (Activity._write), "note" as `sara note` (write_note: the rate's file, then the line)."""
+    os.environ["SARA_NOTES_PER_S"] = "1000000"
     import random
     import activity as act
     r = random.Random(who)
@@ -120,11 +120,11 @@ def test_a_note_s_fields_are_the_table_s(tmp_path):
     assert api.check_fields(bare, api.EVENT, event=True) == []
 
 
-# ---------------------------------------------------------------- never Nova's, bounded
+# ---------------------------------------------------------------- never Sara's, bounded
 
 @pytest.mark.parametrize("kind", ["motion", "sound", "lost", "back", "note", "Plate", "1plate", "pl-ate", "",
                                   "a" * 33, "plate,fox", "pläte"])
-def test_a_note_never_takes_one_of_nova_s_kinds_or_a_kind_that_is_not_one_word(kind):
+def test_a_note_never_takes_one_of_sara_s_kinds_or_a_kind_that_is_not_one_word(kind):
     rec, why = activity.make_note(kind, "me", T0, T0, T0 + 1)
     assert rec is None and why
     values, bad = api.parse_cli("note", ["gate", "--kind", kind, "--by", "me"], T0)
@@ -153,7 +153,7 @@ def test_bounds_of_a_note():
 def test_more_than_ten_notes_a_second_per_camera_are_busy(tmp_path, monkeypatch):
     clock = [T0]
     monkeypatch.setattr(activity, "_rate_clock", lambda: clock[0])
-    monkeypatch.delenv("NOVA_NOTES_PER_S", raising=False)
+    monkeypatch.delenv("SARA_NOTES_PER_S", raising=False)
     a, b = str(tmp_path / "a"), str(tmp_path / "b")
     rec = note(start=T0, now=T0)
     assert [activity.write_note(a, rec) for _ in range(activity.NOTES_PER_S)] == [None] * activity.NOTES_PER_S
@@ -176,7 +176,7 @@ def _folder_with_events(tmp_path):
     return str(tmp_path)
 
 
-def test_a_search_finds_a_note_by_its_stretch_and_its_kind_beside_nova_s_records(tmp_path):
+def test_a_search_finds_a_note_by_its_stretch_and_its_kind_beside_sara_s_records(tmp_path):
     folder = _folder_with_events(tmp_path)
     plate = note(start=T0 - 300, now=T0)
     fox = note("fox", "assistant", start=T0 - 200, end=T0 - 100, now=T0)
@@ -186,7 +186,7 @@ def test_a_search_finds_a_note_by_its_stretch_and_its_kind_beside_nova_s_records
     assert [r["kind"] for r in every] == ["lost", "back", "plate", "fox"]
     assert activity.read_events(folder, kinds=["note"]) == [plate, fox]
     assert activity.read_events(folder, kinds=["fox"]) == [fox]
-    assert activity.read_events(folder, kinds=["motion", "lost"]) == every[:2]      # no note among Nova's kinds
+    assert activity.read_events(folder, kinds=["motion", "lost"]) == every[:2]      # no note among Sara's kinds
     assert activity.read_events(folder, start=T0 - 150, end=T0 - 140) == [fox]       # inside its stretch
     assert activity.read_events(folder, start=T0 - 99) == []
 
@@ -227,7 +227,7 @@ def test_a_waiting_reader_is_woken_by_a_note_in_an_older_day_s_file_within_a_sec
 @pytest.fixture
 def ini(tmp_path, monkeypatch):
     monkeypatch.setattr(cams, "read_pids", lambda: {})
-    monkeypatch.setenv("NOVA_NOTES_PER_S", "100000")
+    monkeypatch.setenv("SARA_NOTES_PER_S", "100000")
     path = tmp_path / "cameras.ini"
     path.write_text(f"[gate]\nurl = rtsp://192.0.2.1/\nopts = --events-dir {tmp_path / 'events'}\n"
                     f"[yard]\nurl = rtsp://192.0.2.2/\n")
@@ -240,7 +240,7 @@ def run(capsys, ini, *words):
     return code, [json.loads(x) for x in capsys.readouterr().out.splitlines() if x.startswith("{")]
 
 
-def test_nova_note_writes_into_a_camera_that_does_not_run_and_events_gives_it_back(capsys, ini, tmp_path):
+def test_sara_note_writes_into_a_camera_that_does_not_run_and_events_gives_it_back(capsys, ini, tmp_path):
     code, (r,) = run(capsys, ini, "note", "gate", "--kind", "plate", "--by", "detector", "--at", "-10s", "--text",
                      "AB-123-CD", "--region", "0.4,0.5,0.1,0.05", "--data", '{"confidence": 0.94}', "--json")
     assert code == 0 and r["ok"] and api.check_reply("note", r) == []
@@ -288,7 +288,7 @@ def test_limit_gives_the_newest_records_and_a_hint_that_gets_the_rest_without_a_
     assert r["found"] == len(r["events"]) == 123 and r["hint"] is None
     cams.main(["-c", ini, "events", "gate", "--limit", "5"])
     out = capsys.readouterr().out
-    assert "118 older records left out (--limit 5): nova events gate --from" in out
+    assert "118 older records left out (--limit 5): sara events gate --from" in out
 
 
 # ---------------------------------------------------------------- over HTTP: the owner's decision
@@ -300,14 +300,14 @@ def world(tmp_path_factory):
 
 
 def test_over_http_notes_are_refused_unless_the_owner_started_the_server_with_notes(world, monkeypatch):
-    monkeypatch.setenv("NOVA_NOTES_PER_S", "100000")
+    monkeypatch.setenv("SARA_NOTES_PER_S", "100000")
     form = [("kind", "plate"), ("by", "detector"), ("text", "AB-123-CD")]
     with world.serving() as server:
         log = []
         server.log = log.append
         got = world.get("/v1/cameras/gate/note", form=form)
         r = json.loads(got["stdout"])
-        assert got["status"] == 403 and r["error"] == "forbidden" and "nova serve --notes" in r["message"]
+        assert got["status"] == 403 and r["error"] == "forbidden" and "sara serve --notes" in r["message"]
         assert api.check_reply("note", r, http=True) == []
         assert world.get("/v1/cameras/gate/note", form=form, auth=False)["status"] == 401      # the token first
     with world.serving(notes=True) as server:
@@ -332,7 +332,7 @@ def test_over_http_notes_are_refused_unless_the_owner_started_the_server_with_no
 
 def test_notes_over_http_beside_the_camera_s_own_writer_keep_every_line_whole(world, monkeypatch, tmp_path):
     """Eight callers POST notes at once while another process writes as the camera's own process does."""
-    monkeypatch.setenv("NOVA_NOTES_PER_S", "100000")
+    monkeypatch.setenv("SARA_NOTES_PER_S", "100000")
     import api_world
     folder = os.path.join(world.folder, "events", "Front_gate")
     day = activity.day_of(api_world.NOW)
@@ -382,7 +382,7 @@ def test_an_event_that_ended_is_given_once_whatever_its_begin_s_rounding(tmp_pat
 
 def test_notes_alone_are_not_asked_of_a_camera_s_memory(capsys, ini, monkeypatch):
     """A running camera without event files holds no note: `--kind note` gives it nothing, without asking it (a
-    camera of an older Nova refused a kind it did not know, and the whole search ended with exit 2)."""
+    camera of an older Sara refused a kind it did not know, and the whole search ended with exit 2)."""
     monkeypatch.setattr(cams, "read_pids", lambda: {"yard": {"pid": 1, "control": "y"}})
     monkeypatch.setattr(cams, "alive", lambda pid: True)
     asked = []

@@ -1,4 +1,4 @@
-"""Everything Nova parses from outside itself, fed what it must survive: cameras.ini values, layout
+"""Everything Sara parses from outside itself, fed what it must survive: cameras.ini values, layout
 files, --geometry / --zoom / --record-interval / --ffmpeg / -vf strings, shortcut URIs and device
 answers.  A bad value is refused with a message, never a traceback, and no secret leaks."""
 import json
@@ -55,7 +55,7 @@ def test_printable_strips_terminal_escapes():
     assert util.printable("é 📷 Garage") == "é 📷 Garage"
     assert util.printable("x" * 500) == "x" * 200
     assert util.printable(None) == "" and util.printable(12) == "12"
-    assert util.window_title("\x1b]0;evil\x07Front") == "Nova - Front"        # an OSC title-setting sequence
+    assert util.window_title("\x1b]0;evil\x07Front") == "Sara - Front"        # an OSC title-setting sequence
     assert util.printable("\x1b(Bplain\x1b7 \x9b31m") == "plain 31m"
 
 
@@ -155,20 +155,20 @@ def test_enabled_and_broken_ini_say_what_is_wrong(tmp_path, capsys):
         cams.load(write_ini(tmp_path, "no section header\nurl = x\n"))
 
 
-def test_negative_geometry_reaches_nova(tmp_path, monkeypatch):
-    """A window on a monitor left of the primary one (Windows, macOS) has a negative x: 'nova start --layout'
+def test_negative_geometry_reaches_sara(tmp_path, monkeypatch):
+    """A window on a monitor left of the primary one (Windows, macOS) has a negative x: 'sara start --layout'
     passed '--geometry -1500,200,480,270' and argparse took the value for an option (exit 2, found on Windows)."""
-    import novaargs
+    import saraargs
     monkeypatch.setattr(cams, "LAYOUTS", str(tmp_path))
     cam = cams.Camera("a", {"url": "rtsp://h/s"})
     (tmp_path / "left.json").write_text(json.dumps({"cameras": {"a": {"geometry": "-1500,-200,480,270", "zoom": "0,0,1,1"}}}))
-    args = novaargs.build_parser().parse_args(["-i", "rtsp://h/s", *cams.layout_flags(cams.load_layout("left"), cam), "-l", "INFO"])
+    args = saraargs.build_parser().parse_args(["-i", "rtsp://h/s", *cams.layout_flags(cams.load_layout("left"), cam), "-l", "INFO"])
     assert (args.geometry, args.zoom, args.log_level) == ("-1500,-200,480,270", "0,0,1,1", "INFO")
     assert util.parse_geom(args.geometry) == (-1500, -200, 480, 270)
-    args = novaargs.build_parser().parse_args(["-i", "rtsp://h/s", "--geometry", "-3440,0,640,360", "--ffmpeg", "-an"])
+    args = saraargs.build_parser().parse_args(["-i", "rtsp://h/s", "--geometry", "-3440,0,640,360", "--ffmpeg", "-an"])
     assert args.geometry == "-3440,0,640,360" and args.ffmpeg.strip() == "-an"
     with pytest.raises(SystemExit):                              # an option where the value belongs is still an error
-        novaargs.build_parser().parse_args(["-i", "rtsp://h/s", "--geometry", "--opengl"])
+        saraargs.build_parser().parse_args(["-i", "rtsp://h/s", "--geometry", "--opengl"])
 
 
 def test_layout_entries_are_checked(tmp_path, monkeypatch, capsys):
@@ -192,10 +192,10 @@ def test_layout_entries_are_checked(tmp_path, monkeypatch, capsys):
 
 
 def test_env_numbers_fall_back(monkeypatch, capsys):
-    monkeypatch.setenv("NOVA_UMASK", "zz")
+    monkeypatch.setenv("SARA_UMASK", "zz")
     assert cams.umask() == 0o077
-    assert cams.gpu_list({"NOVA_GPU_DEVICES": "0,x"}) == [] and cams.gpu_list({"NOVA_GPU_DEVICES": " 1, 0 "}) == ["1", "0"]
-    assert cams.stop_timeout({"NOVA_TIMEOUT": "lots"}) == cams.stop_timeout({"NOVA_TIMEOUT": "10000000"})
+    assert cams.gpu_list({"SARA_GPU_DEVICES": "0,x"}) == [] and cams.gpu_list({"SARA_GPU_DEVICES": " 1, 0 "}) == ["1", "0"]
+    assert cams.stop_timeout({"SARA_TIMEOUT": "lots"}) == cams.stop_timeout({"SARA_TIMEOUT": "10000000"})
 
 
 # ---------------------------------------------------------------- control channel requests

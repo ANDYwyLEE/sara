@@ -23,7 +23,7 @@ PAN_STEP = 0.1      # Shift+Arrow moves the zoomed region by this fraction of wh
 
 class KeyHdlr:
     def __init__(self, parent):
-        self.p = parent # parent is Nova class
+        self.p = parent # parent is Sara class
         self.m = Modifier()
 
     def get_modifier(self):

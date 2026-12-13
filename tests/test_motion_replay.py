@@ -1,5 +1,5 @@
 """tools/motion_replay.py: the motion rule replayed over the samples a camera wrote (made up here), and over samples
-of a Nova before `largest_other_bytes`."""
+of a Sara before `largest_other_bytes`."""
 import json
 import os
 import sys
@@ -35,13 +35,13 @@ def test_the_samples_replay_finds_what_the_camera_found(tmp_path, capsys):
     assert "cam: 1 events" in out and "without the second's largest" in out and "no largest_other_bytes" not in out
 
 
-def test_samples_of_a_nova_before_the_largest_picture_replay_with_the_plain_mean_and_the_tool_says_so(tmp_path,
+def test_samples_of_a_sara_before_the_largest_picture_replay_with_the_plain_mean_and_the_tool_says_so(tmp_path,
                                                                                                      capsys):
     folder = tmp_path / "events" / "cam"
     written(folder, beat=False)
     path = folder / f"{activity.day_of(ta.T0)}.samples.jsonl"
     lines = [json.loads(x) for x in open(path)]
-    with open(path, "w") as f:                              # as a Nova before 2026-12-12 wrote them
+    with open(path, "w") as f:                              # as a Sara before 2026-12-12 wrote them
         for line in lines:
             line.pop("l")
             f.write(json.dumps(line) + "\n")

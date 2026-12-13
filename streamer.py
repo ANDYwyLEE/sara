@@ -63,7 +63,7 @@ class AVStreamer(Player):
         return self._retry_timer.isActive()
 
     def encoder_note(self):
-        """AVWriter.encoder_note() of the stream being sent, for `nova status`; None without one.  With
+        """AVWriter.encoder_note() of the stream being sent, for `sara status`; None without one.  With
         -e copy that could not be done: the encoder that works in its place, and why."""
         w, why = self.writer, self._copy_why
         try:
@@ -83,7 +83,7 @@ class AVStreamer(Player):
 
     def _no_copy(self, codec, why):
         """-e copy cannot be done for what the camera sends (an RTMP server takes H.264, and the camera
-        sends HEVC): the stream is encoded while it sends that.  Said once; `nova status` goes on saying it."""
+        sends HEVC): the stream is encoded while it sends that.  Said once; `sara status` goes on saying it."""
         if why != self._copy_why:
             logging.warning(f"[AVStreamer] ⚠️ -e copy is not possible here: {why}. The stream is encoded in its place")
         self._copy_why, self._copy_codec = why, codec
@@ -166,7 +166,7 @@ class AVStreamer(Player):
         packet = hasattr(frame, "cam")
         encoder = self.encoder or ff.v_encoder
         if wants_copy(encoder) and not packet:
-            encoder = None                      # copy was refused for this stream: the encoder Nova chooses
+            encoder = None                      # copy was refused for this stream: the encoder Sara chooses
         try:
             writer = AVWriter(
                 accel=self.accel,

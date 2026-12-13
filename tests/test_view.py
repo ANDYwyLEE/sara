@@ -10,30 +10,30 @@ sys.path.insert(0, ROOT)
 
 
 def _stub():
-    from view import Nova
+    from view import Sara
     repaints = []
     stub = SimpleNamespace(is_running=True, osd_hlp=QImage(8, 8, QImage.Format_RGBA8888_Premultiplied),
                            _widget_wh=lambda: (320, 180), update=lambda: repaints.append(1),
                            devicePixelRatio=lambda: 1.0)
-    stub._osd_image = lambda: Nova._osd_image(stub)
+    stub._osd_image = lambda: Sara._osd_image(stub)
     return stub, repaints
 
 
 def test_help_off_clears_the_dimming_layer():
     # Helper.off() emits None through a Signal(str); PySide6 delivers "" to the slot. Both must mean "off",
     # or the dark layer is rebuilt without any text and the window just looks darker (seen on a camera wall).
-    from view import Nova
+    from view import Sara
     for off in ("", None):
         stub, repaints = _stub()
-        Nova.set_hlp(stub, off)
+        Sara.set_hlp(stub, off)
         assert stub.osd_hlp.isNull() and repaints
 
 
 def test_help_on_draws_text_over_a_dimming_layer():
     app = QGuiApplication.instance() or QGuiApplication([])
-    from view import Nova
+    from view import Sara
     stub, _ = _stub()
-    Nova.set_hlp(stub, "H : help\nS : snapshot")
+    Sara.set_hlp(stub, "H : help\nS : snapshot")
     img = stub.osd_hlp
     assert not img.isNull() and (img.width(), img.height()) == (320, 180)
     # two lines of small text around the middle (5 pt on Windows: a single row may fall between them, and
@@ -80,7 +80,7 @@ def test_a_picture_in_lines_longer_than_itself_is_painted_as_the_picture():
     import numpy as np
     from PySide6.QtGui import QPainter
     from dispframe import DisplayFrame
-    from view import Nova
+    from view import Sara
     rng = np.random.default_rng(5)
     exact = rng.integers(0, 255, (180, 300, 4), dtype=np.uint8)
     exact[..., 3] = 255
@@ -93,7 +93,7 @@ def test_a_picture_in_lines_longer_than_itself_is_painted_as_the_picture():
         img = QImage(300, 180, QImage.Format_RGBA8888)
         img.fill(0)
         p = QPainter(img)
-        Nova._render(stub, p)
+        Sara._render(stub, p)
         p.end()
         painted.append(np.frombuffer(img.constBits(), np.uint8).reshape(180, img.bytesPerLine())[:, :1200].reshape(180, 300, 4).copy())
     assert np.array_equal(painted[0], exact)

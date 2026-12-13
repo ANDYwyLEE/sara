@@ -1,4 +1,4 @@
-"""activity.py: the numbers of every second and the events of Nova's simple rule, in memory and on disk,
+"""activity.py: the numbers of every second and the events of Sara's simple rule, in memory and on disk,
 fed with packet sizes and sound levels made up here (no camera, no decoder)."""
 import json
 import os
@@ -273,20 +273,20 @@ def test_a_change_that_stays_and_moves_is_cut_at_the_longest_and_then_learned():
 
 
 def test_the_rule_s_constants_come_from_the_environment(monkeypatch):
-    for k, v in {"NOVA_MOTION_RATIO": "4", "NOVA_MOTION_FLOOR": "900", "NOVA_QUIET_S": "8", "NOVA_EVENT_MAX_S": "120",
-                 "NOVA_SOUND_DB": "20", "NOVA_MOTION_BASE_S": "60"}.items():
+    for k, v in {"SARA_MOTION_RATIO": "4", "SARA_MOTION_FLOOR": "900", "SARA_QUIET_S": "8", "SARA_EVENT_MAX_S": "120",
+                 "SARA_SOUND_DB": "20", "SARA_MOTION_BASE_S": "60"}.items():
         monkeypatch.setenv(k, v)
     r = Rule()
     assert (r.ratio, r.floor, r.quiet, r.max_s, r.margin, r.base_s) == (4.0, 900.0, 8.0, 120.0, 20.0, 60.0)
-    monkeypatch.setenv("NOVA_MOTION_RATIO", "lots")
-    monkeypatch.setenv("NOVA_QUIET_S", "0")                # below what makes sense: the default
+    monkeypatch.setenv("SARA_MOTION_RATIO", "lots")
+    monkeypatch.setenv("SARA_QUIET_S", "0")                # below what makes sense: the default
     assert Rule().ratio == api.MOTION_RATIO and Rule().quiet == api.MOTION_QUIET_S
 
 
 def test_the_baseline_s_place_comes_from_the_environment_and_plain_is_the_rule_before(monkeypatch):
-    monkeypatch.setenv("NOVA_MOTION_BASE_Q", "0.75")
+    monkeypatch.setenv("SARA_MOTION_BASE_Q", "0.75")
     assert Rule().base_q == 0.75 and Rule(plain=True).base_q == 0.5
-    monkeypatch.setenv("NOVA_MOTION_BASE_Q", "2")          # no place in a sorted list: the default
+    monkeypatch.setenv("SARA_MOTION_BASE_Q", "2")          # no place in a sorted list: the default
     assert Rule().base_q == api.MOTION_BASE_Q
 
 
@@ -497,7 +497,7 @@ def test_a_sound_frame_s_level_whatever_its_sample_format():
 
 
 def test_g711_sound_as_a_camera_sends_it_is_measured_from_the_decoded_frames():
-    """pcm_mulaw and pcm_alaw, most cameras' sound: the frames Nova decodes anyway give the level."""
+    """pcm_mulaw and pcm_alaw, most cameras' sound: the frames Sara decodes anyway give the level."""
     for codec in ("pcm_mulaw", "pcm_alaw"):
         enc = av.CodecContext.create(codec, "w")
         enc.sample_rate, enc.format, enc.layout = 8000, "s16", "mono"
@@ -542,13 +542,13 @@ def test_a_lost_connection_ends_the_motion_it_was_in_and_a_stop_ends_what_is_ope
     t = still_scene(b, 60)
     moving(b, t, 2.0)
     b.close()
-    assert b.events()[-1]["notes"] == ["Nova stopped"] and b.events()[-1]["state"] == "end"
+    assert b.events()[-1]["notes"] == ["Sara stopped"] and b.events()[-1]["state"] == "end"
 
 
 # ---------------------------------------------------------------- records and files
 
 def test_events_go_to_the_file_of_their_day_and_old_days_are_removed(tmp_path, monkeypatch):
-    monkeypatch.setenv("NOVA_EVENTS_DAYS", "3")
+    monkeypatch.setenv("SARA_EVENTS_DAYS", "3")
     for d in (2, 5):                                        # files a run of days ago left
         day = activity.day_of(T0 - d * 86400)
         for what in ("samples", "events"):
@@ -609,7 +609,7 @@ def test_a_folder_that_cannot_be_made_leaves_the_record_in_memory(tmp_path, capl
     assert a.folder is None and kinds(a.events()) == [("lost", None)] and "events are not written" in caplog.text
 
 
-def test_what_nova_status_says(clock):
+def test_what_sara_status_says(clock):
     a = fresh(clock=clock)
     clock[0] = T0 + 200
     t = still_scene(a, 60)
@@ -701,5 +701,5 @@ def test_a_record_that_fails_is_not_the_camera_s_trouble(app, tmp_path, caplog):
             raise ValueError("broken")
     w.activity = Broken()
     w._note("take", object())
-    assert w.activity is None and "no longer recorded (nova events)" in caplog.text
+    assert w.activity is None and "no longer recorded (sara events)" in caplog.text
     w._note("lost", "the stream ended")                    # nothing to hand it to: nothing happens

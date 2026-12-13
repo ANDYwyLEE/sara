@@ -1,6 +1,6 @@
 #!venv/bin/python3 -u
 """One camera: options (argv, or cameras.ini through --camera / --config), logging, the Qt application
-and platform choice, NovaCore and the window, orderly shutdown."""
+and platform choice, SaraCore and the window, orderly shutdown."""
 import os
 import sys
 import signal
@@ -8,7 +8,7 @@ import logging
 
 from util import cpu_message      # util imports nothing compiled
 if cpu_message():                 # PySide6 or numpy built for a newer CPU: importing them would end this
-    sys.exit("nova: " + cpu_message())
+    sys.exit("sara: " + cpu_message())
 
 try:
     from PySide6.QtCore import Qt, QMetaObject, QTimer, QSize
@@ -17,34 +17,34 @@ except ImportError as e:          # Windows' Smart App Control refusing a module
     from util import policy_block, POLICY_HELP
     if not policy_block(e):
         raise
-    sys.exit(f"nova: {e} {POLICY_HELP}")
+    sys.exit(f"sara: {e} {POLICY_HELP}")
 
 import logsync   # installs logging.verbose / logging.trace before any module logs
 from util import (parse_time, mask_url, NATIVE_APP_ID, window_platform, no_display, NO_DISPLAY, utf8_stdio, MAC,
                   driver_own_libgl, opengl_needs, opaque_windows)
-from novaargs import build_parser
+from saraargs import build_parser
 
 ICONS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
-ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)     # icons/nova-N.png, rendered by tools/gen_icon.py
-WINDOWS_APP_ID = "ANDYwyLEE.Nova"
+ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)     # icons/sara-N.png, rendered by tools/gen_icon.py
+WINDOWS_APP_ID = "ANDYwyLEE.Sara"
 
 
 def app_icon():
-    """Nova's icon for the task bar, the window switcher and the Dock. Each size is a file of its own, as
+    """Sara's icon for the task bar, the window switcher and the Dock. Each size is a file of its own, as
     the small ones are simpler drawings. The Dock shows the picture as it is, so macOS gets the one
     with the margin its own icons have."""
     icon = QIcon()
     if MAC:
-        icon.addFile(os.path.join(ICONS, "nova-mac.png"))
+        icon.addFile(os.path.join(ICONS, "sara-mac.png"))
     else:
         for size in ICON_SIZES:
-            icon.addFile(os.path.join(ICONS, f"nova-{size}.png"), QSize(size, size))
+            icon.addFile(os.path.join(ICONS, f"sara-{size}.png"), QSize(size, size))
     return icon
 
 
 def own_taskbar_button():
     """Windows shows python.exe's icon on the task bar for every window of a process that has not named
-    itself: with an application id of its own the button gets the window's icon, and Nova's windows
+    itself: with an application id of its own the button gets the window's icon, and Sara's windows
     are grouped apart from other Python programs."""
     if os.name != "nt":
         return
@@ -52,7 +52,7 @@ def own_taskbar_button():
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(WINDOWS_APP_ID)
     except Exception as e:
-        logging.debug(f"[Nova] no application id for the task bar: {e}")
+        logging.debug(f"[Sara] no application id for the task bar: {e}")
 
 
 def expand_camera(argv):
@@ -83,7 +83,7 @@ def expand_camera(argv):
 
 
 def start_keeper(config, camera_id, core):
-    """The camera's own enforcement of its `nova keep` rule, on a thread of its own: at its start, when the recorder
+    """The camera's own enforcement of its `sara keep` rule, on a thread of its own: at its start, when the recorder
     has finished a file, and every hour.  Its folders are the ones it really uses; the other cameras' are read from
     cameras.ini at every run (a folder two cameras share is refused)."""
     import cams
@@ -113,7 +113,7 @@ if __name__ == "__main__":
     utf8_stdio()             # logs/ID.log is this stdout: UTF-8 on Windows too, emoji and all
     if os.name != "nt":
         import cams
-        os.umask(cams.umask())   # recordings, snapshots, logs, window settings: this user's only (NOVA_UMASK)
+        os.umask(cams.umask())   # recordings, snapshots, logs, window settings: this user's only (SARA_UMASK)
     camera_id, argv, config = expand_camera(sys.argv[1:])
     parser = build_parser()
 
@@ -152,7 +152,7 @@ if __name__ == "__main__":
     output_dir = args.output_dir
     snapshot_dir = args.snapshot_dir or output_dir or "./snapshots"
     recording_dir = args.recording_dir or output_dir or "./videos"
-    # absolute: `nova status` and `nova events` find the files from any folder
+    # absolute: `sara status` and `sara events` find the files from any folder
     events_dir = (os.path.abspath(args.events_dir or os.path.join(output_dir or ".", "events"))
                   if args.events or args.events_dir else None)
     args.accel = None if not args.accel or args.accel.lower() == "none" else args.accel.lower()
@@ -174,7 +174,7 @@ if __name__ == "__main__":
 
     if args.headless:
         # no window: never depend on a display or compositor ([env] or the session may name one), or
-        # `nova record` dies with the desktop session and cannot start from ssh or cron
+        # `sara record` dies with the desktop session and cannot start from ssh or cron
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
     else:
         if no_display(os.environ):
@@ -189,45 +189,45 @@ if __name__ == "__main__":
     fmt.setAlphaBufferSize(0 if opaque_windows() else 8)      # no alpha where the screen is composited on the CPU
     fmt.setRenderableType(QSurfaceFormat.OpenGL)
     if args.opengl:
-        # NovaGL's shaders ask for a 3.3 core context (macOS only offers 2.1 legacy otherwise); 3.1 will do
+        # SaraGL's shaders ask for a 3.3 core context (macOS only offers 2.1 legacy otherwise); 3.1 will do
         fmt.setVersion(3, 3)
         fmt.setProfile(QSurfaceFormat.CoreProfile)
     QSurfaceFormat.setDefaultFormat(fmt)
 
-    # Qt must not see Nova's options: on X11 it would consume --geometry (as an X geometry string,
+    # Qt must not see Sara's options: on X11 it would consume --geometry (as an X geometry string,
     # overriding the window size), -display, -title, ...  Use QT_* environment variables instead.
     own_taskbar_button()
     app = QGuiApplication([sys.argv[0]])
-    app.setOrganizationName("nova")        # settings: ~/.config/nova/nova.conf (cams.window_settings)
-    app.setApplicationName("nova")
+    app.setOrganizationName("sara")        # settings: ~/.config/sara/sara.conf (cams.window_settings)
+    app.setApplicationName("sara")
     app.setWindowIcon(app_icon())
-    app.setDesktopFileName("nova")      # the app id Wayland compositors see (else the python binary's name)
+    app.setDesktopFileName("sara")      # the app id Wayland compositors see (else the python binary's name)
 
     # PyOpenGL must use the context API of the window Qt made, or every GL call fails ("no valid
     # context"). It guesses from XDG_SESSION_TYPE, so in a Wayland login it picks EGL even for an
     # XWayland window, whose context is GLX unless QT_XCB_GL_INTEGRATION=xcb_egl.
     if app.platformName().startswith("wayland"):      # "wayland" or "wayland-egl"
         os.environ.setdefault("PYOPENGL_PLATFORM", "egl")
-        app.setDesktopFileName(NATIVE_APP_ID)         # KWin rules from `nova layout export` match it
+        app.setDesktopFileName(NATIVE_APP_ID)         # KWin rules from `sara layout export` match it
     elif app.platformName() == "xcb":
         egl = os.environ.get("QT_XCB_GL_INTEGRATION", "") == "xcb_egl"
         os.environ.setdefault("PYOPENGL_PLATFORM", "egl" if egl else "glx")
         if os.environ["PYOPENGL_PLATFORM"] == "glx" and driver_own_libgl():
-            logging.debug("[Nova] libGL.so.1 is the GPU driver's own (no libglvnd): PyOpenGL uses it for GLX as well")
+            logging.debug("[Sara] libGL.so.1 is the GPU driver's own (no libglvnd): PyOpenGL uses it for GLX as well")
 
-    from novacore import NovaCore
-    from view import Nova
-    from novagl import NovaGL, opengl_offered
+    from saracore import SaraCore
+    from view import Sara
+    from saragl import SaraGL, opengl_offered
 
-    logging.debug(f"[Nova] {mask_url(args.url)}")
+    logging.debug(f"[Sara] {mask_url(args.url)}")
 
     if args.opengl and not args.headless:
-        # a GPU whose driver stops below OpenGL 2.1 (the first with the shader language Nova's shaders can be put in),
-        # or offers OpenGL ES only: the window that needs no shader of Nova's draws there, so the camera is
+        # a GPU whose driver stops below OpenGL 2.1 (the first with the shader language Sara's shaders can be put in),
+        # or offers OpenGL ES only: the window that needs no shader of Sara's draws there, so the camera is
         # shown, and the log says how
         have = opengl_offered()
         if have:
-            logging.warning(f"[Nova] ⚠️ {opengl_needs(have)}: this window is drawn without --opengl "
+            logging.warning(f"[Sara] ⚠️ {opengl_needs(have)}: this window is drawn without --opengl "
                             f"(the CPU converts the pictures)")
             args.opengl = False
             plain = QSurfaceFormat()              # the default format had the 3.3 core profile in it
@@ -235,7 +235,7 @@ if __name__ == "__main__":
             plain.setRenderableType(QSurfaceFormat.OpenGL)
             QSurfaceFormat.setDefaultFormat(plain)
 
-    core = NovaCore(
+    core = SaraCore(
         url=args.url,
         fps=args.fps,
         opengl=args.opengl,
@@ -255,12 +255,12 @@ if __name__ == "__main__":
         events_dir=events_dir,
     )
 
-    nova = None
+    sara = None
     if not args.headless:
         mode_name = "OpenGL (GPU)" if args.opengl else "Standard (CPU)"
         logging.info(f"Starting visual window in {mode_name} mode.")
-        ViewClass = NovaGL if args.opengl else Nova
-        nova = ViewClass(
+        ViewClass = SaraGL if args.opengl else Sara
+        sara = ViewClass(
             core,
             grid=args.grid_size,
             border=args.border,
@@ -272,12 +272,12 @@ if __name__ == "__main__":
         # nobody owns a window: a fatal worker error must end the process
         core.exit_sig.connect(lambda: QTimer.singleShot(500, app.quit))
 
-    # Ctrl-C / SIGTERM (nova stop) quit through the event loop; aboutToQuit saves the window
+    # Ctrl-C / SIGTERM (sara stop) quit through the event loop; aboutToQuit saves the window
     # geometry/zoom that closeEvent would otherwise have persisted.
-    if nova is not None:
-        app.aboutToQuit.connect(nova.cleanup)
+    if sara is not None:
+        app.aboutToQuit.connect(sara.cleanup)
 
-    # `nova keep`: a camera started from cameras.ini enforces its own rule (keep.py); one started by hand has none
+    # `sara keep`: a camera started from cameras.ini enforces its own rule (keep.py); one started by hand has none
     keeper = None
     if camera_id and config:
         keeper = start_keeper(config, camera_id, core)
@@ -285,7 +285,7 @@ if __name__ == "__main__":
     control = None
     if args.control:
         from control import ControlServer
-        control = ControlServer(args.control, camera_id or core.camera_name, core, nova, app.quit)
+        control = ControlServer(args.control, camera_id or core.camera_name, core, sara, app.quit)
         if not control.listen():
             control = None
 
@@ -297,7 +297,7 @@ if __name__ == "__main__":
         a = QGuiApplication.instance()
         if a: QMetaObject.invokeMethod(a, "quit", Qt.QueuedConnection)
     signal.signal(signal.SIGINT, signal_handler)
-    for name in ("SIGTERM", "SIGBREAK"):          # SIGBREAK: Windows Ctrl-Break, sent by nova stop
+    for name in ("SIGTERM", "SIGBREAK"):          # SIGBREAK: Windows Ctrl-Break, sent by sara stop
         sig = getattr(signal, name, None)
         if sig is not None:
             try: signal.signal(sig, signal_handler)
@@ -306,15 +306,15 @@ if __name__ == "__main__":
     rt = app.exec()
     if keeper is not None:
         keeper.stop()
-    if rt == 0 and getattr(nova, "gl_init_failed", False):
+    if rt == 0 and getattr(sara, "gl_init_failed", False):
         rt = 1                                    # the window never worked: a launcher must see a failure
     if control is not None:
         control.close()
     if not core.stop() or core.vid_worker.isRunning():
         # stuck in a blocking open/resolve: destroying a running QThread aborts the process (SIGABRT,
         # a crash report); recordings and streams are closed already, so leave without it
-        logging.warning("[Nova] decoder thread still busy at exit; leaving without waiting for it")
+        logging.warning("[Sara] decoder thread still busy at exit; leaving without waiting for it")
         logging.shutdown()
         os._exit(rt)
-    logging.debug("Nova exited gracefully.\n")
+    logging.debug("Sara exited gracefully.\n")
     sys.exit(rt)

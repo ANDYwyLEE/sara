@@ -1,5 +1,5 @@
 """Camera window behaviour with a fake core on the offscreen platform: zoom and geometry persistence,
-mouse and keyboard handling. QSettings point at a temp dir (conftest), never at the user's Nova.conf."""
+mouse and keyboard handling. QSettings point at a temp dir (conftest), never at the user's Sara.conf."""
 import logging
 import os
 import sys
@@ -17,7 +17,7 @@ from PySide6.QtGui import QGuiApplication, QImage, QKeyEvent, QMouseEvent, QWhee
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-import logsync  # noqa: E402,F401  (logging.trace / logging.verbose, as nova.py installs them)
+import logsync  # noqa: E402,F401  (logging.trace / logging.verbose, as sara.py installs them)
 from util import WindowStore  # noqa: E402
 
 
@@ -26,7 +26,7 @@ class FakeStreamer:
 
 
 class FakeCore(QObject):
-    """The parts of NovaCore the window uses; the frame size is what VideoWorker.width()/height() return."""
+    """The parts of SaraCore the window uses; the frame size is what VideoWorker.width()/height() return."""
     img_sig = Signal(); stat_sig = Signal(str); sz_sig = Signal(int, int)
     exit_sig = Signal(); init_done_sig = Signal(); bt_sig = Signal()
 
@@ -83,7 +83,7 @@ def headless(cls):
 def app():
     a = QGuiApplication.instance() or QGuiApplication([sys.argv[0]])
     a.setOrganizationName("judvi-test")
-    a.setApplicationName("NovaTest")
+    a.setApplicationName("SaraTest")
     assert not QSettings().fileName().startswith(os.path.expanduser("~/.config")), QSettings().fileName()
     return a
 
@@ -91,10 +91,10 @@ def app():
 @pytest.fixture
 def make(app, request):
     """make(geom=None, zoom=None, **kw) -> (window, core) with a fresh settings key per test."""
-    from view import Nova
+    from view import Sara
     made = []
 
-    def _make(geom=None, zoom=None, key=None, cls=Nova, **kw):
+    def _make(geom=None, zoom=None, key=None, cls=Sara, **kw):
         cls = headless(cls)
         key = key or f"t_{request.node.name}"[:60]
         store = WindowStore()
@@ -167,7 +167,7 @@ def test_no_zoom_is_persisted_as_a_guess_before_the_first_frame(make):
     w, core = make("100,100,640,360", "0.1,0.2,0.3,0.4")
     w._persist_if_changed()                      # camera still connecting: size 0
     assert ratios(stored(core)[1]) == (0.1, 0.2, 0.3, 0.4)
-    w.cleanup()                                  # nova stop before the camera ever answered
+    w.cleanup()                                  # sara stop before the camera ever answered
     assert ratios(stored(core)[1]) == (0.1, 0.2, 0.3, 0.4)
 
 
@@ -211,7 +211,7 @@ def test_exit_while_fullscreen_keeps_the_normal_geometry(make, app):
     w._persist_if_changed()                      # the 2 s timer while fullscreen
     assert stored(core)[0] == "200,100,320,180"
     w.zoomer.zoom(None, 1)                       # zooming in fullscreen is kept
-    w.cleanup()                                  # nova stop / Ctrl-C while fullscreen
+    w.cleanup()                                  # sara stop / Ctrl-C while fullscreen
     geom, zoom = stored(core)
     assert geom == "200,100,320,180"
     assert ratios(zoom) != (0.0, 0.0, 1.0, 1.0)
@@ -239,7 +239,7 @@ def test_a_place_on_a_missing_monitor_opens_on_the_primary_screen(make, app):
 
 
 def test_a_window_without_a_place_opens_in_its_tile(make, app):
-    """nova start numbers the windows that have no place (--tile I/N): each opens in its cell of a grid on
+    """sara start numbers the windows that have no place (--tile I/N): each opens in its cell of a grid on
     the primary screen, and that becomes its remembered place. A remembered place and --geometry win."""
     import util
     p = QGuiApplication.primaryScreen().availableGeometry()
@@ -260,30 +260,30 @@ def test_a_window_without_a_place_opens_in_its_tile(make, app):
 def test_no_window_waits_for_the_screen_s_vertical_sync(make, monkeypatch):
     """Qt waits for it inside the buffer swap with Python's interpreter lock held, and the decoder's thread
     waits with it (util.SWAP_INTERVAL): the window without --opengl is drawn through OpenGL as well."""
-    import novagl
+    import saragl
     from PySide6.QtGui import QSurfaceFormat
     assert QSurfaceFormat.defaultFormat().swapInterval() == 1          # what Qt would do
     w, _ = make()
     fmt = w.requestedFormat()
     assert fmt.swapInterval() == 0
     assert fmt.alphaBufferSize() == QSurfaceFormat.defaultFormat().alphaBufferSize()   # the default, otherwise
-    for name in dir(novagl):
+    for name in dir(saragl):
         if name.startswith("gl"):
-            monkeypatch.setattr(novagl, name, lambda *a, **k: None)
-    g, _ = make(cls=novagl.NovaGL, key="t_swap_gl", grid=20, border=True, geometry=None, zoom=None)
+            monkeypatch.setattr(saragl, name, lambda *a, **k: None)
+    g, _ = make(cls=saragl.SaraGL, key="t_swap_gl", grid=20, border=True, geometry=None, zoom=None)
     assert g.requestedFormat().swapInterval() == 0
 
 
-def test_the_opengl_window_takes_what_nova_py_passes(make, monkeypatch):
-    """nova.py builds either view with the same keywords. NovaGL listed its own and did not know `tile`:
+def test_the_opengl_window_takes_what_sara_py_passes(make, monkeypatch):
+    """sara.py builds either view with the same keywords. SaraGL listed its own and did not know `tile`:
     every --opengl window died at start with a TypeError (and, at -l CRITICAL, without a line in its log)."""
-    import novagl
+    import saragl
     import util
-    for name in dir(novagl):
+    for name in dir(saragl):
         if name.startswith("gl"):
-            monkeypatch.setattr(novagl, name, lambda *a, **k: None)
+            monkeypatch.setattr(saragl, name, lambda *a, **k: None)
     p = QGuiApplication.primaryScreen().availableGeometry()
-    w, _ = make(cls=novagl.NovaGL, grid=20, border=True, geometry=None, zoom=None, tile="3/4")
+    w, _ = make(cls=saragl.SaraGL, grid=20, border=True, geometry=None, zoom=None, tile="3/4")
     g = w.geometry()
     assert (g.x(), g.y(), g.width(), g.height()) == util.tile_rect(3, 4, (p.x(), p.y(), p.width(), p.height()), 20)
 
@@ -331,7 +331,7 @@ def test_place_kept_while_its_monitor_sleeps_and_restored_when_it_returns(make, 
     w.setGeometry(1100, 100, 320, 180)           # where the window manager put it, overnight
     app.processEvents()
     w._persist_if_changed()
-    w.cleanup(); w.is_running = True             # even a nova stop in between keeps the place
+    w.cleanup(); w.is_running = True             # even a sara stop in between keeps the place
     assert stored(core)[0] == "100,100,320,180"
     monkeypatch.setattr(w, "_screen_rects", lambda: real)                        # it wakes up
     w._on_screens_changed()
@@ -358,7 +358,7 @@ def screens_are(w, monkeypatch, screens, quiet=False):
 
 def test_a_place_goes_with_its_monitor_when_the_monitor_s_corner_moves(make, app, monkeypatch, caplog):
     """A MacBook with a second monitor at its right, and a window 200 px into that monitor.  The lid is
-    closed: the monitor is alone, its corner at 0,0, and macOS leaves the window where it is on it.  Nova
+    closed: the monitor is alone, its corner at 0,0, and macOS leaves the window where it is on it.  Sara
     held the numbers 1712,100, found them "on a screen" and moved the window 1512 px to the right; with the
     lid open again it moved it back.  The place is 200,100 on its monitor, with the lid open or closed."""
     w, core = make("100,100,320,180", None)
@@ -742,12 +742,12 @@ def test_status_text_is_drawn_under_help_and_control_strip(make):
 
 
 def test_opengl_draws_the_osd_layers_in_the_same_order(make, monkeypatch):
-    import novagl
-    from novagl import NovaGL
-    for name in dir(novagl):                     # no GL context here: every GL call is a no-op
+    import saragl
+    from saragl import SaraGL
+    for name in dir(saragl):                     # no GL context here: every GL call is a no-op
         if name.startswith("gl"):
-            monkeypatch.setattr(novagl, name, lambda *a, **k: None)
-    w, core = make("200,100,320,180", None, cls=NovaGL)
+            monkeypatch.setattr(saragl, name, lambda *a, **k: None)
+    w, core = make("200,100,320,180", None, cls=SaraGL)
     layers = osd_layers(w)
     w.shader_program, w.loc = 1, {"mode": 0}
     w.osd_texture_ids = {k: i for i, k in enumerate(layers)}
@@ -799,22 +799,22 @@ class FakePainter:
 
 @pytest.fixture
 def gl_window(make, monkeypatch):
-    """A NovaGL window whose GL calls are no-ops (there is no context here)."""
-    import novagl
-    from novagl import NovaGL
-    for name in dir(novagl):
+    """A SaraGL window whose GL calls are no-ops (there is no context here)."""
+    import saragl
+    from saragl import SaraGL
+    for name in dir(saragl):
         if name.startswith("gl"):
-            monkeypatch.setattr(novagl, name, lambda *a, **k: None)
-    monkeypatch.setattr(novagl, "QPainter", FakePainter)
+            monkeypatch.setattr(saragl, name, lambda *a, **k: None)
+    monkeypatch.setattr(saragl, "QPainter", FakePainter)
     FakePainter.drawn = []
-    w, core = make("200,100,320,180", None, cls=NovaGL)
+    w, core = make("200,100,320,180", None, cls=SaraGL)
     w.shader_program, w.loc = 1, {"mode": 0}
     w.osd_texture_ids = {k: i for i, k in enumerate(("txt", "hlp", "bt", "bg"))}
     return w, core
 
 
 def render_logs(caplog, level):
-    return [r for r in caplog.records if r.levelno == level and "[NovaGL]" in r.getMessage()]
+    return [r for r in caplog.records if r.levelno == level and "[SaraGL]" in r.getMessage()]
 
 
 def test_a_picture_larger_than_the_gpus_textures_is_said_once_in_the_window(gl_window, monkeypatch, caplog):
@@ -919,17 +919,17 @@ class Out:
 
 def test_p_prints_the_password_only_to_a_terminal(make, monkeypatch):
     w, core = make("200,100,320,180", None)
-    log = Out(False)                             # nova start: stdout is logs/ID.log
+    log = Out(False)                             # sara start: stdout is logs/ID.log
     monkeypatch.setattr(sys, "stdout", log)
     key(w, Qt.Key_P)
     assert "s3cret" not in log.text and "10.0.0.1:554/stream_0" in log.text
-    term = Out(True)                             # nova run: a terminal
+    term = Out(True)                             # sara run: a terminal
     monkeypatch.setattr(sys, "stdout", term)
     key(w, Qt.Key_P)
     assert term.text.strip() == core.get_url()
 
 
-# ---------------------------------------------------------------- nova layout apply (control.py -> place)
+# ---------------------------------------------------------------- sara layout apply (control.py -> place)
 
 def test_place_moves_and_zooms_a_running_window(make, app):
     w, core = make("100,100,640,360", "0.25,0.25,0.5,0.5")
@@ -1063,7 +1063,7 @@ def test_offscreen_windows_leave_the_compositor_alone(make, monkeypatch, tmp_pat
     sock = tmp_path / "sway.sock"
     sock.touch()
     monkeypatch.setenv("SWAYSOCK", str(sock))
-    monkeypatch.delenv("NOVA_WM_IPC", raising=False)
+    monkeypatch.delenv("SARA_WM_IPC", raising=False)
     w, _ = make("100,100,640,360")
     assert w.wm is None
 
@@ -1085,7 +1085,7 @@ def test_a_mapped_window_is_placed_through_the_ipc_alone(make, app, monkeypatch)
     key(w, Qt.Key_Right, Qt.ControlModifier)     # grow from the compositor's rect, not Qt's stale one
     key(w, Qt.Key_Right, Qt.ControlModifier, repeat=True)
     assert w.wm.placed[-1] == (130, 100, 680, 360)
-    w.place("150,120,400,225")                   # nova layout apply
+    w.place("150,120,400,225")                   # sara layout apply
     assert w.wm.placed[-1] == (150, 120, 400, 225)
     assert qt == []
     w._persist_if_changed()
@@ -1094,7 +1094,7 @@ def test_a_mapped_window_is_placed_through_the_ipc_alone(make, app, monkeypatch)
 
 def test_hyprland_saying_maximized_does_not_make_the_window_maximized(make, app, monkeypatch):
     """Hyprland reports every native window maximized, floating or not, and maximizes it for real on the
-    unset_maximized that showNormal()/showFullScreen() send. Where Nova places the window the compositor says
+    unset_maximized that showNormal()/showFullScreen() send. Where Sara places the window the compositor says
     whether it is maximized, and fullscreen on and off keep the flag Qt holds, so only (un)set_fullscreen goes out."""
     w, core = make("100,100,640,360", None, grid=20)
     core.connected(1920, 1080)
@@ -1112,7 +1112,7 @@ def test_hyprland_saying_maximized_does_not_make_the_window_maximized(make, app,
     monkeypatch.setattr(w, "setGeometry", lambda *a: None)
     w.wm = FakePlacer()
     assert w._is_normal_state()
-    w.place("150,120,400,225")                     # nova layout apply: no showNormal, the IPC moves it
+    w.place("150,120,400,225")                     # sara layout apply: no showNormal, the IPC moves it
     assert asked == [] and w.wm.placed[-1] == (150, 120, 400, 225)
     w._persist_if_changed()
     assert stored(core)[0] == "150,120,400,225"
@@ -1167,7 +1167,7 @@ def test_the_attach_timer_runs_on_until_the_place_has_settled(make, app):
 
 
 def test_a_compositor_that_never_shows_the_window_is_left_alone(make, app, monkeypatch, caplog):
-    """When the compositor never reports the window (IPC broken, a stale socket), Nova falls back to Qt's own
+    """When the compositor never reports the window (IPC broken, a stale socket), Sara falls back to Qt's own
     geometry and window state for good: Qt's maximized state counts again."""
     w, core = make("100,100,640,360")
     w.wm = FakePlacer(ready=False)

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Render Nova's icon files (icons/*.png) from its three drawings.
+"""Render Sara's icon files (icons/*.png) from its three drawings.
 
     python tools/gen_icon.py            (from the repository root with the venv active)
     python tools/gen_icon.py --check    exit 1 when a PNG is missing or no longer matches its drawing
 
-    icons/nova-small.svg   ->  nova-16.png  nova-24.png
-    icons/nova-medium.svg  ->  nova-32.png  nova-48.png
-    icons/nova.svg         ->  nova-64.png  nova-128.png  nova-256.png  nova-mac.png
+    icons/sara-small.svg   ->  sara-16.png  sara-24.png
+    icons/sara-medium.svg  ->  sara-32.png  sara-48.png
+    icons/sara.svg         ->  sara-64.png  sara-128.png  sara-256.png  sara-mac.png
 
-Fewer pixels need a simpler drawing with heavier lines, hence three. nova-mac.png (512 px) has the
+Fewer pixels need a simpler drawing with heavier lines, hence three. sara-mac.png (512 px) has the
 tile at 824/1024 of the picture, the margin macOS gives its own icons: the Dock shows the picture as
 it is, and a tile to the edge would stand out larger than its neighbours.
 """
@@ -21,8 +21,8 @@ from PySide6.QtGui import QGuiApplication, QImage, QPainter        # noqa: E402
 from PySide6.QtSvg import QSvgRenderer                              # noqa: E402
 
 ICONS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "icons")
-SIZES = {"nova-small.svg": (16, 24), "nova-medium.svg": (32, 48), "nova.svg": (64, 128, 256)}
-MAC, MAC_SIZE, MAC_TILE = "nova-mac.png", 512, 824 / 1024
+SIZES = {"sara-small.svg": (16, 24), "sara-medium.svg": (32, 48), "sara.svg": (64, 128, 256)}
+MAC, MAC_SIZE, MAC_TILE = "sara-mac.png", 512, 824 / 1024
 TOLERANCE = 0.5         # mean difference per channel (0..255) allowed to a renderer on another platform
 
 
@@ -45,8 +45,8 @@ def pictures():
     """(file name, picture) for every icon file."""
     for drawing, sizes in SIZES.items():
         for size in sizes:
-            yield f"nova-{size}.png", render(drawing, size)
-    yield MAC, render("nova.svg", MAC_SIZE, MAC_TILE)
+            yield f"sara-{size}.png", render(drawing, size)
+    yield MAC, render("sara.svg", MAC_SIZE, MAC_TILE)
 
 
 def difference(a, b):

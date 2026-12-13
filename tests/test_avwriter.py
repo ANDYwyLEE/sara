@@ -44,7 +44,7 @@ def test_aac_cap_applies_only_above_the_encoder_limit():
 
 
 def test_network_targets_get_pyav_deadlines_not_protocol_options(monkeypatch):
-    monkeypatch.setenv("NOVA_TIMEOUT", "10000000")
+    monkeypatch.setenv("SARA_TIMEOUT", "10000000")
     assert avwriter._net_timeouts("rtmp://a.rtmp.youtube.com/live2/KEY") == (30.0, 10.0)
     assert avwriter._net_timeouts("srt://host:9000?latency=200000") == (30.0, 10.0)
     assert avwriter._net_timeouts("videos/cam/out.mp4") is None
