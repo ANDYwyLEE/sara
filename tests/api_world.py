@@ -33,9 +33,27 @@ HELD_S = 120.0
 ENV_KEYS = ("TZ", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "LOCALAPPDATA", "APPDATA")
 
 
+GOP_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "world_gop.bin")
+
+
 def _gop_packets():
-    """One closed group of pictures (a key picture and 19 others) of a still scene with a small moving mark,
-    encoded once: [(bytes, key)]."""
+    """The cameras' video: one closed group of pictures (a key picture and 19 others) of a still scene with a small
+    moving mark: [(bytes, key)].  Read from tests/world_gop.bin, where `python tests/api_world.py --gop` wrote
+    what libx264 made of the pictures once (_encode_gop).  Encoded at every run they were other bytes on another
+    kind of processor (an Apple Silicon runner of December 2026: 4406 bytes where a PC made 4089), and the
+    manual's examples carry sizes that are sums of these."""
+    with open(GOP_FILE, "rb") as f:
+        data = f.read()
+    out, i = [], 0
+    while i < len(data):                            # a packet: 1 byte (a key picture or not), 4 of its length, it
+        n = int.from_bytes(data[i + 1:i + 5], "big")
+        out.append((data[i + 5:i + 5 + n], bool(data[i])))
+        i += 5 + n
+    return out
+
+
+def _encode_gop():
+    """What _gop_packets reads, made: the pictures drawn and encoded."""
     import av
     import numpy as np
     buf = io.BytesIO()
@@ -130,15 +148,16 @@ DRIVE_BYTES = 1_900_000_000
 
 
 def _days_recorded(folder):
-    """drive's recordings as the recorder names them, a day each, sparse (their size, no room on the disk)."""
+    """drive's recordings as the recorder names them, a day each, sparse (their size, no room on the disk:
+    tests/sparsefile.py, which is what makes that true on Windows)."""
     from recordings import segment_stem
+    import sparsefile
     os.makedirs(folder, exist_ok=True)
     midnight = NOW - 8 * 3600
     for k in range(DRIVE_DAYS, 0, -1):
         start = midnight - k * 86400
         path = os.path.join(folder, segment_stem(start, start + 86400) + ".mp4")
-        with open(path, "wb") as f:
-            f.truncate(DRIVE_BYTES)
+        sparsefile.make(path, DRIVE_BYTES)
         os.utime(path, (start + 86400, start + 86400))
 
 
@@ -416,3 +435,15 @@ def utc():
     os.environ["TZ"] = "UTC"
     time.tzset()
     return True
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] != ["--gop"]:
+        sys.exit("python tests/api_world.py --gop   writes tests/world_gop.bin, the cameras' video, anew "
+                 "(then: python docs/gen_api.py --examples, for the sizes in the manual's examples)")
+    made = _encode_gop()
+    with open(GOP_FILE, "wb") as out:
+        for data, key in made:
+            out.write(bytes([1 if key else 0]) + len(data).to_bytes(4, "big") + data)
+    print(f"{GOP_FILE}: {len(made)} packets, {sum(len(d) for d, _ in made)} bytes of video")

@@ -17,6 +17,7 @@ import pytest
 import api
 import cams
 import keep
+import sparsefile
 from recordings import segment_stem, recovered_stem, temp_stem
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -154,8 +155,7 @@ def test_the_file_being_written_and_young_files_are_never_deleted(tmp_path):
     young = recording(rec, NOW - 2400, seconds=600)                 # ended 30 min ago
     young_recovered = recording(rec, NOW - 1200, name=recovered_stem(NOW - 600), seconds=600)
     big = os.path.join(rec, segment_stem(NOW - 1500, NOW - 900) + "_1.mp4")
-    with open(big, "wb") as f:
-        f.truncate(3 * 10 ** 9)                                      # alone more than the rule: young, stays
+    sparsefile.make(big, 3 * 10 ** 9)                                # alone more than the rule: young, stays
     os.utime(big, (NOW - 900, NOW - 900))
     got = run(tmp_path, rec, {"gb": 1, "days": 1})
     assert sorted(i.path for i in got.gone) == sorted(old_files)
@@ -352,12 +352,10 @@ def test_gigabytes_go_oldest_first_and_count_the_file_being_written(tmp_path):
     files = days_of(rec, 6, size=0)
     for p in files:
         written = os.path.getmtime(p)
-        with open(p, "r+b") as f:
-            f.truncate(4 * 10 ** 8)                                 # 0.4 GB each (sparse)
+        sparsefile.make(p, 4 * 10 ** 8)                             # 0.4 GB each (sparse)
         os.utime(p, (written, written))
     writing = rec / (temp_stem("gate") + ".mp4")
-    with open(writing, "wb") as f:
-        f.truncate(5 * 10 ** 8)
+    sparsefile.make(writing, 5 * 10 ** 8)
     got = run(tmp_path, rec, {"gb": 1.5}, dry=True)                 # 2.4 + 0.5 GB: 4 of the oldest go
     assert [i.path for i, _ in got.chosen] == files[:4] and all(os.path.exists(p) for p in files)
     got = run(tmp_path, rec, {"gb": 1.5, "days": 5})               # days and gigabytes: whichever deletes more

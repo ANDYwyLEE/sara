@@ -427,6 +427,21 @@ def test_every_example_in_the_manual_is_what_sara_prints(tmp_path):
         time.tzset()
 
 
+def test_the_world_s_video_is_the_file_in_the_repository():
+    """The made-up cameras send tests/world_gop.bin again and again: the same bytes on every machine (encoded at
+    each run they differed between processors, and the examples' sizes with them); it is a group of 20 pictures
+    that begins with a key picture, and a decoder reads all of them."""
+    import io
+    import av
+    import api_world
+    packets = api_world._gop_packets()
+    assert [key for _, key in packets] == [True] + [False] * (api_world.GOP - 1)
+    assert sum(len(data) for data, _ in packets) == 4089, "another video: python docs/gen_api.py --examples"
+    with av.open(io.BytesIO(b"".join(data for data, _ in packets)), format="h264") as c:
+        frames = list(c.decode(video=0))
+    assert len(frames) == api_world.GOP and {(f.width, f.height) for f in frames} == {api_world.SIZE}
+
+
 # ---------------------------------------------------------------- (4) docs/agents.md is current
 
 # Every reader pays every line it reads at every start: the core is read by all of them, a page before a command's
