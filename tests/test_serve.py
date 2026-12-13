@@ -120,6 +120,12 @@ def test_every_command_over_http_answers_what_the_command_line_answers(world):
                     assert "sara look porch" in body[0]["message"] and body[0]["hint"] == "GET /v1/cameras", body
                     assert not world.opened or world.opened[-1] is opened, request      # no connection was made
                     continue
+                if cmd == "look" and cli[0].get("hint") == "sara look porch":
+                    # a moment of a camera that does not run: the command line's hint is a still of now, which HTTP
+                    # does not give; there the hint stays the list of cameras
+                    assert [(r["error"], r["hint"]) for r in body] == [("not_running", "GET /v1/cameras")], body
+                    assert body[0]["message"] == "porch is not running (its owner starts it).", body
+                    continue
                 assert masked(cmd, body) == [as_over_http(cmd, r) for r in cli], request
                 for r in body:
                     assert api.check_reply(cmd, r, searched=" --wait" not in line, http=True) == [], (request, r)

@@ -150,12 +150,19 @@ def test_the_rule_of_when_it_connects(launcher, capsys, monkeypatch):
     ini = f"[cam]\nurl = {_video(folder / 'cam.mp4')}\n"
     assert run(ini, "--json") == 1 and json.loads(capsys.readouterr().out)["error"] == "not_running"
     for words in (("--at", "-10s"), ("--from", "-1m")):
+        # a moment of a camera that does not run and has no recordings: the call that works is a still of now
         assert run(ini, "cam", "--json", *words) == 1
-        assert json.loads(capsys.readouterr().out)["error"] == "not_running", words
+        r = json.loads(capsys.readouterr().out)
+        assert (r["error"], r["hint"]) == ("not_running", "sara look cam"), words
+        assert r["message"] == ("cam is not running and has no recordings: nothing holds its past; a still of now "
+                                "connects to it.")
     replies = []
     monkeypatch.setattr(cams.DOOR, "emit", lambda cmd, reply: replies.append(reply), raising=False)
     assert run(ini, "cam", "--json") == 1
     assert replies[0]["error"] == "not_running" and "`sara look cam` on Sara's computer" in replies[0]["message"]
+    assert run(ini, "cam", "--json", "--at", "-10s") == 1                      # over HTTP: no still of now there
+    assert (replies[1]["error"], replies[1]["hint"]) == ("not_running", "sara cameras")
+    assert replies[1]["message"] == "cam is not running (its owner starts it)."
     monkeypatch.setattr(cams.DOOR, "emit", None)
     assert asked == []
     assert run(ini, "cam", "--json") == 0 and asked == ["cam"]

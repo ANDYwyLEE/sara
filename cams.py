@@ -1417,6 +1417,9 @@ def _not_running(cmd, cid, values, rec=None, http=False):
                                               f"its recordings reach to {summary['to']['time']}.", cid,
                                hint=f"sara {cmd} {cid} {'--at' if cmd == 'look' else '--from'} {_arg(last)}",
                                recorded=summary)
+    if cmd == "look" and not http:                  # a moment asked for: nothing holds it, a still of now can be made
+        return api.failure("not_running", f"{cid} is not running and has no recordings: nothing holds its past; a "
+                                          f"still of now connects to it.", cid, hint=f"sara look {cid}")
     return api.failure("not_running", f"{cid} is not running (its owner starts it).", cid,
                        hint=_hint(cmd, cid, "not_running", values))
 
