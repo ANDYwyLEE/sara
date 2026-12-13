@@ -296,7 +296,9 @@ def test_the_words_of_a_camera_that_cannot_be_reached_or_refuses(monkeypatch):
     s.close()
     t0 = time.monotonic()
     _fails(f"rtsp://admin:{SECRET}@127.0.0.1:{closed}/live", "failed", "cam refuses the connection")
-    assert time.monotonic() - t0 < 2                    # at the refusal: the probe, not a hanging open
+    # at the refusal: the probe, not an open that waits its 5 s.  (Windows says that a port refuses only after it
+    # has tried it for 2 s: measured 2.02 s on a PC with Windows 11, 0.2 s for the whole command on Linux.)
+    assert time.monotonic() - t0 < (4 if os.name == "nt" else 2)
     for status, words in (("401 Unauthorized", ("user name and password", "401")),
                           ("404 Not Found", ("no stream at the path", "404")),
                           ("400 Bad Request", ("refuses the request", "400"))):

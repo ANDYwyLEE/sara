@@ -315,13 +315,14 @@ def _unreachable(cid, reason, target, budget_s):
     if not reason.startswith(f"{host}:{port}"):                 # the name of the host was not found
         why = reason[len(host) + 2:] if reason.startswith(f"{host}: ") else "?"
         return (f"the name of {cid}'s host was not found in {budget_s:.0f} s." if why == "name lookup timed out" else
-                f"the name of {cid}'s host cannot be looked up ({why}).")
+                f"the name of {cid}'s host cannot be looked up ({why.rstrip('.')}).")
     if reason.endswith(" does not answer"):
         return f"{cid} does not answer at its address in {budget_s:.0f} s (switched off, or not on this network?)."
     why = reason.rsplit(": ", 1)[-1]
+    said = why.rstrip(".")                                      # (Windows' texts end with a full stop)
     if why == strerror(errno.ECONNREFUSED):
-        return f"{cid} refuses the connection: nothing takes it at the port of its address ({why})."
-    return f"{cid} cannot be reached at its address ({why})."
+        return f"{cid} refuses the connection: nothing takes it at the port of its address ({said})."
+    return f"{cid} cannot be reached at its address ({said})."
 
 
 def _open_failed(cid, e, src, waited):
