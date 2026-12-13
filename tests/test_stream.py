@@ -541,10 +541,13 @@ def which_t(r, t):
 FAKE_SARA = '''#!{python}
 """`sara` for the manual's program: the real launcher (cams.main) against the made-up cameras of api_world, in a
 process of its own as `sara stream` is.  Its streams end with the reasons the test gives, one per call."""
-import json, os, sys
+import faulthandler, json, os, sys
 sys.path[:0] = [{root!r}, {tests!r}]
-import api_world, cams, relay
 here = os.environ["FAKE_SARA_DIR"]
+# One that is still there after a minute writes where each of its threads stands and ends (stuck() shows it):
+# a stream that does not end leaves its test reading for ever, without a word (GitHub's runners, December 2026).
+faulthandler.dump_traceback_later({hung_s}, exit=True, file=open(os.path.join(here, "stuck"), "a"))
+import api_world, cams, relay
 calls = os.path.join(here, "calls")
 n = len(open(calls).read().splitlines()) if os.path.exists(calls) else 0
 ends = json.loads(os.environ.get("FAKE_SARA_ENDS") or "[]")
@@ -575,9 +578,22 @@ def fake_sara(tmp_path):
     bin_ = tmp_path / "bin"
     bin_.mkdir()
     fake = bin_ / "sara"
-    fake.write_text(FAKE_SARA.format(python=sys.executable, root=root, tests=os.path.join(root, "tests")))
+    fake.write_text(FAKE_SARA.format(python=sys.executable, root=root, tests=os.path.join(root, "tests"),
+                                     hung_s=FAKE_SARA_S))
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     return fake
+
+
+FAKE_SARA_S = 60                # a fake sara's whole life at most, in seconds (its tests take 1 to 3)
+
+
+def stuck(tmp_path):
+    """What a fake sara that did not end wrote before it was ended ("" where none did): for a failure's text."""
+    try:
+        text = (tmp_path / "stuck").read_text()
+    except OSError:
+        return ""
+    return f"\n`sara stream` did not end within {FAKE_SARA_S} s; its threads then:\n{text}" if text.strip() else ""
 
 
 @pytest.mark.parametrize("as_json", [True, False])
@@ -610,7 +626,7 @@ def test_sara_stream_ended_by_its_reader_ends_quietly_with_its_last_line(tmp_pat
         if p.poll() is None:
             p.kill()
     said = (first + rest).splitlines()
-    assert code == 0 and len(said) == 2, first + rest
+    assert code == 0 and len(said) == 2, first + rest + stuck(tmp_path)
     why = cams.CLOSED if how == "close" else f"the reader ended the stream ({how})"
     if as_json:
         last = json.loads(said[1])
@@ -648,7 +664,7 @@ def test_a_second_signal_while_sara_stream_ends_changes_nothing(tmp_path, gap):
         if p.poll() is None:
             p.kill()
     said = (first + rest).splitlines()
-    assert code == 0 and len(said) == 2, first + rest
+    assert code == 0 and len(said) == 2, first + rest + stuck(tmp_path)
     assert json.loads(said[1])["ended"] == "closed" and len(decoded(video)[1]) == 20
 
 
@@ -667,7 +683,13 @@ def test_the_manual_s_program_for_reading_a_stream_runs_as_it_is_written(tmp_pat
     monkeypatch.setenv("FAKE_SARA_ENDS", json.dumps(["fell_behind", "changed", "not_running"]))
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     ns = {"__name__": "__manual__"}
-    exec(compile(code, "the manual's program", "exec"), ns)
+    try:
+        exec(compile(code, "the manual's program", "exec"), ns)
+    except Exception:
+        if stuck(tmp_path):
+            pytest.fail(stuck(tmp_path))
+        raise
+    assert not stuck(tmp_path), stuck(tmp_path)
     calls = [json.loads(x) for x in (tmp_path / "calls").read_text().splitlines()]
     assert [c["exit"] for c in calls] == [0, 0, 1]
     lines = [[json.loads(x) for x in c["said"].splitlines()] for c in calls]
