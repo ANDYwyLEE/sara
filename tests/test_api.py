@@ -184,7 +184,7 @@ ERROR_CASES = {
                "events gate --wait 1"],
     "samples": ["samples nobody", "samples gate --to -1h --from -1m", "samples porch", "samples lane",
                 "samples yard --from 01:00 --to 02:00"],
-    "look": ["look", "look nobody", "look --width 1", "look porch", "look gate --at 01:00", "look door", "look lane",
+    "look": ["look", "look nobody", "look --width 1", "look porch --at -30s", "look gate --at 01:00", "look door", "look lane",
              "look gate --failed"],
     "clip": ["clip nobody --from -1m", "clip gate", "clip porch --from -1m", "clip gate --from 01:00 --to 01:01",
              "clip door --from -1m", "clip lane --from -1m", "clip gate --from -10s --busy",
@@ -204,7 +204,8 @@ SUCCESS_CASES = {
     "cameras": ["cameras", "cameras gate porch"],
     "events": ["events gate yard", "events gate --from 00:00 --kind motion", "events yard --from 07:00", "events gate yard --from -10h"],
     "samples": ["samples gate --from 02:13:00 --to 02:14:00", "samples yard --from -10s"],
-    "look": ["look gate yard", "look gate --at -30s --zoom 0.25,0.25,0.5,0.5", "look gate yard --from -60s --tiles 9"],
+    "look": ["look gate yard", "look gate --at -30s --zoom 0.25,0.25,0.5,0.5", "look gate yard --from -60s --tiles 9",
+             "look porch --zoom 0.25,0.25,0.5,0.5 --width 200"],
     "clip": ["clip gate --from -20s", "clip gate --from -20s --as video --fps 2 --width 320", "clip yard --from -1m --as keys"],
     "stream": ["stream gate > x.mkv", "stream yard --from -30s > x.mkv", "stream gate --from 01:00 > x.mkv"],
     "note": ["note gate --kind fox --by me", "note gate --kind plate --by detector --at -30s --region 0.1,0.2,0.3,0.4 "

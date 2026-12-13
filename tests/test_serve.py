@@ -101,6 +101,7 @@ def test_every_command_over_http_answers_what_the_command_line_answers(world):
                     if request is None:             # several cameras, or none, for a one-camera path
                         continue
                     cli = [json.loads(x) for x in world.run(line + " --json")["stdout"].splitlines()]
+                    opened = world.opened[-1] if world.opened else None
                     method, _, path = request.partition(" ")
                     got = world.get(path, form=b"" if method == "POST" else None)
                 asked += 1
@@ -112,6 +113,12 @@ def test_every_command_over_http_answers_what_the_command_line_answers(world):
                     assert body[0]["hint"].startswith("GET /v1/keep?"), body
                     assert ("dry=1" in body[0]["hint"]) == (not values.get("none")), body   # (a read for --none)
                     assert api.check_reply(cmd, body[0], http=True) == []
+                    continue
+                if cmd == "look" and cli[0].get("source") == "camera":
+                    # a camera that does not run: the command line connects to it, a token gets no connection
+                    assert [r["error"] for r in body] == ["not_running"] and got["status"] == 409, request
+                    assert "sara look porch" in body[0]["message"] and body[0]["hint"] == "GET /v1/cameras", body
+                    assert not world.opened or world.opened[-1] is opened, request      # no connection was made
                     continue
                 assert masked(cmd, body) == [as_over_http(cmd, r) for r in cli], request
                 for r in body:

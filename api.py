@@ -158,7 +158,8 @@ ERRORS = {
     "bad_parameter": (2, 400, "An option or its value is not one this command takes: the message says which (for an "
                               "option it does not know, the ones it takes) and `hint` names the command's page."),
     "not_running": (1, 409, "The camera is not running (or runs a Sara that predates this command); only its "
-                            "owner starts it."),
+                            "owner starts it. (`sara look ID`, a still of now, connects to such a camera instead; "
+                            "over HTTP it answers this.)"),
     "not_held": (1, 404, "Neither the camera's memory nor its recordings hold that time; `held` and `recorded` say "
                          "what they hold, `hint` asks for the nearest moment one of them has."),
     "not_recorded": (1, 404, "What was asked for is written to disk only with the camera's `--events` option, and "
@@ -169,8 +170,10 @@ ERRORS = {
     "busy": (1, 429, "The camera is making a clip (one at a time per camera), gives 4 streams already, or took 10 "
                      f"notes in the last second; or over HTTP the server answers {HTTP_AT_ONCE} requests already (a "
                      "held `wait` or `follow` counts). Ask again soon."),
-    "timeout": (1, 504, "The camera did not answer in time (or `--wait` ended without a new record)."),
-    "failed": (1, 500, "Something went wrong inside Sara; the message says what, the camera's log says more."),
+    "timeout": (1, 504, "The camera did not answer in time, or a camera `look` connected to sent no key picture in "
+                        "time (or `--wait` ended without a new record)."),
+    "failed": (1, 500, "Something went wrong inside Sara, or a camera `look` connects to cannot be reached or "
+                       "refuses; the message says what, the camera's log says more."),
     "unauthorized": (2, 401, "Over HTTP: the request has no header `Authorization: Bearer TOKEN` with the server's "
                              "token."),
     "not_found": (2, 404, "The manual has no such page (the message lists its pages); over HTTP also: no such "
@@ -401,7 +404,8 @@ STORED_FIELDS = [F("from", "moment", "The oldest moment the files hold (a record
                                     "midnight)."),
                  F("to", "moment", "When the newest of them was last written to."),
                  F("bytes", "integer", "Their size."), F("files", "integer", "How many files.")]
-SOURCE = F("source", "string", "memory or files (the recordings): where the pictures came from.")
+SOURCE = F("source", "string", "memory, files (the recordings), or camera (`look`: a connection made for this "
+                               "still, the camera does not run): where the pictures came from.")
 OBJECTS = {"moment": MOMENT, "held": HELD_FIELDS, "recorded": RECORDED_FIELDS, "event": EVENT, "sample": SAMPLE,
            "stored": STORED_FIELDS}
 
@@ -521,8 +525,9 @@ COMMANDS = {
                      ("yard --from 07:19:39 --to 07:19:42", "For a person: the yard's sound event, from memory.")],
     },
     "look": {
-        "summary": "Pictures as JPEG: a still of now or of a moment memory or the recordings hold, a sheet of "
-                   "several moments, or a region in the camera's own pixels.",
+        "summary": "Pictures as JPEG (snapshots): a still of now or of a moment memory or the recordings hold, a "
+                   "sheet of several moments, or a region in the camera's own pixels; a camera that does not run is "
+                   "connected to for a still of now.",
         "http": ("GET", "/cameras/{camera}/look"),
         "params": [
             ID_MANY.but(meaning="Camera ids; without one, every running camera."),
@@ -562,7 +567,7 @@ COMMANDS = {
             "Without `--recent` a camera holds only the pictures since its last key picture: a still of now and "
             "nothing before. `held` and `recorded` in `sara cameras` say how far back each camera reaches.",
             "A moment memory holds comes from memory; one before it from the recordings (`source`: files), also "
-            "while the camera does not run (then `--at` or `--from` is needed: there is no still of now). A sheet "
+            "while the camera does not run (with `--at` or `--from`). A sheet "
             "may cross files; a moment where nothing was recorded is left out, with a note. A recording's newest "
             "seconds are in memory alone while the camera records (it then holds 10 s at least): there is no gap "
             "between the two.",
@@ -575,10 +580,18 @@ COMMANDS = {
             "s) are key pictures, one decoded picture each: a sheet over ten minutes costs what one over ten seconds "
             "costs; closer stills decode every picture between them (`decoded`). Moments that show the same picture "
             "make one still. The time in each still's corner has tenths where the stills are less than 2 s apart.",
+            "A still of now of a camera that is named, is in cameras.ini and does not run: the command connects to "
+            "the camera itself (its address and the input side of its `--ffmpeg`, from cameras.ini), reads to its "
+            "first key picture, makes the still of it and disconnects (`source`: camera, and a note says so); no "
+            "camera is started and nothing stays behind. It takes as long as the camera takes to send its next key "
+            "picture: 0.3 to 2 s for one every 2 s, as long as the interval is for a longer one (`ms`). Two askers "
+            "make two connections. Without ids `look` asks the running cameras alone. Over HTTP such a camera "
+            "answers `not_running`: a token gives what running cameras hold, not a connection to a camera its "
+            "owner keeps off.",
         ],
         "examples": [("gate --json", "A still of now."),
                      ("gate --from -60s --tiles 4 --width 640 --json", "A sheet of the last minute."),
-                     ("porch --json", "A camera that does not run.")],
+                     ("porch --json", "A camera that does not run: connected to for this still.")],
     },
     "clip": {
         "summary": "Video as MP4: a stretch of memory or of the recordings as it is, or made small to be read.",
@@ -1644,6 +1657,8 @@ HTTP_EXAMPLES = [
     ("/v1/cameras/gate/stream?from=-10s", "The stream: the video itself (here the camera was stopped after ten "
                                           "seconds of it); its first line came in the header `X-Sara-Reply`.",
      "-o gate.mkv"),
+    ("/v1/cameras/porch/look", "A camera that does not run: over HTTP no still (the command line connects to it "
+                               "for one).", ""),
     ("/v1/cameras", "Without the token.", "no token"),
 ]
 
@@ -1843,7 +1858,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                      '"2026-12-12 07:59:58.0"}], "columns": 2, '
                                                                      '"source_width": 640, "source_height": 360, '
                                                                      '"region": "0,0,1,1", "age_seconds": 2.0, '
-                                                                     '"decoded": 4, "ms": 9, "notes": []}\n',
+                                                                     '"decoded": 4, "ms": 8, "notes": []}\n',
                                                            'type': 'application/x-ndjson'},
  'GET /v1/cameras/gate/samples?from=02:13:20&to=02:13:21': {'status': 200,
                                                             'stdout': '{"ok": true, "camera": "gate", "from": '
@@ -1864,6 +1879,12 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                       '[]}\n',
                                                             'type': 'application/x-ndjson'},
  'GET /v1/cameras/gate/stream?from=-10s': {'status': 200, 'stdout': '', 'type': 'video/x-matroska'},
+ 'GET /v1/cameras/porch/look': {'status': 409,
+                                'stdout': '{"ok": false, "camera": "porch", "error": "not_running", "message": '
+                                          '"porch is not running (its owner starts it): over HTTP a still comes '
+                                          "from a running camera only (`sara look porch` on Sara's computer "
+                                          'connects to the camera for one).", "hint": "GET /v1/cameras"}\n',
+                                'type': 'application/x-ndjson'},
  'GET /v1/cameras/yard/clip?from=02:13:20&to=02:13:26': {'status': 404,
                                                          'stdout': '{"ok": false, "camera": "yard", "error": '
                                                                    '"not_held", "message": "nothing in memory from '
@@ -2028,7 +2049,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                   '1797062398.04, "time": "2026-12-12 '
                                                                   '07:59:58.0"}], "columns": 2, "source_width": '
                                                                   '640, "source_height": 360, "region": "0,0,1,1", '
-                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 9, '
+                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 8, '
                                                                   '"notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -2036,10 +2057,14 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                 '"bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, '
                                 '"time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, '
                                 '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, '
-                                '"ms": 10, "notes": []}\n'},
- 'look porch --json': {'exit': 1,
-                       'stdout': '{"ok": false, "camera": "porch", "error": "not_running", "message": "porch is '
-                                 'not running (its owner starts it).", "hint": "sara cameras"}\n'},
+                                '"ms": 11, "notes": []}\n'},
+ 'look porch --json': {'exit': 0,
+                       'stdout': '{"ok": true, "camera": "porch", "path": '
+                                 '"/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", '
+                                 '"bytes": 5343, "width": 640, "height": 360, "stills": [{"t": 1797062400.0, '
+                                 '"time": "2026-12-12 08:00:00.0"}], "columns": 1, "source_width": 640, '
+                                 '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.0, "decoded": 1, '
+                                 '"ms": 37, "notes": ["porch is not running: connected for this still"]}\n'},
  'note gate --kind animal --by assistant --from 1797041600.04 --to 1797041605.94 --region 0.06,0.64,0.8,0.17 --text "fox, going to the back yard"': {'exit': 0,
                                                                                                                                                      'stdout': 'written: '
                                                                                                                                                                'gate  '

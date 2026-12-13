@@ -1399,9 +1399,15 @@ def _from_camera(cmd, cid, reply, values, waited):
     return api.failure(code, message, cid, hint=_hint(cmd, cid, code, values, reply.get("held")), **facts)
 
 
-def _not_running(cmd, cid, values, rec=None):
-    """A camera that does not run; one with recordings is told how to ask them (a still of now is memory's)."""
+def _not_running(cmd, cid, values, rec=None, http=False):
+    """A camera that does not run; one with recordings is told how to ask them.  (A still of now is the
+    command line's, which connects to the camera for it: _from_source.  Over HTTP (`http`) there is none.)"""
     import api
+    if cmd == "look" and values.get("at") is None and values.get("from") is None and http:
+        return api.failure("not_running", f"{cid} is not running (its owner starts it): over HTTP a still comes from "
+                                          f"a running camera only (`sara look {cid}` on Sara's computer connects to "
+                                          f"the camera for one).", cid,
+                           hint=_hint(cmd, cid, "not_running", values))
     if rec:
         import recordings
         summary = recordings.summary(recordings.index(rec))
@@ -1413,6 +1419,40 @@ def _not_running(cmd, cid, values, rec=None):
                                recorded=summary)
     return api.failure("not_running", f"{cid} is not running (its owner starts it).", cid,
                        hint=_hint(cmd, cid, "not_running", values))
+
+
+def _over_http():
+    """Is this command answering a request of sara serve (serve.py sets DOOR.emit for it, on the thread that runs
+    the command: ask there, not on a thread of the command's own)?"""
+    return getattr(DOOR, "emit", None) is not None
+
+
+def _from_source(cid, cam, defaults, env, values, path):
+    """`sara look ID` of a camera that does not run, a still of now: this process connects to the camera's source
+    itself, reads to its first key picture, makes the still and disconnects (camsource.still).  The camera's
+    source and the input side of its --ffmpeg come from cameras.ini, SARA_TIMEOUT also from its [env]; none of
+    its recording, streaming, events, window or decoder options are used.  Only here are PyAV and numpy
+    imported."""
+    import api
+    import camsource
+    from recent import LookError
+    from util import short_err
+    try:
+        url, ffmpeg = camsource.source_of(camera_args(cam, defaults))
+        data, info, _ = camsource.still(cid, url, ffmpeg, zoom=_zoom(values.get("zoom")), width=values.get("width"),
+                                        limit=LOOK_ANSWER_S, environ={**os.environ, **env})
+        write_file(path, data)
+    except LookError as e:
+        return api.failure(e.code, camsource.without_address(str(e)), cid)
+    except ValueError as e:                             # (its options in cameras.ini)
+        return api.failure("failed", f"{cid}'s options in cameras.ini cannot be read: "
+                                     f"{camsource.without_address(str(e))}.", cid,
+                           hint="sara list")
+    except OSError as e:
+        return api.failure("bad_parameter", f"cannot write {path}: {e.strerror or e}.", cid)
+    except Exception as e:
+        return api.failure("failed", f"{type(e).__name__}: {camsource.without_address(short_err(e))}", cid)
+    return {"ok": True, "camera": cid, "source": "camera", "path": path, "bytes": len(data), **info}
 
 
 def recordings_folder(cam, defaults, st=None):
@@ -1712,6 +1752,7 @@ def cmd_look(values, defaults, env, cams, as_json):
             _put("look", bad, as_json)
             return 2
     req, name = look_request(values), _name_now()
+    http = _over_http()                 # (DOOR is the thread's: asked here, not in ask's threads)
 
     def ask(cid):
         path = os.path.abspath(values.get("o") or os.path.join(folder, f"{cid}-{name}.jpg"))
@@ -1723,8 +1764,12 @@ def cmd_look(values, defaults, env, cams, as_json):
             if r["ok"] or r["error"] != "not_held" or not rec:
                 replies[cid] = dict(r, source="memory") if r["ok"] else r
                 return
-        replies[cid] = (_from_files("look", cid, rec, values, path, st) if rec and asked else
-                        _not_running("look", cid, values, rec))
+        if rec and asked:
+            replies[cid] = _from_files("look", cid, rec, values, path, st)
+        elif cid not in targets and values["camera"] and not asked and not http:
+            replies[cid] = _from_source(cid, by_id[cid], defaults, env, values, path)
+        else:
+            replies[cid] = _not_running("look", cid, values, rec, http)
 
     threads = [threading.Thread(target=ask, args=(cid,), daemon=True) for cid in ids]
     for th in threads:

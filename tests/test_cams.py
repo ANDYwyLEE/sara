@@ -462,12 +462,26 @@ def test_look_asks_every_running_camera_or_the_ones_named(tmp_path, monkeypatch,
     assert look("a", "--dir", str(tmp_path / "there")) == 0 and len(os.listdir(tmp_path / "there")) == 1
     capsys.readouterr()
 
-    for words, code, exit_ in ((("gone",), "not_running", 1), (("never",), "not_running", 1),
+    # a named camera that does not run, a still of now: the launcher connects to it itself (camsource.still; here
+    # a camera that refuses), one asked for a moment gets what it got before
+    import camsource
+    from recent import LookError
+    connected = []
+
+    def still(cid, url, ffmpeg="", **kw):
+        connected.append((cid, url))
+        raise LookError(f"{cid} refuses the connection", "failed")
+
+    monkeypatch.setattr(camsource, "still", still)
+    for words, code, exit_ in ((("gone",), "failed", 1), (("never",), "failed", 1),
+                               (("gone", "--at", "-1m"), "not_running", 1), (("never", "--from", "-1m"), "not_running", 1),
                                (("nobody",), "unknown_camera", 2), (("a", "b", "-o", "x.jpg"), "bad_parameter", 2)):
         assert look(*words, "--json") == exit_
         assert json.loads(capsys.readouterr().out)["error"] == code, words
+    assert connected == [("gone", "rtsp://x/1"), ("never", "rtsp://x/1")]
     monkeypatch.setattr(cams, "alive", lambda pid: False)
     assert look() == 1 and "no camera is running" in capsys.readouterr().out
+    assert len(connected) == 2                              # without ids: the running cameras alone, none here
 
 
 def test_a_camera_of_an_older_sara_is_told_to_be_restarted(tmp_path, monkeypatch, capsys):

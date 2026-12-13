@@ -15,7 +15,7 @@ document, `sara api --json` the table they are made from.
 - `sara cameras [ID ...] [--json]`: What cameras there are: whether each runs, its picture, what its memory and its event files hold.
 - `sara events [ID ...] [--from WHEN] [--to WHEN] [--kind KIND,...] [--wait S] [--limit LIMIT] [--follow] [--json]`: What happened: motion, sound and the connection, with their times.
 - `sara samples ID [--from WHEN] [--to WHEN] [--json]`: The raw numbers of every second: pictures, their bytes, the sound level.
-- `sara look [ID ...] [--at WHEN] [--from WHEN] [--to WHEN] [--tiles TILES] [--zoom rx,ry,rw,rh] [--width WIDTH] [-o FILE] [--dir DIR] [--json]`: Pictures as JPEG: a still of now or of a moment memory or the recordings hold, a sheet of several moments, or a region in the camera's own pixels.
+- `sara look [ID ...] [--at WHEN] [--from WHEN] [--to WHEN] [--tiles TILES] [--zoom rx,ry,rw,rh] [--width WIDTH] [-o FILE] [--dir DIR] [--json]`: Pictures as JPEG (snapshots): a still of now or of a moment memory or the recordings hold, a sheet of several moments, or a region in the camera's own pixels; a camera that does not run is connected to for a still of now.
 - `sara clip ID --from WHEN [--to WHEN] [--as copy|keys|video] [--width WIDTH] [--fps FPS] [--speed SPEED] [-o FILE] [--dir DIR] [--json]`: Video as MP4: a stretch of memory or of the recordings as it is, or made small to be read.
 - `sara stream ID [--from WHEN] [--json]`: The camera's video live, its packets as they came, as a Matroska stream on standard output: for a program with its own decoder that watches every picture.
 - `sara note ID --kind KIND --by BY [--at WHEN] [--from WHEN] [--to WHEN] [--region rx,ry,rw,rh] [--text TEXT] [--data JSON] [--json]`: Writes a finding into a camera's event record: a plate a detector read, what an agent saw.
@@ -53,7 +53,7 @@ Fields of several replies (a page names them):
 | `notes` | list of string | What was done in place of what was asked for, and why; usually empty. |
 | `path` | string | The file written, an absolute path on this computer (not over HTTP: `url` there). |
 | `url` | string | Over HTTP: the path on the server to GET, with the same token, for the file itself. |
-| `source` | string | memory or files (the recordings): where the pictures came from. |
+| `source` | string | memory, files (the recordings), or camera (`look`: a connection made for this still, the camera does not run): where the pictures came from. |
 | `source_width` | integer | The camera's picture: its width. |
 | `source_height` | integer | The camera's picture: its height. |
 | `decoded` | integer | Pictures decoded to make it (the cost; 0 for a copy). |
@@ -73,13 +73,13 @@ A reply that has nothing has `ok: false` and:
 |---|---|---|---|
 | `unknown_camera` | 2 | 404 | No camera has this id in cameras.ini; the message lists the ids there are. |
 | `bad_parameter` | 2 | 400 | An option or its value is not one this command takes: the message says which (for an option it does not know, the ones it takes) and `hint` names the command's page. |
-| `not_running` | 1 | 409 | The camera is not running (or runs a Sara that predates this command); only its owner starts it. |
+| `not_running` | 1 | 409 | The camera is not running (or runs a Sara that predates this command); only its owner starts it. (`sara look ID`, a still of now, connects to such a camera instead; over HTTP it answers this.) |
 | `not_held` | 1 | 404 | Neither the camera's memory nor its recordings hold that time; `held` and `recorded` say what they hold, `hint` asks for the nearest moment one of them has. |
 | `not_recorded` | 1 | 404 | What was asked for is written to disk only with the camera's `--events` option, and this camera does not write it (or not for that time); a note goes into those files, so it needs that option too. |
 | `no_pictures` | 1 | 409 | The camera has no picture that can be made into one yet: none has come, no key picture yet, or its video cannot be decoded here; the message says which. |
 | `busy` | 1 | 429 | The camera is making a clip (one at a time per camera), gives 4 streams already, or took 10 notes in the last second; or over HTTP the server answers 32 requests already (a held `wait` or `follow` counts). Ask again soon. |
-| `timeout` | 1 | 504 | The camera did not answer in time (or `--wait` ended without a new record). |
-| `failed` | 1 | 500 | Something went wrong inside Sara; the message says what, the camera's log says more. |
+| `timeout` | 1 | 504 | The camera did not answer in time, or a camera `look` connected to sent no key picture in time (or `--wait` ended without a new record). |
+| `failed` | 1 | 500 | Something went wrong inside Sara, or a camera `look` connects to cannot be reached or refuses; the message says what, the camera's log says more. |
 | `unauthorized` |  | 401 | Over HTTP: the request has no header `Authorization: Bearer TOKEN` with the server's token. |
 | `not_found` | 2 | 404 | The manual has no such page (the message lists its pages); over HTTP also: no such path, or a file the server no longer keeps. |
 | `forbidden` |  | 403 | Over HTTP: the server takes no notes (its owner allows them by starting it with `sara serve --notes`), or the request would set a `keep` rule, which is set on the computer itself. |
@@ -348,7 +348,7 @@ time        pictures  key bytes  other bytes  largest    dBFS  cells
 sara look [ID ...] [--at WHEN] [--from WHEN] [--to WHEN] [--tiles TILES] [--zoom rx,ry,rw,rh] [--width WIDTH] [-o FILE] [--dir DIR] [--json]
 ```
 
-Pictures as JPEG: a still of now or of a moment memory or the recordings hold, a sheet of several moments, or a region in the camera's own pixels.
+Pictures as JPEG (snapshots): a still of now or of a moment memory or the recordings hold, a sheet of several moments, or a region in the camera's own pixels; a camera that does not run is connected to for a still of now.
 
 | option | values | default | meaning |
 |---|---|---|---|
@@ -379,30 +379,30 @@ Pictures as JPEG: a still of now or of a moment memory or the recordings hold, a
 **Errors:** `unknown_camera`, `bad_parameter`, `not_running`, `not_held`, `no_pictures`, `timeout`, `failed`.
 
 - Without `--recent` a camera holds only the pictures since its last key picture: a still of now and nothing before. `held` and `recorded` in `sara cameras` say how far back each camera reaches.
-- A moment memory holds comes from memory; one before it from the recordings (`source`: files), also while the camera does not run (then `--at` or `--from` is needed: there is no still of now). A sheet may cross files; a moment where nothing was recorded is left out, with a note. A recording's newest seconds are in memory alone while the camera records (it then holds 10 s at least): there is no gap between the two.
+- A moment memory holds comes from memory; one before it from the recordings (`source`: files), also while the camera does not run (with `--at` or `--from`). A sheet may cross files; a moment where nothing was recorded is left out, with a note. A recording's newest seconds are in memory alone while the camera records (it then holds 10 s at least): there is no gap between the two.
 - `--at`, and each still of a sheet, gives the camera's picture of that moment: the last one that had arrived by then. From the recordings to within one picture (a recording of a Sara before 2026-12: about a second, and a note says so).
 - A sheet spreads its stills evenly over the stretch; `--width` is the whole sheet's, rounded down to whole stills (a sheet of 6 at 1280 has stills about 420 wide). Stills at least two key picture intervals apart (camera's own, often 2 to 4 s) are key pictures, one decoded picture each: a sheet over ten minutes costs what one over ten seconds costs; closer stills decode every picture between them (`decoded`). Moments that show the same picture make one still. The time in each still's corner has tenths where the stills are less than 2 s apart.
+- A still of now of a camera that is named, is in cameras.ini and does not run: the command connects to the camera itself (its address and the input side of its `--ffmpeg`, from cameras.ini), reads to its first key picture, makes the still of it and disconnects (`source`: camera, and a note says so); no camera is started and nothing stays behind. It takes as long as the camera takes to send its next key picture: 0.3 to 2 s for one every 2 s, as long as the interval is for a longer one (`ms`). Two askers make two connections. Without ids `look` asks the running cameras alone. Over HTTP such a camera answers `not_running`: a token gives what running cameras hold, not a connection to a camera its owner keeps off.
 
 A still of now.
 
 ```
 $ sara look gate --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 10, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 11, "notes": []}
 ```
 
 A sheet of the last minute.
 
 ```
 $ sara look gate --from -60s --tiles 4 --width 640 --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 9, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 8, "notes": []}
 ```
 
-A camera that does not run.
+A camera that does not run: connected to for this still.
 
 ```
 $ sara look porch --json
-{"ok": false, "camera": "porch", "error": "not_running", "message": "porch is not running (its owner starts it).", "hint": "sara cameras"}
-(exit 1)
+{"ok": true, "camera": "porch", "path": "/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", "bytes": 5343, "width": 640, "height": 360, "stills": [{"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.0, "decoded": 1, "ms": 37, "notes": ["porch is not running: connected for this still"]}
 ```
 
 ## sara clip
@@ -715,7 +715,7 @@ A sheet of the last minute: its `url` is the JPEG.
 
 ```
 $ curl -s -H "Authorization: Bearer $TOKEN" "$SARA/v1/cameras/gate/look?from=-60s&tiles=4&width=640"
-{"ok": true, "camera": "gate", "url": "/v1/files/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 9, "notes": []}
+{"ok": true, "camera": "gate", "url": "/v1/files/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 8, "notes": []}
 ```
 
 The JPEG itself, with the same token.
@@ -766,6 +766,14 @@ The stream: the video itself (here the camera was stopped after ten seconds of i
 ```
 $ curl -s -H "Authorization: Bearer $TOKEN" -o gate.mkv "$SARA/v1/cameras/gate/stream?from=-10s"
 (HTTP 200, video/x-matroska, into gate.mkv)
+```
+
+A camera that does not run: over HTTP no still (the command line connects to it for one).
+
+```
+$ curl -s -H "Authorization: Bearer $TOKEN" "$SARA/v1/cameras/porch/look"
+{"ok": false, "camera": "porch", "error": "not_running", "message": "porch is not running (its owner starts it): over HTTP a still comes from a running camera only (`sara look porch` on Sara's computer connects to the camera for one).", "hint": "GET /v1/cameras"}
+(HTTP 409)
 ```
 
 Without the token.

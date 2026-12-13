@@ -7,7 +7,8 @@ Three cameras on a clock that stands at 2026-12-12 08:00:00 UTC:
          made by the real recorder (recorder.AVRecorder), at the world's times; at 07:30 an assistant left a note
          on the night's motion (activity.write_note, as `sara note` writes it)
   yard   runs, keeps 2 min in memory, writes nothing to disk (its events come from its memory: a sound at 07:19:40)
-  porch  is configured and does not run
+  porch  is configured and does not run: `sara look porch` connects to it, and its source sends the cameras' video
+         (a stand-in for the connection: camsource.open_input reads the GOP below, camsource.probe finds the host)
   drive  does not run and has recorded a file a day (1.9 GB each, sparse) from 2026-06-15 to 2026-12-11: what
          `sara keep` is shown with
 and, with `extra=True`, two more for the errors: `door` runs and has had no picture yet, `lane` runs and does not
@@ -283,6 +284,15 @@ class World:
             s.started = NOW - 7200      # up for two hours (of the world's clock: the real one passed NOW on its day)
         self.pids = {cid: {"pid": 1000 + i, "control": cid} for i, cid in enumerate(list(cores) + ["lane"] * extra)}
         self.stop_streams = True        # a stream ends once it has sent what memory holds (control_stream)
+        self.opened = []                # (source, format, options) of each connection the launcher made itself
+
+    # ------------------------------------------------------------------ a camera that does not run, connected to
+    def open_input(self, file, fmt, options, timeout):
+        """The camera's source as `sara look` of a camera that does not run opens it (camsource.open_input): the
+        cameras' video, as an RTSP camera's session would give it."""
+        import av
+        self.opened.append((file, fmt, dict(options)))
+        return av.open(io.BytesIO(b"".join(p for p, _ in _gop_packets())), format="h264")
 
     # ------------------------------------------------------------------ the launcher's side
     def control_stream(self, address, request, timeout=15.0):
@@ -343,6 +353,9 @@ class World:
                  *(os.environ.get(k) for k in ENV_KEYS))
         saved_stream, saved_wait, saved_cache = cams.control_stream, relay.WAIT_KEY_S, cams.cache_dir
         saved_runtime = cams.runtime_dir
+        import camsource
+        saved_source = camsource.open_input, camsource.probe
+        camsource.open_input, camsource.probe = self.open_input, lambda file, budget: (None, None)
         # (the clips' folder as on Linux everywhere: a Mac's is ~/Library/Caches/sara whatever XDG says, the user's own;
         # the stills' folder too: on Windows it is %TEMP%\\sara-USER whatever XDG_RUNTIME_DIR says, the user's own)
         cams.cache_dir = lambda: os.path.join(self.cache, "sara")
@@ -360,6 +373,7 @@ class World:
             cams.read_pids, cams.alive, cams.control, time.time = saved[:4]
             cams.control_stream, relay.WAIT_KEY_S, cams.cache_dir = saved_stream, saved_wait, saved_cache
             cams.runtime_dir = saved_runtime
+            camsource.open_input, camsource.probe = saved_source
             for k, v in zip(ENV_KEYS, saved[4:]):
                 if k != "TZ":
                     if v is None:
