@@ -492,7 +492,7 @@ The camera's video live, its packets as they came, as a Matroska stream on stand
 
 - Whatever FFmpeg opens can read it (`sara stream gate | ffplay -`, PyAV, OpenCV): a program opens it in place of the camera's address and keeps its code, and the camera keeps one connection, Sara's. One video track, nothing decoded or encoded: as many bits a second as the camera sends. "Reading a stream" below has a program.
 - **Times**: a timestamp is milliseconds from the start (time base 1/1000). A picture's moment, when its packet came to Sara, is t = START_T + its timestamp: the moment `look --at t` shows. START_T is `start.t`, written in the stream as the Matroska tag `START_T` (seconds since 1970) and as its date (`creation_time`), both in whole milliseconds. A hole in the camera's stream (it reconnected) is a hole in the timestamps.
-- **Ends**: across a reconnect of the camera the stream waits and goes on with the camera's next key picture when its video is the same, and ends with `changed` when it is not (a stream asked for during the reconnect waits for the new video's first key picture, up to 10 s, then `no_pictures`). A reader more than 10 s behind the camera (beyond where it asked to begin) ends with `fell_behind`: the camera never waits for a reader (one that then takes nothing for 30 s more is cut off, also `fell_behind`); opened again `--from` its last picture's moment, it begins with the key picture before that moment, so the pictures up to it come again (skip those). `stopped`: the camera was stopped. `closed`: the reader ended it, and `sara stream` ends quietly after a whole picture: SIGINT or SIGTERM (a SIGINT its caller ignores, as a script's background job does, stays ignored; a second signal changes nothing, as when Ctrl-C reaches a reader and its `sara stream` at once and the reader sends SIGTERM too), or the reader closed its end of the pipe. On Windows Ctrl-C and Ctrl-Break do what SIGINT does (a program sends `CTRL_BREAK_EVENT` to a `sara stream` it started with `CREATE_NEW_PROCESS_GROUP`); its SIGTERM ends a process unseen, with no last line. Every end has its last line on standard error and exit 0 (`timeout -s INT 10 sara stream ...` reads ten seconds; its exit 124 is timeout's own); nothing else is written there, and the Matroska stream ends after a whole picture (a reader sees a clean end). Only a camera's process that is killed mid-stream leaves no reason of its own: then the last line says `stopped`. A `--from` before what memory holds is no error: it begins where memory begins, with a note.
+- **Ends**: across a reconnect of the camera the stream waits and goes on with the camera's next key picture when its video is the same, and ends with `changed` when it is not (a stream asked for during the reconnect waits for the new video's first key picture, up to 10 s, then `no_pictures`). A reader more than 10 s behind the camera (beyond where it asked to begin) ends with `fell_behind`: the camera never waits for a reader (one that then takes nothing for 30 s more is cut off, also `fell_behind`); opened again `--from` its last picture's moment, it begins with the key picture before that moment, so the pictures up to it come again (skip those). `stopped`: the camera was stopped. `closed`: the reader ended it, and `sara stream` ends quietly after a whole picture: SIGINT or SIGTERM (a SIGINT its caller ignores, as a script's background job does, stays ignored; a second signal changes nothing, as when Ctrl-C reaches a reader and its `sara stream` at once and the reader sends SIGTERM too), or the reader closed its end of the pipe. On Windows a program closes its end (Windows' SIGTERM ends a process unseen, with no last line); Ctrl-C and Ctrl-Break in its console do what SIGINT does. Every end has its last line on standard error and exit 0 (`timeout -s INT 10 sara stream ...` reads ten seconds; its exit 124 is timeout's own); nothing else is written there, and the Matroska stream ends after a whole picture (a reader sees a clean end). Only a camera's process that is killed mid-stream leaves no reason of its own: then the last line says `stopped`. A `--from` before what memory holds is no error: it begins where memory begins, with a note.
 - On the camera's own computer it adds about 1 ms between a packet's arrival and the reader, through a pipe and over HTTP alike; a reader costs the camera's process 0.25 % of a core at 1080p and 10 pictures a second, 0.6 % at 2160p and 25.
 
 The last ten seconds and then live, into a file; the lines are standard error. Here the camera was stopped after them.
@@ -509,7 +509,7 @@ A program reads `sara stream` as it would read a camera, here with PyAV. The vid
 lines are standard error**: the first says where it begins (or, alone, why there is none), the last why it ended:
 
 ```python
-import json, shutil, subprocess, time, av
+import json, shutil, subprocess, time, types, av
 
 def watch(camera, since=None):                      # -> (why it ended, the moment of the last picture read)
     sara = shutil.which("sara")                     # (Windows: sara.bat, which Popen finds by its whole name)
@@ -518,7 +518,8 @@ def watch(camera, since=None):                      # -> (why it ended, the mome
     first = json.loads(p.stderr.readline())         # the first line, from standard error
     why, last = first.get("error"), since           # (no stream: this line alone, nothing on standard output)
     if first["ok"]:
-        with av.open(p.stdout, format="matroska") as c:
+        video = types.SimpleNamespace(read=p.stdout.read)   # read alone: Windows' pipes say they can seek
+        with av.open(video, format="matroska") as c:
             v = c.streams.video[0]
             for frame in c.decode(v):
                 t = first["start"]["t"] + float(frame.pts * v.time_base)  # when it came: a WHEN
@@ -542,7 +543,7 @@ while True:
 ```
 
 `bufsize=0`: a buffered pipe hands FFmpeg 32 kB at a time, 0.3 s late. Read on (a reader 10 s behind is dropped);
-end it with SIGTERM or SIGINT (on Windows Ctrl-Break) or by closing its standard output (last line `closed`, exit 0). Over HTTP, the lines
+end it with SIGTERM or SIGINT or by closing its standard output (on Windows by closing it; last line `closed`, exit 0). Over HTTP, the lines
 are the header `X-Sara-Reply` and the trailer `X-Sara-End`, and PyAV opens the stream itself:
 `av.open(f"{SARA}/v1/cameras/gate/stream", options={"headers": f"Authorization: Bearer {TOKEN}\r\n"})`.
 

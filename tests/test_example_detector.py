@@ -56,12 +56,11 @@ sys.exit(code)
 
 @pytest.fixture
 def sara(tmp_path):
-    if os.name == "nt":
-        pytest.skip("sara stream is not on Windows yet")
+    """The `--sara` command (Windows: Python and the script, which it cannot start by itself)."""
     fake = tmp_path / "sara"
     fake.write_text(FAKE.format(python=sys.executable, root=ROOT, tests=os.path.join(ROOT, "tests")))
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
-    return fake
+    return f'"{sys.executable}" "{fake}"' if os.name == "nt" else str(fake)
 
 
 def run(sara, tmp_path, *args, ends=(), open_=False, **kw):
@@ -69,7 +68,9 @@ def run(sara, tmp_path, *args, ends=(), open_=False, **kw):
                QT_QPA_PLATFORM="offscreen")
     if open_:
         env["FAKE_SARA_OPEN"] = "1"
-    return subprocess.Popen([sys.executable, DETECTOR, *args, "--sara", str(sara)], env=env, text=True,
+    if os.name == "nt":                         # (a group of its own: Ctrl-Break reaches it and its children alone)
+        kw.setdefault("creationflags", subprocess.CREATE_NEW_PROCESS_GROUP)
+    return subprocess.Popen([sys.executable, DETECTOR, *args, "--sara", sara], env=env, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
 
 
@@ -129,7 +130,7 @@ def test_sigterm_ends_its_stream_writes_what_it_saw_and_exits_0(sara, tmp_path):
         while not (tmp_path / "streaming").exists() and time.time() < deadline:
             time.sleep(0.1)
         time.sleep(3)                           # (the stream's 20 pictures are read; the camera sends no more)
-        p.send_signal(signal.SIGTERM)
+        p.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)   # (Windows: Ctrl-Break)
         out, err = p.communicate(timeout=60)
     finally:
         if p.poll() is None:

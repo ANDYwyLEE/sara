@@ -16,10 +16,11 @@ It uses three of Sara's commands and nothing else of Sara's (their pages: `sara 
 The "model" is a stand-in: the grey difference between two pictures a few tenths of a second apart, and the box
 around what changed. Put a real one into `detect()` below; nothing else needs to know.
 
-Standard library, PyAV and numpy (both are Sara's own dependencies). Not on Windows: `sara stream` is not yet.
+Standard library, PyAV and numpy (both are Sara's own dependencies).
 """
 import argparse
 import json
+import os
 import queue
 import shlex
 import shutil
@@ -198,8 +199,10 @@ class Reader:
     def stop(self):
         self.stopping.set()
         p = self.p
-        if p is not None and p.poll() is None:
+        if p is not None and p.poll() is None and os.name != "nt":
             p.send_signal(signal.SIGTERM)       # it ends after a whole picture, with its last line: `closed`
+        # (Windows has no SIGTERM a program can send: Pipe.read ends the video there, and watch() closes its end
+        # of the pipe, which ends the stream the same way)
 
     def watch(self, since, look):
         """One stream, from `since` (a moment) or from now -> (why it ended, the moment of the last picture)."""
@@ -214,7 +217,7 @@ class Reader:
             return first["error"], first["message"], since
         start, last, next_t = first["start"]["t"], since, 0.0
         try:
-            with av.open(p.stdout, format="matroska") as c:
+            with av.open(Pipe(p.stdout, self.stopping), format="matroska") as c:
                 video = c.streams.video[0]
                 video.thread_type = "AUTO"
                 for frame in c.decode(video):
@@ -225,11 +228,37 @@ class Reader:
                     if t >= next_t:             # --fps: look at a picture every 1/fps s, decode them all
                         next_t = t + self.every - 0.005         # (a millisecond's rounding keeps the pace)
                         look(t, frame.to_ndarray(format="bgr24"))
-        except av.error.FFmpegError as e:       # a stream cut short: its last line still says why
-            say(f"the video broke off: {e}")
+        except (av.error.FFmpegError, OSError) as e:       # a stream cut short: its last line still says why
+            if not self.stopping.is_set():
+                say(f"the video broke off: {e}")
+        if self.stopping.is_set() and os.name == "nt":
+            p.stdout.close()                    # (Windows: the stream ends when its reader closes its end)
         end = reply_line(p)
         p.wait()
         return end.get("ended", "failed"), end["message"], last
+
+
+class Pipe:
+    """What PyAV reads the video from: read() alone, for on Windows a pipe says it can seek, and PyAV's seeks then
+    fail. There a read also ends (the video's end) once stop() was asked, without waiting for the camera's next
+    picture: a Python signal handler runs only after the read it came in, and Windows does not cut one short."""
+
+    def __init__(self, f, stopping):
+        self.f, self.stopping = f, stopping
+
+    def read(self, n):
+        if os.name != "nt":
+            return self.f.read(n)
+        import _winapi
+        import msvcrt
+        while not self.stopping.is_set():
+            try:
+                if _winapi.PeekNamedPipe(msvcrt.get_osfhandle(self.f.fileno()), 0)[0]:
+                    return self.f.read(n)
+            except OSError:                     # (the stream has ended: the read says so)
+                return self.f.read(n)
+            time.sleep(0.02)
+        return b""
 
 
 def reply_line(p):
@@ -250,7 +279,7 @@ def main():
     ap.add_argument("--fps", type=float, default=5.0, help="pictures looked at a second (default: 5)")
     ap.add_argument("--dry", action="store_true", help="print the notes it would write, write none")
     args = ap.parse_args()
-    sara = shlex.split(args.sara)
+    sara = [w.strip('"') for w in shlex.split(args.sara, posix=os.name != "nt")]   # (Windows: backslashes)
     if not shutil.which(sara[0]):
         say(f"there is no command {sara[0]}: give Sara's launcher with --sara")
         return 2
@@ -270,8 +299,9 @@ def main():
     reader = Reader(sara, args.camera, args.fps)
     notes = Notes(sara, args.camera, args.dry, reader.stop)
     things = Things(notes)
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, lambda *_: reader.stop())
+    for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGBREAK", None)):    # (SIGBREAK: Windows' Ctrl-Break)
+        if sig is not None:
+            signal.signal(sig, lambda *_: reader.stop())
     say(f"watching {args.camera}, {args.fps:g} pictures a second" + (" (dry: no notes written)" * args.dry))
 
     since, code = None, 0

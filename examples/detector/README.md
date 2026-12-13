@@ -41,13 +41,12 @@ venv/bin/python examples/detector/detector.py gate --sara "/opt/sara/sara -c /et
 ```
 
 It prints a line for each note it writes, and on standard error why a stream ended and what it does about it.
-Ctrl-C or SIGTERM stops it (exit 0) after it has written the note of what it was watching. It reads `sara stream`
+Ctrl-C or SIGTERM (on Windows Ctrl-C or Ctrl-Break) stops it (exit 0) after it has written the note of what it was watching. It reads `sara stream`
 as `sara api stream` says a reader must: the first line on standard error, the pictures with their moments
 (`start.t` + timestamp), the last line and its reason: `fell_behind` opens the stream again from its last
 picture, `changed` again from now, `busy`, `no_pictures` and `timeout` again after 5 s, and `stopped` or
 `not_running` give up (exit 1: start it again when the camera's owner has; a service manager can do that). A
-note told `busy` is written again a second later; `not_recorded` stops it with what to switch on. Not on Windows
-yet, as `sara stream` is not.
+note told `busy` is written again a second later; `not_recorded` stops it with what to switch on.
 
 ## One note per thing
 
