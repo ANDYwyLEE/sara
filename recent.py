@@ -121,6 +121,7 @@ def clock_text(t, tenths=True):
 class Recent:
     def __init__(self, seconds=0.0, max_bytes=None, clock=time.time):
         self.seconds = max(0.0, float(seconds or 0.0))
+        self.standby = False            # the memory of a camera on standby (standby.py): it begins at its connection
         if max_bytes is None:
             try:
                 mb = float(os.environ.get("SARA_RECENT_MB") or RECENT_MB)
@@ -291,7 +292,8 @@ class Recent:
         with self._lock:
             kept = list(self._kept)
         return look_kept(kept, at, start, end, tiles, zoom, width, now=self._clock(), held_s=self.seconds,
-                         asked=self._asked)
+                         asked=self._asked,
+                         not_held=(lambda a, b: _not_held(a, b, self.seconds, True)) if self.standby else None)
 
     def clip(self, path, start, end=None, **kw):
         """A clip of what memory holds from `start` to `end` (None: the newest packet) written to `path`
@@ -308,7 +310,7 @@ class Recent:
             with self._lock:
                 kept = list(self._kept)
             try:
-                return clip.make(kept, path, start, end, held_s=self.seconds, **kw)
+                return clip.make(kept, path, start, end, held_s=self.seconds, on_standby=self.standby, **kw)
             finally:
                 del kept
                 give_back()
@@ -514,10 +516,20 @@ def give_back():
         _trim(0)
 
 
-def _not_held(first, last, seconds):
-    more = ("the camera keeps more with --recent, its owner's option" if not seconds else
+def memory_more(first, last, seconds, on_standby=False):
+    """Why memory begins where it does (the end of a not_held message).  A camera on standby holds what came since
+    its connection, at most its idle time (its --recent)."""
+    if on_standby:
+        return ("a camera on standby holds what came since its connection, at most its idle time "
+                "(SARA_STANDBY_IDLE_S)" if seconds and last - first >= 0.8 * seconds else
+                "its connection was made then: a camera on standby holds what came since")
+    return ("the camera keeps more with --recent, its owner's option" if not seconds else
             "a longer --recent, its owner's option, keeps more" if last - first >= 0.8 * seconds else
             "the camera was started then")
+
+
+def _not_held(first, last, seconds, on_standby=False):
+    more = memory_more(first, last, seconds, on_standby)
     return (f"nothing in memory from that time: it holds {clock_text(first)} to {clock_text(last)} "
             f"({last - first:.0f} s; {more})")
 

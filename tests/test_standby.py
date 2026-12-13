@@ -599,7 +599,8 @@ def test_a_real_camera_on_standby_records_streams_and_writes_nothing(tmp_path):
     ini = tmp_path / "cameras.ini"
     ini.write_text(f"[defaults]\nopts = --headless -l INFO\n[cam]\nurl = {src}\n"
                    f"opts = -r -e libx264 --accel cuda -t {tmp_path / 'stream.mkv'} --events-dir {tmp_path / 'ev'} "
-                   f"--recording-dir {tmp_path / 'videos'} --snapshot-dir {tmp_path / 'snaps'} --recent 2m\n")
+                   f"--recording-dir {tmp_path / 'videos'} --snapshot-dir {tmp_path / 'snaps'} --recent 2m "
+                   f"--motion-ignore 0.75,0,0.25,0.1111 --motion-area 0,0.5,1,0.5\n")
     os.chmod(ini, 0o600)
     run_dir = tempfile.mkdtemp(prefix="sb", dir="/tmp")
     address = os.path.join(run_dir, "sara", "cam.sock")
@@ -618,6 +619,7 @@ def test_a_real_camera_on_standby_records_streams_and_writes_nothing(tmp_path):
             assert p.poll() is None, log.read_text()
             time.sleep(0.1)
         assert st["standby"]["facts"]["width"] == 320 and st["record"] == "off" and st["stream"] == "n/a"   # (no target)
+        assert "motion_area" not in st and "motion_ignore" not in st      # (`sara cameras`: null) no key pictures
         look = cams.control(address, {"cmd": "look", "path": str(tmp_path / "s.jpg"), "width": 160}, timeout=30)
         assert look["ok"], look
         assert look["source"] == "camera" and look["width"] == 160 and look["decoded"] >= 1
@@ -645,3 +647,52 @@ def test_a_real_camera_on_standby_records_streams_and_writes_nothing(tmp_path):
     assert "[Standby]" in text and " - ERROR - " not in text, text
     assert "Missing reference" not in text and "estimate rate" not in text, text
     assert "AVRecorder" not in text and "AVStreamer" not in text, text
+    assert "motion" not in "".join(l for l in text.splitlines() if " - DEBUG - " not in l and "Input Arguments" not in l)
+    assert text.count("--motion-area and --motion-ignore do nothing on standby") == 0   # (a DEBUG line; -l INFO)
+
+
+def test_a_bad_region_in_its_opts_stops_standby_with_the_words_it_stops_start_with(tmp_path):
+    """sara.py checks --motion-area and --motion-ignore before it is on standby: the same words, the same exit."""
+    src = _video(tmp_path / "cam.mp4", size=(320, 240), seconds=1, fps=10)
+    ini = tmp_path / "cameras.ini"
+    ini.write_text(f"[defaults]\nopts = --headless -l INFO\n[cam]\nurl = {src}\nopts = --recent 1m "
+                   f"--motion-ignore 2,0,0.5,0.5\n")
+    os.chmod(ini, 0o600)
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=ROOT)
+    said = []
+    for extra in (["--standby"], []):
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "sara.py"), "--camera", "cam", "--config", str(ini),
+                            *extra], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+        said.append((p.returncode, p.stdout.strip().splitlines()[-1]))
+    assert said[0] == said[1] and said[0][0] != 0, said
+    assert "--motion-ignore '2,0,0.5,0.5'" in said[0][1] and "outside 0..1" in said[0][1], said
+
+
+def test_a_moment_before_its_connection_says_the_connection_was_made_then_not_the_camera_started(tmp_path):
+    """not_held of a connected camera on standby: its memory begins at its connection; any other camera's words
+    stay those of a camera started then (a look and a clip alike)."""
+    import recent
+    src = _video(tmp_path / "cam.mp4", size=(320, 240), seconds=4, fps=10)
+    t0 = time.time() - 4.0
+
+    def filled(on_standby):
+        r = Recent(60)
+        r.standby = on_standby
+        with av.open(src) as c:
+            vs = c.streams.video[0]
+            r.begin(vs)
+            for i, p in enumerate(q for q in c.demux(vs) if q.size):
+                r.add(bytes(p), p.is_keyframe, t=t0 + i * 0.1)
+        return r
+
+    for on_standby, words in ((True, "its connection was made then"), (False, "the camera was started then")):
+        r = filled(on_standby)
+        with pytest.raises(LookError) as look:
+            r.look(at=t0 - 60)
+        with pytest.raises(LookError) as clip:
+            r.clip(str(tmp_path / "c.mp4"), t0 - 70, t0 - 60)
+        for e in (look.value, clip.value):
+            assert e.code == "not_held" and words in str(e), str(e)
+            assert ("started" in str(e)) is (not on_standby), str(e)
+    assert "at most its idle time" in recent.memory_more(0.0, 55.0, 60.0, True)
+    assert recent.memory_more(0.0, 55.0, 60.0) == "a longer --recent, its owner's option, keeps more"

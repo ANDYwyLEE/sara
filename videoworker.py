@@ -911,6 +911,7 @@ class VideoWorker(QThread):
         self._clone_warned = False
         # the last video packets as they came, for the stills of `sara look` (recent.py); None once it failed
         self.recent = Recent(recent)
+        self.recent.standby = standby is not None   # (its memory begins at its connection: words of not_held)
         # --headless --recent with neither a recording nor a stream: nothing takes this camera's pictures until
         # a still is asked for, which is made of the packets kept; they are not decoded as they come (SaraCore)
         self.kept_only = False

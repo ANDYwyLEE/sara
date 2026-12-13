@@ -163,7 +163,7 @@ What cameras there are: whether each runs, its picture, what its memory and its 
 | `recorded` | recorded or null | What its recordings hold; null without any. |
 | `events_on_disk` | boolean | It writes events and samples to disk (`--events`): `events` and `samples` reach back days, also while it does not run, and it takes notes (`sara note`). Otherwise they reach back an hour, from a running camera's memory. |
 | `events_since` | moment or null | The oldest record on disk. |
-| `motion_area` | list of string or null | Where its owner has motion by pictures looked for (`--motion-area`: regions as `region` has them); empty: the whole picture. null when it does not run, or where key pictures are not compared. |
+| `motion_area` | list of string or null | Where its owner has motion by pictures looked for (`--motion-area`: regions as `region` has them); empty: the whole picture. null when it does not run, or where key pictures are not compared (a camera on standby). |
 | `motion_ignore` | list of string or null | Where what changes is no motion by pictures (`--motion-ignore`); empty: nowhere. null as `motion_area`. |
 | `overlay` | string or null | What its window says while it has no picture ("Unreachable: ..."); null while pictures come. |
 
@@ -397,21 +397,21 @@ A still of now.
 
 ```
 $ sara look gate --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 7, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 11, "notes": []}
 ```
 
 A sheet of the last minute.
 
 ```
 $ sara look gate --from -60s --tiles 4 --width 640 --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 13, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 10, "notes": []}
 ```
 
 A camera that does not run: connected to for this still.
 
 ```
 $ sara look porch --json
-{"ok": true, "camera": "porch", "path": "/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", "bytes": 5343, "width": 640, "height": 360, "stills": [{"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.0, "decoded": 1, "ms": 40, "notes": ["porch is not running: connected for this still"]}
+{"ok": true, "camera": "porch", "path": "/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", "bytes": 5343, "width": 640, "height": 360, "stills": [{"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.0, "decoded": 1, "ms": 42, "notes": ["porch is not running: connected for this still"]}
 ```
 
 ## sara clip

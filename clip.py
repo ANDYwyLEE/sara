@@ -25,7 +25,7 @@ from fractions import Fraction
 
 import av
 
-from recent import LookError, clock_text, moment, decoder, EARLY_S
+from recent import LookError, clock_text, moment, decoder, EARLY_S, memory_more
 from util import short_err
 
 KINDS = ("copy", "keys", "video")
@@ -51,7 +51,7 @@ THREADS = max(1, min(4, (os.cpu_count() or 1) // 4))
 
 
 def make(kept, path, start, end=None, as_="copy", width=WIDTH, fps=FPS, speed=1.0, held_s=0.0, threads=None,
-         files=None):
+         files=None, on_standby=False):
     """Write the clip of `kept` from `start` to `end` (None: the newest packet) to `path` (.mp4, .mov, .mkv)
     -> what it holds (api.py, `clip`): {"path", "bytes", "as", "from" and "to" (moments: when its first and
     its last picture came), "seconds" (its length), "pictures", "decoded" (pictures decoded for it), "codec",
@@ -68,7 +68,7 @@ def make(kept, path, start, end=None, as_="copy", width=WIDTH, fps=FPS, speed=1.
     if not os.path.isdir(os.path.dirname(path) or "."):
         raise LookError(f"cannot write {path}: there is no such folder", "bad_parameter")
     notes = []
-    run = stretch(kept, start, end, notes, held_s)
+    run = stretch(kept, start, end, notes, held_s, on_standby)
     times = timeline(run)
     part = f"{path}.part"
     goes_on = run[-1].t if any(n.startswith(CUT) for n in notes) else None
@@ -108,7 +108,7 @@ def make(kept, path, start, end=None, as_="copy", width=WIDTH, fps=FPS, speed=1.
 
 # ---------------------------------------------------------------------- which packets, at which times
 
-def stretch(kept, start, end, notes, held_s=0.0):
+def stretch(kept, start, end, notes, held_s=0.0, on_standby=False):
     """The packets of the clip: from the key picture at or before `start` to the last that came by `end`,
     of that key picture's connection, MAX_S at most.  What was cut is said in `notes`."""
     if not kept:
@@ -123,9 +123,7 @@ def stretch(kept, start, end, notes, held_s=0.0):
         raise LookError(f"nothing in memory from that time yet: the newest picture came at {clock_text(last)}",
                         "not_held")
     if b < first - EARLY_S or a > b:
-        more = ("the camera keeps more with --recent, its owner's option" if not held_s else
-                "a longer --recent, its owner's option, keeps more" if last - first >= 0.8 * held_s else
-                "the camera was started then")
+        more = memory_more(first, last, held_s, on_standby)
         raise LookError(f"nothing in memory from that time: it holds {clock_text(first)} to {clock_text(last)} "
                         f"({last - first:.0f} s; {more})", "not_held")
     if a < first:

@@ -455,7 +455,7 @@ COMMANDS = {
             F("motion_area", "list of string", "Where its owner has motion by pictures looked for "
                                                "(`--motion-area`: regions as `region` has them); empty: the whole "
                                                "picture. null when it does not run, or where key pictures are not "
-                                               "compared.", null=True),
+                                               "compared (a camera on standby).", null=True),
             F("motion_ignore", "list of string", "Where what changes is no motion by pictures (`--motion-ignore`); "
                                                  "empty: nowhere. null as `motion_area`.", null=True),
             F("overlay", "string", "What its window says while it has no picture (\"Unreachable: ...\"); null "
@@ -2081,7 +2081,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                   '1797062398.04, "time": "2026-12-12 '
                                                                   '07:59:58.0"}], "columns": 2, "source_width": '
                                                                   '640, "source_height": 360, "region": "0,0,1,1", '
-                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 13, '
+                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 10, '
                                                                   '"notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -2089,14 +2089,14 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                 '"bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, '
                                 '"time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, '
                                 '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, '
-                                '"ms": 7, "notes": []}\n'},
+                                '"ms": 11, "notes": []}\n'},
  'look porch --json': {'exit': 0,
                        'stdout': '{"ok": true, "camera": "porch", "path": '
                                  '"/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", '
                                  '"bytes": 5343, "width": 640, "height": 360, "stills": [{"t": 1797062400.0, '
                                  '"time": "2026-12-12 08:00:00.0"}], "columns": 1, "source_width": 640, '
                                  '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.0, "decoded": 1, '
-                                 '"ms": 40, "notes": ["porch is not running: connected for this still"]}\n'},
+                                 '"ms": 42, "notes": ["porch is not running: connected for this still"]}\n'},
  'note gate --kind animal --by assistant --from 1797041600.04 --to 1797041605.94 --region 0.06,0.64,0.8,0.17 --text "fox, going to the back yard"': {'exit': 0,
                                                                                                                                                      'stdout': 'written: '
                                                                                                                                                                'gate  '
