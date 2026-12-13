@@ -110,6 +110,33 @@ def test_a_recording_in_a_sub_folder_is_left(tmp_path):
     assert os.path.exists(deep) and left(rec) == ["2025"]
 
 
+def date_link(path, t):
+    """Date a link itself, not what it points to (Windows' os.utime cannot: SetFileTime on the link opened as a
+    reparse point)."""
+    if os.utime in os.supports_follow_symlinks:
+        os.utime(path, (t, t), follow_symlinks=False)
+        return
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                wintypes.DWORD, wintypes.HANDLE]
+    k32.SetFileTime.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    FILE_WRITE_ATTRIBUTES, OPEN_EXISTING = 0x100, 3
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS = 0x00200000, 0x02000000
+    h = k32.CreateFileW(str(path), FILE_WRITE_ATTRIBUTES, 7, None, OPEN_EXISTING,
+                        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, None)
+    assert h not in (None, wintypes.HANDLE(-1).value), ctypes.get_last_error()
+    try:
+        ft = ctypes.c_ulonglong(int(t * 10 ** 7) + 116444736000000000)     # (100 ns since 1601)
+        assert k32.SetFileTime(h, None, ctypes.byref(ft), ctypes.byref(ft)), ctypes.get_last_error()
+    finally:
+        k32.CloseHandle(h)
+    assert abs(os.lstat(path).st_mtime - t) < 1
+
+
 def test_links_are_never_followed_and_never_deleted(tmp_path):
     """A link named like a recording, to a file elsewhere and to a folder: the link stays, the file it points to
     stays, the folder and what is in it stay."""
@@ -124,7 +151,7 @@ def test_links_are_never_followed_and_never_deleted(tmp_path):
     os.symlink(target, file_link)
     os.symlink(elsewhere / "folder", dir_link)
     for p in (file_link, dir_link):
-        os.utime(p, (old, old), follow_symlinks=False)
+        date_link(p, old)
     got = run(tmp_path, rec, {"days": 1})
     assert got.gone == [] and not keep.plan({"days": 1}, str(rec), None, NOW)
     assert os.path.islink(file_link) and os.path.islink(dir_link)

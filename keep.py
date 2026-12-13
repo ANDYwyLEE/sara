@@ -200,14 +200,20 @@ def locked(rules=None, wait_s=LOCK_WAIT_S):
 
 # ---------------------------------------------------------------------- whose folders
 
-def _real(folder):
+def _resolved(folder):
+    """The folder's real path as the disk spells it (the files of a plan are named under it)."""
     real = os.path.realpath(os.path.abspath(folder))
     if os.name == "nt":                 # \\?\C:\x is C:\x, \\?\UNC\host\share is \\host\share (realpath keeps a prefix given)
         if real[:8].upper() == "\\\\?\\UNC\\":
             real = "\\\\" + real[8:]
         elif real.startswith("\\\\?\\"):
             real = real[4:]
-    return os.path.normcase(real)
+    return real
+
+
+def _real(folder):
+    """The folder's real path for comparing (Windows: in one case, as the disk compares names)."""
+    return os.path.normcase(_resolved(folder))
 
 
 def _inside(a, b):
@@ -291,7 +297,8 @@ def _entries(folder):
                 if e.name.startswith("."):
                     continue
                 try:
-                    st = e.stat(follow_symlinks=False)
+                    # (Windows: a listing's stat has no file id and no device, which remove() compares; lstat has)
+                    st = os.lstat(e.path) if os.name == "nt" else e.stat(follow_symlinks=False)
                 except OSError:
                     continue
                 if stat.S_ISREG(st.st_mode):        # (a link, a folder, anything else: never)
@@ -365,7 +372,7 @@ def plan(rule, rec_folder, ev_folder, now=None):
         return []
     out = []
     old = lambda i: now - i.last >= YOUNG_S         # noqa: E731  (and never one ahead of the clock: negative)
-    rec = _real(rec_folder) if rec_folder else None
+    rec = _resolved(rec_folder) if rec_folder else None
     items, total, newest = recording_items(rec) if rec else ([], 0, None)
     chosen = set()
     if rule["days"] is not None and items:
@@ -389,7 +396,7 @@ def plan(rule, rec_folder, ev_folder, now=None):
             left -= i.bytes
     out.sort(key=lambda x: (x[0].first, x[0].name))
     if rule["days"] is not None and ev_folder:
-        days, _, newest = event_items(_real(ev_folder))
+        days, _, newest = event_items(_resolved(ev_folder))
         ref = min(now, newest) if newest is not None else now
         cut = ref - rule["days"] * DAY_S
         out += [(i, f"older than the rule's {rule['days']} days") for i in days if old(i) and i.last <= cut]
