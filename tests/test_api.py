@@ -431,6 +431,19 @@ def test_every_example_in_the_manual_is_what_sara_prints(tmp_path):
         time.tzset()
 
 
+def test_the_world_writes_into_no_folder_of_the_user_s(world):
+    """Stills go to the launcher's runtime folder and clips to its cache: in the world both lie inside the world's
+    own folder on every system.  (On Windows the runtime folder is %TEMP%\\sara-USER whatever XDG_RUNTIME_DIR
+    says: a run of the suite left two stills of the made-up cameras in the folder of the user's own Sara.)"""
+    import cams
+    real = cams.runtime_dir, cams.cache_dir
+    inside = os.path.realpath(world.folder)
+    with world.patched():
+        for folder in (cams.runtime_dir(), cams.look_dir(), cams.cache_dir()):
+            assert os.path.commonpath([os.path.realpath(folder), inside]) == inside, folder
+    assert (cams.runtime_dir, cams.cache_dir) == real
+
+
 def test_the_world_s_video_is_the_file_in_the_repository():
     """The made-up cameras send tests/world_gop.bin again and again: the same bytes on every machine (encoded at
     each run they differed between processors, and the examples' sizes with them); it is a group of 20 pictures

@@ -332,8 +332,11 @@ class World:
         saved = (cams.read_pids, cams.alive, cams.control, time.time,
                  *(os.environ.get(k) for k in ENV_KEYS))
         saved_stream, saved_wait, saved_cache = cams.control_stream, relay.WAIT_KEY_S, cams.cache_dir
-        # (the clips' folder as on Linux everywhere: a Mac's is ~/Library/Caches/sara whatever XDG says, the user's own)
+        saved_runtime = cams.runtime_dir
+        # (the clips' folder as on Linux everywhere: a Mac's is ~/Library/Caches/sara whatever XDG says, the user's own;
+        # the stills' folder too: on Windows it is %TEMP%\\sara-USER whatever XDG_RUNTIME_DIR says, the user's own)
         cams.cache_dir = lambda: os.path.join(self.cache, "sara")
+        cams.runtime_dir = lambda: os.path.join(self.run_dir, "sara")
         cams.read_pids, cams.alive, cams.control = (lambda: dict(self.pids)), (lambda pid: True), self.control
         cams.control_stream, relay.WAIT_KEY_S = self.control_stream, 0.3      # (door has no key picture: not 10 s)
         os.environ.update(XDG_RUNTIME_DIR=self.run_dir, XDG_CACHE_HOME=self.cache, LOCALAPPDATA=self.cache,
@@ -346,6 +349,7 @@ class World:
         finally:
             cams.read_pids, cams.alive, cams.control, time.time = saved[:4]
             cams.control_stream, relay.WAIT_KEY_S, cams.cache_dir = saved_stream, saved_wait, saved_cache
+            cams.runtime_dir = saved_runtime
             for k, v in zip(ENV_KEYS, saved[4:]):
                 if k != "TZ":
                     if v is None:

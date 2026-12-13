@@ -1,5 +1,7 @@
 """Shared fixtures. Tests run against the checkout directly (no package install)."""
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 
@@ -21,7 +23,10 @@ os.environ["XDG_CONFIG_HOME"] = SETTINGS_DIR
 # Windows has no XDG: util.config_dir (sara serve's token, sara keep's rules) is %APPDATA%\\sara and cams.cache_dir
 # (clips) %LOCALAPPDATA%\\sara, which are the user's own; a test that sets XDG_* for a folder of its own sets these too.
 os.environ["APPDATA"] = SETTINGS_DIR
-os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="sara-test-cache-")
+CACHE_DIR = os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="sara-test-cache-")
+# A run leaves neither behind (a morning of runs left 298 such folders in /tmp; on Windows nothing ever clears them).
+for _made in (SETTINGS_DIR, CACHE_DIR):
+    atexit.register(shutil.rmtree, _made, ignore_errors=True)
 try:
     from PySide6.QtCore import QSettings
     QSettings.setDefaultFormat(QSettings.IniFormat)
