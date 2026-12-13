@@ -2207,23 +2207,37 @@ class _Stopper:
     while a picture is being written lets that write finish; one that the reader does not take within LEAVE_S
     (it has stopped reading) is cut off then.  A SIGINT that the caller had ignored (a background job of a
     script) stays ignored.  Signals after the first change nothing: Ctrl-C in a terminal reaches a reader and its
-    `sara stream` at once, and a reader that ends its stream with SIGTERM then sends a second."""
+    `sara stream` at once, and a reader that ends its stream with SIGTERM then sends a second.
+    Windows has no such signals: Ctrl-C and Ctrl-Break (CTRL_C_EVENT, CTRL_BREAK_EVENT) do the same there, taken
+    by a console handler of its own (it runs on a thread of the system's, also while the reading thread waits in a
+    read or a write, which a Python signal handler would wait for); its SIGTERM is TerminateProcess, which no
+    program sees."""
     LEAVE_S = 2.0
 
     def __init__(self):
         self.asked, self.message, self.writing, self.old, self.done = None, "", False, {}, False
+        self.f, self.thread, self._console = None, threading.get_native_id(), None
 
     def leave(self, f, message):
         """End the stream after the picture being written: no more is read from the camera (`f`, the stream's
         connection: its read ends)."""
         self.asked, self.message = "leave", message
+        self._stop_reading(f)
+
+    def _stop_reading(self, f):
         with contextlib.suppress(OSError, AttributeError, ValueError):
             if f.s is not None:
                 f.s.shutdown(socket.SHUT_RD)
-            elif WINDOWS:                       # (a named pipe: its read waiting on another thread is cancelled)
-                import ctypes
-                import msvcrt
-                ctypes.windll.kernel32.CancelIoEx(ctypes.c_void_p(msvcrt.get_osfhandle(f.f.fileno())), None)
+        if WINDOWS and f is not None:
+            # a read that waits is not ended by a shutdown there: its I/O is cancelled, again until the stream has
+            # ended (a cancel that comes between two reads finds none)
+            threading.Thread(target=self._cancel_reads, args=(f,), daemon=True).start()
+
+    def _cancel_reads(self, f):
+        while not self.done:
+            if not self.writing:                # (a picture being written is written whole)
+                _win_cancel(self.thread, f.s.fileno() if f.s is not None else _handle_of(f.f))
+            time.sleep(0.25)
 
     def when(self, event, f, message):
         """(A thread of its own) sara serve: when `event` (its stop) is set, the stream ends."""
@@ -2234,9 +2248,11 @@ class _Stopper:
     def watch(self, fd, f):
         """(A thread of its own) a reader that closes its end of the pipe ends the stream at once, also while the
         camera sends nothing (a reconnect): it would hold one of the camera's few streams until the next picture.
-        poll() reports it on Linux; macOS' poll() does not (its kqueue does: EV_EOF); where neither is, the next write
-        does."""
+        poll() reports it on Linux; macOS' poll() does not (its kqueue does: EV_EOF); Windows tells the pipe's state
+        (closing) to whoever asks; where none is, the next write does."""
         import select
+        if WINDOWS:
+            return self._watch_windows(fd, f)
         if hasattr(select, "kqueue"):
             return self._watch_kqueue(fd, f)
         if not hasattr(select, "poll"):
@@ -2270,9 +2286,20 @@ class _Stopper:
         finally:
             kq.close()
 
+    def _watch_windows(self, fd, f):
+        h = _handle_of_fd(fd)
+        if h is None or _pipe_closing(h) is None:      # (not a pipe: a file, which no reader closes)
+            return
+        while not self.done:
+            if _pipe_closing(h):
+                return self.leave(f, CLOSED)
+            time.sleep(0.25)
+
     def install(self):
-        if WINDOWS or threading.current_thread() is not threading.main_thread():
+        if threading.current_thread() is not threading.main_thread():
             return self
+        if WINDOWS:
+            return self._install_console()
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGALRM):
             old = signal.getsignal(sig)
             if sig == signal.SIGINT and old == signal.SIG_IGN:
@@ -2294,19 +2321,108 @@ class _Stopper:
             raise _Leave()
         signal.setitimer(signal.ITIMER_REAL, self.LEAVE_S)
 
+    def _install_console(self):
+        """Windows: Ctrl-C and Ctrl-Break as SIGINT and SIGTERM elsewhere (a Ctrl-C the caller had turned off, as
+        CREATE_NEW_PROCESS_GROUP does, stays off: the system does not send it)."""
+        import ctypes
+        from ctypes import wintypes
+        names = {0: "SIGINT", 1: "SIGBREAK"}            # CTRL_C_EVENT, CTRL_BREAK_EVENT
+
+        def handler(kind):
+            if kind not in names:
+                return False                            # (closing the console, logging off: as before)
+            if not self.asked and not self.done:
+                self.asked = names[kind]
+                self.message = f"the reader ended the stream ({self.asked})"
+                if self.writing:
+                    threading.Timer(self.LEAVE_S, self._cut_write).start()
+                elif self.f is not None:
+                    self._stop_reading(self.f)
+            return True                                 # (taken: no KeyboardInterrupt, no end of the process)
+
+        self._console = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)(handler)
+        if not ctypes.windll.kernel32.SetConsoleCtrlHandler(self._console, True):
+            self._console = None
+        return self
+
+    def _cut_write(self):
+        """Windows, LEAVE_S after a Ctrl-C that came while a picture was being written: the reader took nothing
+        since, and the write is cancelled."""
+        if self.writing and not self.done:
+            _win_cancel(self.thread)
+
     def check(self):
         if self.asked:
             raise _Leave(self.message)
 
     def restore(self):
         self.done = True
-        if signal.SIGALRM in self.old:
+        if getattr(signal, "SIGALRM", None) in self.old:
             signal.setitimer(signal.ITIMER_REAL, 0)
         for sig, old in self.old.items():
             # after a reader's signal, one more until the process has ended would kill it before its last line
             signal.signal(sig, signal.SIG_IGN if self.asked in ("SIGINT", "SIGTERM") and sig != signal.SIGALRM
                           else old)
         self.old = {}
+        # (Windows: the console handler stays until the process has ended, and takes a second Ctrl-C as the first)
+
+
+def _handle_of(f):
+    """Windows: the handle of a file object; None."""
+    try:
+        return _handle_of_fd(f.fileno())
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _handle_of_fd(fd):
+    try:
+        import msvcrt
+        return msvcrt.get_osfhandle(fd)
+    except (OSError, ValueError, ImportError):
+        return None
+
+
+def _win_cancel(thread_id=None, handle=None):
+    """Windows: cancel the I/O a thread waits in (CancelSynchronousIo), and the I/O of a handle (CancelIoEx: a
+    socket's)."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    if handle is not None:
+        k32.CancelIoEx.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
+        k32.CancelIoEx(handle, None)
+    if thread_id is not None:
+        k32.OpenThread.restype = wintypes.HANDLE
+        k32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.CancelSynchronousIo.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        t = k32.OpenThread(0x0001, False, thread_id)      # THREAD_TERMINATE: what CancelSynchronousIo needs
+        if t:
+            k32.CancelSynchronousIo(t)
+            k32.CloseHandle(t)
+
+
+def _pipe_closing(handle):
+    """Windows: has the reader of this pipe closed its end -> True/False; None where the handle is no pipe or
+    cannot be asked (NtQueryInformationFile, FilePipeLocalInformation: its NamedPipeState)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class IoStatus(ctypes.Structure):
+        _fields_ = [("status", ctypes.c_void_p), ("information", ctypes.c_void_p)]
+    info = (wintypes.ULONG * 10)()      # FILE_PIPE_LOCAL_INFORMATION: ten ULONGs, NamedPipeState the ninth
+    io = IoStatus()
+    nt = ctypes.WinDLL("ntdll")
+    nt.NtQueryInformationFile.restype = ctypes.c_long
+    nt.NtQueryInformationFile.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p, wintypes.ULONG,
+                                          ctypes.c_int]
+    status = nt.NtQueryInformationFile(handle, ctypes.byref(io), info, ctypes.sizeof(info), 24)
+    if status != 0:
+        # STATUS_PIPE_DISCONNECTED, STATUS_PIPE_CLOSING, STATUS_PIPE_BROKEN: the reader went; anything else (not a
+        # pipe, no right to ask) says nothing
+        return True if (status & 0xFFFFFFFF) in (0xC00000B0, 0xC00000B1, 0xC000014B) else None
+    return info[8] in (1, 4)            # FILE_PIPE_DISCONNECTED_STATE, FILE_PIPE_CLOSING_STATE
 
 
 def _fileno(f):
@@ -2361,6 +2477,7 @@ def cmd_stream(values, defaults, env, cams, as_json):
                 reply = _from_camera("stream", cid, reply, values, STREAM_WAIT_S)
                 say(reply)
                 return api.exit_code([reply])
+            stop.f = f
             start = reply["start"]
             say({"ok": True, "camera": cid, "start": api.moment(start),
                  **{k: reply[k] for k in ("codec", "width", "height", "notes")}})
@@ -2380,6 +2497,8 @@ def cmd_stream(values, defaults, env, cams, as_json):
                     out.write(body)
                     out.flush()
                 except (OSError, ValueError):
+                    if stop.asked:              # (Windows: a write cut off LEAVE_S after a Ctrl-C)
+                        raise _Leave(stop.message)
                     raise _Closed()
                 stop.writing = False
                 if first:

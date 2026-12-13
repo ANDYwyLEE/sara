@@ -1520,10 +1520,11 @@ A program reads `sara stream` as it would read a camera, here with PyAV. The vid
 lines are standard error**: the first says where it begins (or, alone, why there is none), the last why it ended:
 
 ```python
-import json, subprocess, time, av
+import json, shutil, subprocess, time, av
 
 def watch(camera, since=None):                      # -> (why it ended, the moment of the last picture read)
-    cmd = ["sara", "stream", camera, "--json"] + (["--from", f"{since:.3f}"] if since else [])
+    sara = shutil.which("sara")                     # (Windows: sara.bat, which Popen finds by its whole name)
+    cmd = [sara, "stream", camera, "--json"] + (["--from", f"{since:.3f}"] if since else [])
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)  # bufsize=0: no wait
     first = json.loads(p.stderr.readline())         # the first line, from standard error
     why, last = first.get("error"), since           # (no stream: this line alone, nothing on standard output)

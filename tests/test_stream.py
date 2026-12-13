@@ -5,6 +5,8 @@ import json
 import os
 import socket
 import struct
+import subprocess
+import sys
 import threading
 import time
 
@@ -628,7 +630,26 @@ def fake_sara(tmp_path):
     fake.write_text(FAKE_SARA.format(python=sys.executable, root=root, tests=os.path.join(root, "tests"),
                                      hung_s=FAKE_SARA_S))
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    if os.name == "nt":                         # (Windows starts `sara` as sara.bat, as Sara's own launcher is)
+        (bin_ / "sara.bat").write_text(f'@"{sys.executable}" "%~dp0sara" %*\n')
     return fake
+
+
+def reader_ends(p, how):
+    """End a `sara stream` as its reader would: a signal (Windows: Ctrl-Break, CTRL_BREAK_EVENT, to the group of
+    its own it was started in), or by closing its end of the pipe."""
+    import signal
+    if how == "close":
+        p.stdout.close()
+    else:
+        p.send_signal(getattr(signal, how))
+
+
+# A reader's ways to end a stream: Windows has no SIGINT or SIGTERM a program can send (its SIGTERM is
+# TerminateProcess, which ends a process unseen), and Ctrl-Break is its signal.
+ENDS = ["CTRL_BREAK_EVENT", "close"] if os.name == "nt" else ["SIGINT", "SIGTERM", "close"]
+GROUP = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
+SIGNAL_NAME = {"CTRL_BREAK_EVENT": "SIGBREAK"}
 
 
 FAKE_SARA_S = 60                # a fake sara's whole life at most, in seconds (its tests take 1 to 3)
@@ -644,29 +665,21 @@ def stuck(tmp_path):
 
 
 @pytest.mark.parametrize("as_json", [True, False])
-@pytest.mark.parametrize("how", ["SIGINT", "SIGTERM", "close"])
+@pytest.mark.parametrize("how", ENDS)
 def test_sara_stream_ended_by_its_reader_ends_quietly_with_its_last_line(tmp_path, how, as_json):
     """A client stops its reader with SIGINT or SIGTERM, or closes the pipe: sara stream ends after a whole
     picture, its last line says `closed`, nothing else is on standard error (no traceback, no "Broken pipe"), exit
     0, and the video read up to then decodes to its end.  A closed pipe is noticed while the camera sends nothing
     (it would hold one of the camera's streams).  (The first client met a traceback for SIGINT and no last line
     for SIGTERM, 2026-12-12.)"""
-    import signal
-    import subprocess
-    if os.name == "nt":
-        pytest.skip("sara stream is not on Windows yet")
     env = dict(os.environ, FAKE_SARA_DIR=str(tmp_path), FAKE_SARA_OPEN="1", QT_QPA_PLATFORM="offscreen")
-    p = subprocess.Popen([str(fake_sara(tmp_path)), "stream", "gate"] + ["--json"] * as_json, env=env,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p = subprocess.Popen([sys.executable, str(fake_sara(tmp_path)), "stream", "gate"] + ["--json"] * as_json,
+                         env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **GROUP)
     try:
         first = p.stderr.readline().decode()
         time.sleep(0.5)                         # (what memory holds is sent: the stream waits for the camera)
-        if how == "close":
-            p.stdout.close()
-            video = None
-        else:
-            p.send_signal(getattr(signal, how))
-            video = p.stdout.read()
+        reader_ends(p, how)
+        video = None if how == "close" else p.stdout.read()
         rest = p.stderr.read().decode()
         code = p.wait(10)
     finally:
@@ -674,7 +687,7 @@ def test_sara_stream_ended_by_its_reader_ends_quietly_with_its_last_line(tmp_pat
             p.kill()
     said = (first + rest).splitlines()
     assert code == 0 and len(said) == 2, first + rest + stuck(tmp_path)
-    why = cams.CLOSED if how == "close" else f"the reader ended the stream ({how})"
+    why = cams.CLOSED if how == "close" else f"the reader ended the stream ({SIGNAL_NAME.get(how, how)})"
     if as_json:
         last = json.loads(said[1])
         assert api.check_reply("stream", json.loads(said[0])) == [] and api.check_reply("stream", last) == []
@@ -691,19 +704,15 @@ def test_a_second_signal_while_sara_stream_ends_changes_nothing(tmp_path, gap):
     SIGTERM sends a second signal: the first ends it, quietly, with its last line and exit 0.  (The example
     detector met a traceback and exit 1 when the second came while the first was being handled, and death by
     SIGTERM when it came after, 2026-12-12.)"""
-    import signal
-    import subprocess
-    if os.name == "nt":
-        pytest.skip("sara stream is not on Windows yet")
     env = dict(os.environ, FAKE_SARA_DIR=str(tmp_path), FAKE_SARA_OPEN="1", QT_QPA_PLATFORM="offscreen")
-    p = subprocess.Popen([str(fake_sara(tmp_path)), "stream", "gate", "--json"], env=env,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p = subprocess.Popen([sys.executable, str(fake_sara(tmp_path)), "stream", "gate", "--json"], env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, **GROUP)
     try:
         first = p.stderr.readline().decode()
         time.sleep(0.5)
-        p.send_signal(signal.SIGINT)
+        reader_ends(p, ENDS[0])                 # (Windows: Ctrl-Break twice)
         time.sleep(gap)
-        p.send_signal(signal.SIGTERM)
+        reader_ends(p, ENDS[1] if os.name != "nt" else ENDS[0])
         video = p.stdout.read()
         rest = p.stderr.read().decode()
         code = p.wait(10)
@@ -792,8 +801,6 @@ def test_the_manual_s_program_for_reading_a_stream_runs_as_it_is_written(tmp_pat
     every picture with its moment, reads the last line, and does what the reason asks: again from its last picture
     after `fell_behind`, again after `changed`, and it gives up where the camera is not running."""
     import re
-    if os.name == "nt":
-        pytest.skip("sara stream is not on Windows yet")
     code = re.search(r"```python\n(.*?)```", api.STREAM_TEXT, re.S).group(1)
     fake = fake_sara(tmp_path)
     monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
