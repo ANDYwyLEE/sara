@@ -160,7 +160,9 @@ def index(folder, now=None):
         if ext.lower() not in EXTENSIONS or e.name.startswith("."):
             continue
         try:
-            st = e.stat()
+            # (Windows: a listing gives the size and time of a file being written as they were when it was opened,
+            # 0 bytes; the file itself has them)
+            st = os.stat(e.path) if os.name == "nt" and TEMP_SUFFIX in stem else e.stat()
             if not e.is_file():
                 continue
         except OSError:
