@@ -413,7 +413,7 @@ STORED_FIELDS = [F("from", "moment", "The oldest moment the files hold (a record
                  F("to", "moment", "When the newest of them was last written to."),
                  F("bytes", "integer", "Their size."), F("files", "integer", "How many files.")]
 SOURCE = F("source", "string", "memory, files (the recordings), or camera (`look`: a connection made for this "
-                               "still, the camera does not run): where the pictures came from.")
+                               "still, the camera does not run or was on standby): where the pictures came from.")
 OBJECTS = {"moment": MOMENT, "held": HELD_FIELDS, "recorded": RECORDED_FIELDS, "event": EVENT, "sample": SAMPLE,
            "stored": STORED_FIELDS}
 
@@ -434,12 +434,18 @@ COMMANDS = {
             F("running", "boolean", "Its process runs. Only a running camera has memory; `look --at` and `clip` "
                                     "reach its recordings also while it does not run."),
             F("playing", "boolean", "Pictures are coming now; false while it reconnects.", null=True),
+            F("standby", "boolean", "It is on standby (`sara standby ID`): its process runs and holds no connection "
+                                    "to the camera until a still of now, a clip or a stream is asked of it, stays "
+                                    "connected while it is used and a minute after, then disconnects; `playing` is "
+                                    "false and `held` null while it has no connection, and its picture's facts are "
+                                    "the ones it learned at its start."),
             F("width", "integer", "Its picture's width.", null=True),
             F("height", "integer", "Its picture's height.", null=True),
             F("fps", "number", "Pictures a second over the last 10 s.", null=True),
             F("video_codec", "string", "h264, hevc, ...", null=True),
             F("audio_codec", "string", "Its sound's codec (pcm_mulaw, aac, ...); null without sound.", null=True),
-            F("held", "held", "What its memory holds now; null when it does not run.", null=True),
+            F("held", "held", "What its memory holds now; null when it does not run, or is on standby without a "
+                              "connection.", null=True),
             F("recorded", "recorded", "What its recordings hold; null without any.", null=True),
             F("events_on_disk", "boolean", "It writes events and samples to disk (`--events`): `events` and "
                                            "`samples` reach back days, also while it does not run, and it takes "
@@ -602,6 +608,11 @@ COMMANDS = {
             "make two connections. Without ids `look` asks the running cameras alone. Over HTTP such a camera "
             "answers `not_running`: a token gives what running cameras hold, not a connection to a camera its "
             "owner keeps off.",
+            "A camera on standby (`standby` in `sara cameras`) runs without a connection: a still of now connects it "
+            "(`source`: camera, with a note; as long as its next key picture takes, like a camera that does not run), "
+            "and while it stays connected, a minute after its last use, stills, sheets and clips come from its memory "
+            "at once. A moment before that connection is not in memory (`not_held`, or its recordings). Over HTTP, "
+            "and without ids, a camera on standby is a running camera: asked for a still of now, it connects.",
         ],
         "examples": [("gate --json", "A still of now."),
                      ("gate --from -60s --tiles 4 --width 640 --json", "A sheet of the last minute."),
@@ -1877,7 +1888,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                      '"2026-12-12 07:59:58.0"}], "columns": 2, '
                                                                      '"source_width": 640, "source_height": 360, '
                                                                      '"region": "0,0,1,1", "age_seconds": 2.0, '
-                                                                     '"decoded": 4, "ms": 12, "notes": []}\n',
+                                                                     '"decoded": 4, "ms": 9, "notes": []}\n',
                                                            'type': 'application/x-ndjson'},
  'GET /v1/cameras/gate/samples?from=02:13:20&to=02:13:21': {'status': 200,
                                                             'stdout': '{"ok": true, "camera": "gate", "from": '
@@ -1956,31 +1967,32 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                        'GB)\n'},
  'cameras --json': {'exit': 0,
                     'stdout': '{"ok": true, "camera": "gate", "name": "Front gate", "running": true, "playing": '
-                              'true, "width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", '
-                              '"audio_codec": null, "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 '
-                              '07:58:00.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, '
-                              '"seconds": 119.9, "bytes": 245340}, "recorded": {"from": {"t": 1797041520.04, '
-                              '"time": "2026-12-12 02:12:00.0"}, "to": {"t": 1797041700.04, "time": "2026-12-12 '
-                              '02:15:00.0"}, "seconds": 180.0, "bytes": 388762, "files": 1}, "events_on_disk": '
-                              'true, "events_since": {"t": 1797041520.0, "time": "2026-12-12 02:12:00.0"}, '
-                              '"motion_area": [], "motion_ignore": ["0.75,0,0.25,0.1111"], "overlay": null}\n'
+                              'true, "standby": false, "width": 640, "height": 360, "fps": 10.0, "video_codec": '
+                              '"h264", "audio_codec": null, "held": {"from": {"t": 1797062280.04, "time": '
+                              '"2026-12-12 07:58:00.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 '
+                              '07:59:59.9"}, "seconds": 119.9, "bytes": 245340}, "recorded": {"from": {"t": '
+                              '1797041520.04, "time": "2026-12-12 02:12:00.0"}, "to": {"t": 1797041700.04, "time": '
+                              '"2026-12-12 02:15:00.0"}, "seconds": 180.0, "bytes": 388762, "files": 1}, '
+                              '"events_on_disk": true, "events_since": {"t": 1797041520.0, "time": "2026-12-12 '
+                              '02:12:00.0"}, "motion_area": [], "motion_ignore": ["0.75,0,0.25,0.1111"], '
+                              '"overlay": null}\n'
                               '{"ok": true, "camera": "yard", "name": "yard", "running": true, "playing": true, '
-                              '"width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", "audio_codec": '
-                              '"aac", "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 07:58:00.0"}, '
-                              '"to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 119.9, '
-                              '"bytes": 245340}, "recorded": null, "events_on_disk": false, "events_since": null, '
-                              '"motion_area": [], "motion_ignore": [], "overlay": null}\n'
+                              '"standby": false, "width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", '
+                              '"audio_codec": "aac", "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 '
+                              '07:58:00.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, '
+                              '"seconds": 119.9, "bytes": 245340}, "recorded": null, "events_on_disk": false, '
+                              '"events_since": null, "motion_area": [], "motion_ignore": [], "overlay": null}\n'
                               '{"ok": true, "camera": "porch", "name": "porch", "running": false, "playing": null, '
-                              '"width": null, "height": null, "fps": null, "video_codec": null, "audio_codec": '
-                              'null, "held": null, "recorded": null, "events_on_disk": false, "events_since": '
-                              'null, "motion_area": null, "motion_ignore": null, "overlay": null}\n'
+                              '"standby": false, "width": null, "height": null, "fps": null, "video_codec": null, '
+                              '"audio_codec": null, "held": null, "recorded": null, "events_on_disk": false, '
+                              '"events_since": null, "motion_area": null, "motion_ignore": null, "overlay": null}\n'
                               '{"ok": true, "camera": "drive", "name": "drive", "running": false, "playing": null, '
-                              '"width": null, "height": null, "fps": null, "video_codec": null, "audio_codec": '
-                              'null, "held": null, "recorded": {"from": {"t": 1781481600.0, "time": "2026-06-15 '
-                              '00:00:00.0"}, "to": {"t": 1797033600.0, "time": "2026-12-12 00:00:00.0"}, '
-                              '"seconds": 15552000.0, "bytes": 342000000000, "files": 180}, "events_on_disk": '
-                              'false, "events_since": null, "motion_area": null, "motion_ignore": null, "overlay": '
-                              'null}\n'},
+                              '"standby": false, "width": null, "height": null, "fps": null, "video_codec": null, '
+                              '"audio_codec": null, "held": null, "recorded": {"from": {"t": 1781481600.0, "time": '
+                              '"2026-06-15 00:00:00.0"}, "to": {"t": 1797033600.0, "time": "2026-12-12 '
+                              '00:00:00.0"}, "seconds": 15552000.0, "bytes": 342000000000, "files": 180}, '
+                              '"events_on_disk": false, "events_since": null, "motion_area": null, '
+                              '"motion_ignore": null, "overlay": null}\n'},
  'clip gate --from -60s --as keys --json': {'exit': 0,
                                             'stdout': '{"ok": true, "camera": "gate", "path": '
                                                       '"/home/me/.cache/sara/clips/gate-20261212-080000-000-keys.mp4", '
@@ -1990,7 +2002,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                       '07:59:59.9"}, "seconds": 62.0, "pictures": 32, "decoded": '
                                                       '31, "codec": "h264", "encoder": "libx264", "width": 640, '
                                                       '"height": 360, "source_width": 640, "source_height": 360, '
-                                                      '"ms": 26, "notes": ["video only: a clip of memory has no '
+                                                      '"ms": 17, "notes": ["video only: a clip of memory has no '
                                                       'sound"], "hint": null}\n'},
  'clip gate --from 1797041600.04 --to 1797041605.94 --json': {'exit': 0,
                                                               'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -2003,7 +2015,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                         '60, "decoded": 0, "codec": "h264", '
                                                                         '"encoder": null, "width": 640, "height": '
                                                                         '360, "source_width": 640, '
-                                                                        '"source_height": 360, "ms": 3, "notes": '
+                                                                        '"source_height": 360, "ms": 2, "notes": '
                                                                         '[], "hint": null}\n'},
  'events gate --from 02:00 --to 03:00 --json': {'exit': 0,
                                                 'stdout': '{"ok": true, "camera": "gate", "from": {"t": '
@@ -2069,7 +2081,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                   '1797062398.04, "time": "2026-12-12 '
                                                                   '07:59:58.0"}], "columns": 2, "source_width": '
                                                                   '640, "source_height": 360, "region": "0,0,1,1", '
-                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 11, '
+                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 13, '
                                                                   '"notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -2077,14 +2089,14 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                 '"bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, '
                                 '"time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, '
                                 '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, '
-                                '"ms": 11, "notes": []}\n'},
+                                '"ms": 7, "notes": []}\n'},
  'look porch --json': {'exit': 0,
                        'stdout': '{"ok": true, "camera": "porch", "path": '
                                  '"/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", '
                                  '"bytes": 5343, "width": 640, "height": 360, "stills": [{"t": 1797062400.0, '
                                  '"time": "2026-12-12 08:00:00.0"}], "columns": 1, "source_width": 640, '
                                  '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.0, "decoded": 1, '
-                                 '"ms": 79, "notes": ["porch is not running: connected for this still"]}\n'},
+                                 '"ms": 40, "notes": ["porch is not running: connected for this still"]}\n'},
  'note gate --kind animal --by assistant --from 1797041600.04 --to 1797041605.94 --region 0.06,0.64,0.8,0.17 --text "fox, going to the back yard"': {'exit': 0,
                                                                                                                                                      'stdout': 'written: '
                                                                                                                                                                'gate  '

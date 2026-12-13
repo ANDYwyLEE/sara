@@ -53,7 +53,7 @@ Fields of several replies (a page names them):
 | `notes` | list of string | What was done in place of what was asked for, and why; usually empty. |
 | `path` | string | The file written, an absolute path on this computer (not over HTTP: `url` there). |
 | `url` | string | Over HTTP: the path on the server to GET, with the same token, for the file itself. |
-| `source` | string | memory, files (the recordings), or camera (`look`: a connection made for this still, the camera does not run): where the pictures came from. |
+| `source` | string | memory, files (the recordings), or camera (`look`: a connection made for this still, the camera does not run or was on standby): where the pictures came from. |
 | `source_width` | integer | The camera's picture: its width. |
 | `source_height` | integer | The camera's picture: its height. |
 | `decoded` | integer | Pictures decoded to make it (the cost; 0 for a copy). |
@@ -153,12 +153,13 @@ What cameras there are: whether each runs, its picture, what its memory and its 
 | `name` | string | Its name as people know it. |
 | `running` | boolean | Its process runs. Only a running camera has memory; `look --at` and `clip` reach its recordings also while it does not run. |
 | `playing` | boolean or null | Pictures are coming now; false while it reconnects. |
+| `standby` | boolean | It is on standby (`sara standby ID`): its process runs and holds no connection to the camera until a still of now, a clip or a stream is asked of it, stays connected while it is used and a minute after, then disconnects; `playing` is false and `held` null while it has no connection, and its picture's facts are the ones it learned at its start. |
 | `width` | integer or null | Its picture's width. |
 | `height` | integer or null | Its picture's height. |
 | `fps` | number or null | Pictures a second over the last 10 s. |
 | `video_codec` | string or null | h264, hevc, ... |
 | `audio_codec` | string or null | Its sound's codec (pcm_mulaw, aac, ...); null without sound. |
-| `held` | held or null | What its memory holds now; null when it does not run. |
+| `held` | held or null | What its memory holds now; null when it does not run, or is on standby without a connection. |
 | `recorded` | recorded or null | What its recordings hold; null without any. |
 | `events_on_disk` | boolean | It writes events and samples to disk (`--events`): `events` and `samples` reach back days, also while it does not run, and it takes notes (`sara note`). Otherwise they reach back an hour, from a running camera's memory. |
 | `events_since` | moment or null | The oldest record on disk. |
@@ -181,10 +182,10 @@ Every camera.
 
 ```
 $ sara cameras --json
-{"ok": true, "camera": "gate", "name": "Front gate", "running": true, "playing": true, "width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", "audio_codec": null, "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 07:58:00.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 119.9, "bytes": 245340}, "recorded": {"from": {"t": 1797041520.04, "time": "2026-12-12 02:12:00.0"}, "to": {"t": 1797041700.04, "time": "2026-12-12 02:15:00.0"}, "seconds": 180.0, "bytes": 388762, "files": 1}, "events_on_disk": true, "events_since": {"t": 1797041520.0, "time": "2026-12-12 02:12:00.0"}, "motion_area": [], "motion_ignore": ["0.75,0,0.25,0.1111"], "overlay": null}
-{"ok": true, "camera": "yard", "name": "yard", "running": true, "playing": true, "width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", "audio_codec": "aac", "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 07:58:00.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 119.9, "bytes": 245340}, "recorded": null, "events_on_disk": false, "events_since": null, "motion_area": [], "motion_ignore": [], "overlay": null}
-{"ok": true, "camera": "porch", "name": "porch", "running": false, "playing": null, "width": null, "height": null, "fps": null, "video_codec": null, "audio_codec": null, "held": null, "recorded": null, "events_on_disk": false, "events_since": null, "motion_area": null, "motion_ignore": null, "overlay": null}
-{"ok": true, "camera": "drive", "name": "drive", "running": false, "playing": null, "width": null, "height": null, "fps": null, "video_codec": null, "audio_codec": null, "held": null, "recorded": {"from": {"t": 1781481600.0, "time": "2026-06-15 00:00:00.0"}, "to": {"t": 1797033600.0, "time": "2026-12-12 00:00:00.0"}, "seconds": 15552000.0, "bytes": 342000000000, "files": 180}, "events_on_disk": false, "events_since": null, "motion_area": null, "motion_ignore": null, "overlay": null}
+{"ok": true, "camera": "gate", "name": "Front gate", "running": true, "playing": true, "standby": false, "width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", "audio_codec": null, "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 07:58:00.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 119.9, "bytes": 245340}, "recorded": {"from": {"t": 1797041520.04, "time": "2026-12-12 02:12:00.0"}, "to": {"t": 1797041700.04, "time": "2026-12-12 02:15:00.0"}, "seconds": 180.0, "bytes": 388762, "files": 1}, "events_on_disk": true, "events_since": {"t": 1797041520.0, "time": "2026-12-12 02:12:00.0"}, "motion_area": [], "motion_ignore": ["0.75,0,0.25,0.1111"], "overlay": null}
+{"ok": true, "camera": "yard", "name": "yard", "running": true, "playing": true, "standby": false, "width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", "audio_codec": "aac", "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 07:58:00.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 119.9, "bytes": 245340}, "recorded": null, "events_on_disk": false, "events_since": null, "motion_area": [], "motion_ignore": [], "overlay": null}
+{"ok": true, "camera": "porch", "name": "porch", "running": false, "playing": null, "standby": false, "width": null, "height": null, "fps": null, "video_codec": null, "audio_codec": null, "held": null, "recorded": null, "events_on_disk": false, "events_since": null, "motion_area": null, "motion_ignore": null, "overlay": null}
+{"ok": true, "camera": "drive", "name": "drive", "running": false, "playing": null, "standby": false, "width": null, "height": null, "fps": null, "video_codec": null, "audio_codec": null, "held": null, "recorded": {"from": {"t": 1781481600.0, "time": "2026-06-15 00:00:00.0"}, "to": {"t": 1797033600.0, "time": "2026-12-12 00:00:00.0"}, "seconds": 15552000.0, "bytes": 342000000000, "files": 180}, "events_on_disk": false, "events_since": null, "motion_area": null, "motion_ignore": null, "overlay": null}
 ```
 
 The same for a person.
@@ -390,26 +391,27 @@ Pictures as JPEG (snapshots): a still of now or of a moment memory or the record
 - `--at`, and each still of a sheet, gives the camera's picture of that moment: the last one that had arrived by then. From the recordings to within one picture (a recording of a Sara before 2026-12: about a second, and a note says so).
 - A sheet spreads its stills evenly over the stretch; `--width` is the whole sheet's, rounded down to whole stills (a sheet of 6 at 1280 has stills about 420 wide). Stills at least two key picture intervals apart (camera's own, often 2 to 4 s) are key pictures, one decoded picture each: a sheet over ten minutes costs what one over ten seconds costs; closer stills decode every picture between them (`decoded`). Moments that show the same picture make one still. The time in each still's corner has tenths where the stills are less than 2 s apart.
 - A still of now of a camera that is named, is in cameras.ini and does not run: the command connects to the camera itself (its address and the input side of its `--ffmpeg`, from cameras.ini), reads to its first key picture, makes the still of it and disconnects (`source`: camera, and a note says so); no camera is started and nothing stays behind. It takes as long as the camera takes to send its next key picture: 0.3 to 2 s for one every 2 s, as long as the interval is for a longer one (`ms`). Two askers make two connections. Without ids `look` asks the running cameras alone. Over HTTP such a camera answers `not_running`: a token gives what running cameras hold, not a connection to a camera its owner keeps off.
+- A camera on standby (`standby` in `sara cameras`) runs without a connection: a still of now connects it (`source`: camera, with a note; as long as its next key picture takes, like a camera that does not run), and while it stays connected, a minute after its last use, stills, sheets and clips come from its memory at once. A moment before that connection is not in memory (`not_held`, or its recordings). Over HTTP, and without ids, a camera on standby is a running camera: asked for a still of now, it connects.
 
 A still of now.
 
 ```
 $ sara look gate --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 11, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 7, "notes": []}
 ```
 
 A sheet of the last minute.
 
 ```
 $ sara look gate --from -60s --tiles 4 --width 640 --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 11, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 13, "notes": []}
 ```
 
 A camera that does not run: connected to for this still.
 
 ```
 $ sara look porch --json
-{"ok": true, "camera": "porch", "path": "/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", "bytes": 5343, "width": 640, "height": 360, "stills": [{"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.0, "decoded": 1, "ms": 79, "notes": ["porch is not running: connected for this still"]}
+{"ok": true, "camera": "porch", "path": "/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", "bytes": 5343, "width": 640, "height": 360, "stills": [{"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.0, "decoded": 1, "ms": 40, "notes": ["porch is not running: connected for this still"]}
 ```
 
 ## sara clip
@@ -459,14 +461,14 @@ The last minute's key pictures, small.
 
 ```
 $ sara clip gate --from -60s --as keys --json
-{"ok": true, "camera": "gate", "path": "/home/me/.cache/sara/clips/gate-20261212-080000-000-keys.mp4", "source": "memory", "bytes": 25717, "as": "keys", "from": {"t": 1797062338.04, "time": "2026-12-12 07:58:58.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 62.0, "pictures": 32, "decoded": 31, "codec": "h264", "encoder": "libx264", "width": 640, "height": 360, "source_width": 640, "source_height": 360, "ms": 26, "notes": ["video only: a clip of memory has no sound"], "hint": null}
+{"ok": true, "camera": "gate", "path": "/home/me/.cache/sara/clips/gate-20261212-080000-000-keys.mp4", "source": "memory", "bytes": 25717, "as": "keys", "from": {"t": 1797062338.04, "time": "2026-12-12 07:58:58.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 62.0, "pictures": 32, "decoded": 31, "codec": "h264", "encoder": "libx264", "width": 640, "height": 360, "source_width": 640, "source_height": 360, "ms": 17, "notes": ["video only: a clip of memory has no sound"], "hint": null}
 ```
 
 The gate's event of the night (its `from` and `to`): memory no longer holds it, the recordings do.
 
 ```
 $ sara clip gate --from 1797041600.04 --to 1797041605.94 --json
-{"ok": true, "camera": "gate", "path": "/home/me/.cache/sara/clips/gate-20261212-080000-000-copy.mp4", "source": "files", "bytes": 13356, "as": "copy", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "seconds": 6.0, "pictures": 60, "decoded": 0, "codec": "h264", "encoder": null, "width": 640, "height": 360, "source_width": 640, "source_height": 360, "ms": 3, "notes": [], "hint": null}
+{"ok": true, "camera": "gate", "path": "/home/me/.cache/sara/clips/gate-20261212-080000-000-copy.mp4", "source": "files", "bytes": 13356, "as": "copy", "from": {"t": 1797041600.04, "time": "2026-12-12 02:13:20.0"}, "to": {"t": 1797041605.94, "time": "2026-12-12 02:13:25.9"}, "seconds": 6.0, "pictures": 60, "decoded": 0, "codec": "h264", "encoder": null, "width": 640, "height": 360, "source_width": 640, "source_height": 360, "ms": 2, "notes": [], "hint": null}
 ```
 
 ## sara stream
@@ -722,7 +724,7 @@ A sheet of the last minute: its `url` is the JPEG.
 
 ```
 $ curl -s -H "Authorization: Bearer $TOKEN" "$SARA/v1/cameras/gate/look?from=-60s&tiles=4&width=640"
-{"ok": true, "camera": "gate", "url": "/v1/files/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 12, "notes": []}
+{"ok": true, "camera": "gate", "url": "/v1/files/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 9, "notes": []}
 ```
 
 The JPEG itself, with the same token.
