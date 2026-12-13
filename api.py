@@ -1526,7 +1526,12 @@ LIMITS = """\
 ## Limits
 
 - Sara does not know what a picture shows; its events measure sizes, changed cells and levels. Wind in a tree,
-  rain, headlights and a lamp that goes on are motion to it.
+  rain, headlights, a lamp that goes on, the shadows of branches in the sun and reflections are motion to it;
+  what a change is (a car, a person) is a detector's to say.
+- Small lights that blink are no motion in steady light (their cells remember them), but while daylight comes or
+  goes and in a camera's night mode they begin event after event with `key_pictures` 1, `seconds` 0 and nearly the
+  same `region` (a string of lights on a shelf: 450 in 22 hours). Such a run is a place that changes, not something
+  that came; the camera's owner can leave the place out (`--motion-ignore`: `motion_ignore` of `cameras`).
 - A clip is one connection or one recording's file, 15 min at most."""
 
 WOKEN = """\
