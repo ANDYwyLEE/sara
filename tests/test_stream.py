@@ -706,7 +706,7 @@ def test_the_launcher_of_a_stream_has_no_thread_but_its_own():
 def test_only_the_main_thread_of_sara_stream_takes_its_signals(tmp_path):
     """Every thread of a `sara stream` but its main one blocks the signals that end it (Linux tells: /proc).  One
     that did not would take a signal now and then, and the main thread, waiting for the camera's next picture,
-    would not be woken: with SIGINT and SIGTERM at once the stream stayed open in 4 of 17 Linux jobs on GitHub's
+    would not be woken: with SIGINT and SIGTERM at once the stream stayed open in 4 of 16 Linux jobs on GitHub's
     runners (2026-12-13), each time in the test above with no gap, never on the development machine."""
     import glob
     import signal

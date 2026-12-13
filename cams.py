@@ -2149,7 +2149,7 @@ def start_apart(thread):
     signal in the main thread, but the system hands one that was sent to the process to any thread that does not
     block it, and a main thread that waits for the camera's next picture is not woken by a signal another thread
     took: the stream went on until the camera sent something.  (Two signals at once: the main thread is given the
-    first, a second thread the other, and the one that runs first takes both.  4 of 17 Linux jobs on GitHub's
+    first, a second thread the other, and the one that runs first takes both.  4 of 16 Linux jobs on GitHub's
     runners left a stream open that way, and 13 of 40 runs on a busy two-core machine, 2026-12-13.)  A thread
     starts with the mask of the one that starts it."""
     if not hasattr(signal, "pthread_sigmask"):
