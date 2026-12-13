@@ -52,6 +52,7 @@ class SaraCore(QObject):
                  gpu=None,
                  recent=0.0,
                  events_dir=None,
+                 motion_regions=None,
         ):
         super().__init__()
 
@@ -91,6 +92,13 @@ class SaraCore(QObject):
         if events_dir:                  # --events: what happened goes to events/NAME/ as well (activity.py)
             from activity import Activity
             self.vid_worker.activity = Activity(os.path.join(events_dir, self.camera_name))
+        areas, ignores = motion_regions or ((), ())
+        if areas or ignores:            # --motion-area, --motion-ignore (sara.py checked them)
+            if self.vid_worker.key_pictures is not None:
+                self.vid_worker.key_pictures.regions(areas, ignores, self.camera_name)
+            else:
+                logging.info("[Sara] --motion-area and --motion-ignore do nothing here: key pictures are not "
+                             "compared (SARA_MOTION_PICTURES=0)")
         self.audio_q, self.rec_q, self.stream_q, self.frame_q = self.vid_worker.get_queues()
 
         self.audio = AudioPlayer(self.audio_q, self.vid_worker)

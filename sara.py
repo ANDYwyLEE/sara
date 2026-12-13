@@ -132,6 +132,16 @@ if __name__ == "__main__":
         print(f"--recent needs a time such as 90s, 5m or 1h, not {args.recent!r}")
         sys.exit(-1)
 
+    # --motion-area, --motion-ignore: stop here, with words, where they cannot be what they say
+    try:
+        import keypictures
+        motion_area = [keypictures.parse_region("--motion-area", r) for r in args.motion_area or []]
+        motion_ignore = [keypictures.parse_region("--motion-ignore", r) for r in args.motion_ignore or []]
+        keypictures.watched_cells(motion_area, motion_ignore, camera_id or args.camera_name or "the camera")
+    except ValueError as e:
+        print(str(e))
+        sys.exit(-1)
+
     # Validate the log level
     log_level = args.log_level
     if isinstance(log_level, str):
@@ -253,6 +263,7 @@ if __name__ == "__main__":
         target_url=args.target,
         recent=recent,
         events_dir=events_dir,
+        motion_regions=(motion_area, motion_ignore),
     )
 
     sara = None

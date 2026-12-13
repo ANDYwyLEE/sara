@@ -292,7 +292,12 @@ def motion_rule_text():
         f"door that stands open or shut) is found the first time each look is seen and is silent after that, "
         f"until a look has not been seen for {PICTURE_FORGET_S // 60} min. A cell that changes at most key "
         f"pictures from the camera's start on (a clock written into the picture) is left out until it is still; "
-        f"one that begins to change later is not left out for that (a person at a desk is motion however long).",
+        f"one that begins to change later is not left out for that (a person at a desk is motion however long). "
+        f"**The camera's owner may say where to look** (`--motion-area` and `--motion-ignore`, regions as "
+        f"`rx,ry,rw,rh`; `motion_area` and `motion_ignore` of `cameras`): of the cells that count, those whose "
+        f"centre lies in an area (where one is given) and in no ignored region are handed on; the light (more than "
+        f"{PICTURE_CELLS_WHOLE} cells) is judged on the whole picture before that, and `region` may reach a cell "
+        f"into an ignored region. An event without a `region` (found by sizes alone) is not affected by them.",
         "Motion is found by the pictures' **sizes** and by **pictures** compared (the rule, to be redone from the "
         "numbers: `sara api samples`); what each can see: **sizes** see anything that changes many pictures in a row, also something that passes "
         "between two key pictures, but nothing at a camera that sends a constant bit rate (a flat `other_bytes`), "
@@ -390,7 +395,10 @@ SAMPLE = [
                                         "2026-12-12 wrote.", null=True),
     F("sound_dbfs", "number", "The loudest sound frame of that second; null without sound.", null=True),
     F("changed_cells", "integer", f"Of the {PICTURE_GRID[0] * PICTURE_GRID[1]} cells ({PICTURE_GRID[0]}x{PICTURE_GRID[1]}) of the key picture of that second, how many changed "
-                                  "against the key picture before: the number motion by pictures is found in. "
+                                  "against the key picture before: the number motion by pictures is found in "
+                                  "(of a camera with `motion_area` or `motion_ignore`, the watched cells alone, "
+                                  f"unless more than {PICTURE_CELLS_WHOLE} changed: that is the light, and all "
+                                  "are counted). "
                                   "null where no key picture was compared (most seconds; and where key pictures "
                                   "are not decoded).", null=True),
 ]
@@ -438,6 +446,12 @@ COMMANDS = {
                                            "notes (`sara note`). Otherwise they reach back an hour, from a running "
                                            "camera's memory."),
             F("events_since", "moment", "The oldest record on disk.", null=True),
+            F("motion_area", "list of string", "Where its owner has motion by pictures looked for "
+                                               "(`--motion-area`: regions as `region` has them); empty: the whole "
+                                               "picture. null when it does not run, or where key pictures are not "
+                                               "compared.", null=True),
+            F("motion_ignore", "list of string", "Where what changes is no motion by pictures (`--motion-ignore`); "
+                                                 "empty: nowhere. null as `motion_area`.", null=True),
             F("overlay", "string", "What its window says while it has no picture (\"Unreachable: ...\"); null "
                                    "while pictures come.", null=True),
         ],
@@ -1858,7 +1872,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                      '"2026-12-12 07:59:58.0"}], "columns": 2, '
                                                                      '"source_width": 640, "source_height": 360, '
                                                                      '"region": "0,0,1,1", "age_seconds": 2.0, '
-                                                                     '"decoded": 4, "ms": 8, "notes": []}\n',
+                                                                     '"decoded": 4, "ms": 12, "notes": []}\n',
                                                            'type': 'application/x-ndjson'},
  'GET /v1/cameras/gate/samples?from=02:13:20&to=02:13:21': {'status': 200,
                                                             'stdout': '{"ok": true, "camera": "gate", "from": '
@@ -1944,23 +1958,24 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                               '"time": "2026-12-12 02:12:00.0"}, "to": {"t": 1797041700.04, "time": "2026-12-12 '
                               '02:15:00.0"}, "seconds": 180.0, "bytes": 388762, "files": 1}, "events_on_disk": '
                               'true, "events_since": {"t": 1797041520.0, "time": "2026-12-12 02:12:00.0"}, '
-                              '"overlay": null}\n'
+                              '"motion_area": [], "motion_ignore": ["0.75,0,0.25,0.1111"], "overlay": null}\n'
                               '{"ok": true, "camera": "yard", "name": "yard", "running": true, "playing": true, '
                               '"width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", "audio_codec": '
                               '"aac", "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 07:58:00.0"}, '
                               '"to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 119.9, '
                               '"bytes": 245340}, "recorded": null, "events_on_disk": false, "events_since": null, '
-                              '"overlay": null}\n'
+                              '"motion_area": [], "motion_ignore": [], "overlay": null}\n'
                               '{"ok": true, "camera": "porch", "name": "porch", "running": false, "playing": null, '
                               '"width": null, "height": null, "fps": null, "video_codec": null, "audio_codec": '
                               'null, "held": null, "recorded": null, "events_on_disk": false, "events_since": '
-                              'null, "overlay": null}\n'
+                              'null, "motion_area": null, "motion_ignore": null, "overlay": null}\n'
                               '{"ok": true, "camera": "drive", "name": "drive", "running": false, "playing": null, '
                               '"width": null, "height": null, "fps": null, "video_codec": null, "audio_codec": '
                               'null, "held": null, "recorded": {"from": {"t": 1781481600.0, "time": "2026-06-15 '
                               '00:00:00.0"}, "to": {"t": 1797033600.0, "time": "2026-12-12 00:00:00.0"}, '
                               '"seconds": 15552000.0, "bytes": 342000000000, "files": 180}, "events_on_disk": '
-                              'false, "events_since": null, "overlay": null}\n'},
+                              'false, "events_since": null, "motion_area": null, "motion_ignore": null, "overlay": '
+                              'null}\n'},
  'clip gate --from -60s --as keys --json': {'exit': 0,
                                             'stdout': '{"ok": true, "camera": "gate", "path": '
                                                       '"/home/me/.cache/sara/clips/gate-20261212-080000-000-keys.mp4", '
@@ -1970,7 +1985,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                       '07:59:59.9"}, "seconds": 62.0, "pictures": 32, "decoded": '
                                                       '31, "codec": "h264", "encoder": "libx264", "width": 640, '
                                                       '"height": 360, "source_width": 640, "source_height": 360, '
-                                                      '"ms": 20, "notes": ["video only: a clip of memory has no '
+                                                      '"ms": 26, "notes": ["video only: a clip of memory has no '
                                                       'sound"], "hint": null}\n'},
  'clip gate --from 1797041600.04 --to 1797041605.94 --json': {'exit': 0,
                                                               'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -1983,7 +1998,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                         '60, "decoded": 0, "codec": "h264", '
                                                                         '"encoder": null, "width": 640, "height": '
                                                                         '360, "source_width": 640, '
-                                                                        '"source_height": 360, "ms": 2, "notes": '
+                                                                        '"source_height": 360, "ms": 3, "notes": '
                                                                         '[], "hint": null}\n'},
  'events gate --from 02:00 --to 03:00 --json': {'exit': 0,
                                                 'stdout': '{"ok": true, "camera": "gate", "from": {"t": '
@@ -2049,7 +2064,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                   '1797062398.04, "time": "2026-12-12 '
                                                                   '07:59:58.0"}], "columns": 2, "source_width": '
                                                                   '640, "source_height": 360, "region": "0,0,1,1", '
-                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 8, '
+                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 11, '
                                                                   '"notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -2064,7 +2079,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                  '"bytes": 5343, "width": 640, "height": 360, "stills": [{"t": 1797062400.0, '
                                  '"time": "2026-12-12 08:00:00.0"}], "columns": 1, "source_width": 640, '
                                  '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.0, "decoded": 1, '
-                                 '"ms": 37, "notes": ["porch is not running: connected for this still"]}\n'},
+                                 '"ms": 79, "notes": ["porch is not running: connected for this still"]}\n'},
  'note gate --kind animal --by assistant --from 1797041600.04 --to 1797041605.94 --region 0.06,0.64,0.8,0.17 --text "fox, going to the back yard"': {'exit': 0,
                                                                                                                                                      'stdout': 'written: '
                                                                                                                                                                'gate  '

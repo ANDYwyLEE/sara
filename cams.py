@@ -1677,6 +1677,8 @@ def cmd_cameras(values, defaults, env, cams, as_json):
                                         (folder and activity.day_files(folder, activity.SAMPLES))
                                         or since is not None),
                  "events_since": moment(since),
+                 "motion_area": (st or {}).get("motion_area"),
+                 "motion_ignore": (st or {}).get("motion_ignore"),
                  "overlay": overlay_text(st.get("status")) if st and not playing else None}
         _put("cameras", reply, as_json, lambda r: camera_line(r, w))
     return 0

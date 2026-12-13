@@ -154,6 +154,22 @@ def build_parser():
              "days are kept, or what the camera's `sara keep` rule by days says."
     )
     parser.add_argument(
+        "--motion-area",
+        action="append",
+        metavar="R",
+        help="Motion by pictures is looked for in this region only: ratios rx,ry,rw,rh of the picture, as --zoom "
+             "has them (0,0,1,1 = whole picture); may be given several times. The cells whose centre lies inside "
+             "count."
+    )
+    parser.add_argument(
+        "--motion-ignore",
+        action="append",
+        metavar="R",
+        help="What changes in this region (rx,ry,rw,rh, as --motion-area) is no motion by pictures (a string of "
+             "blinking lights, a screen); may be given several times, and wins over --motion-area. The light is "
+             "still judged on the whole picture; motion found by sizes alone is not affected."
+    )
+    parser.add_argument(
         "--events-dir",
         type=str,
         metavar="DIR",

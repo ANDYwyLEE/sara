@@ -202,14 +202,21 @@ def _moving(a, start, seconds):
     return start + seconds
 
 
+GATE_CLOCK = "0.75,0,0.25,0.1111"      # the gate camera's clock, written into its picture: --motion-ignore
+
+
 class _Core:
     """What the control server reads of a camera's process: a headless camera whose decoder runs."""
     recorder = streamer = audio = None
 
-    def __init__(self, name, recent=None, activity=None, audio=None, playing=True, status=""):
+    def __init__(self, name, recent=None, activity=None, audio=None, playing=True, status="", ignore=()):
+        import keypictures
         self.display_name = name
         self.vid_worker = type("W", (), {})()
         self.vid_worker.recent, self.vid_worker.activity, self.vid_worker.audio_codec = recent, activity, audio
+        # its motion by pictures, with the regions of its opts (no key picture is handed to it here)
+        self.vid_worker.key_pictures = keypictures.KeyPictures(lambda *a: None)
+        self.vid_worker.key_pictures.regions((), [keypictures.parse_region("--motion-ignore", r) for r in ignore])
         self.vid_worker.last_frame_time = time.monotonic() + 1e6 if playing else 0.0
         self.last_status = status
         self._size = SIZE if recent is not None and playing else (0, 0)
@@ -233,7 +240,8 @@ class World:
         events = os.path.join(self.folder, "events")
         videos = os.path.join(self.folder, "videos")
         lines = ["[gate]", f"name = Front gate", f"url = rtsp://admin:{SECRET}@192.0.2.10:554/stream1",
-                 f"opts = --recent 2m --events-dir {events} -r -e copy --recording-dir {videos}", "",
+                 f"opts = --recent 2m --events-dir {events} -r -e copy --recording-dir {videos} "
+                 f"--motion-ignore {GATE_CLOCK}", "",
                  "[yard]", f"url = rtsp://admin:{SECRET}@192.0.2.11/live", "opts = --recent 2m", "",
                  "[porch]", f"url = rtsp://admin:{SECRET}@192.0.2.12/live", f"opts = -t rtmp://192.0.2.99/{SECRET}", "",
                  "[drive]", f"url = rtsp://admin:{SECRET}@192.0.2.15/live", f"opts = -r --recording-dir {videos}", ""]
@@ -273,7 +281,7 @@ class World:
         for t, what, args in sorted(feed, key=lambda x: x[0]):
             what(*args, t)
 
-        cores = {"gate": _Core("Front gate", _memory(packets, clock), gate),
+        cores = {"gate": _Core("Front gate", _memory(packets, clock), gate, ignore=[GATE_CLOCK]),
                  "yard": _Core("yard", _memory(packets, clock), yard, audio="aac 16000 Hz mono")}
         if extra:
             from recent import Recent

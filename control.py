@@ -268,6 +268,9 @@ class ControlServer(QObject):
         kp = getattr(getattr(core, "vid_worker", None), "key_pictures", None)
         if kp is not None:
             st["key_pictures"] = kp.counts()             # motion by pictures: compared, skipped, its thread's time
+            from api import region_text
+            st["motion_area"] = [region_text(r) for r in kp.areas]           # --motion-area, --motion-ignore
+            st["motion_ignore"] = [region_text(r) for r in kp.ignores]
         if self.view is not None:
             g = self.view.geometry()
             st["geometry"] = f"{g.x()},{g.y()},{g.width()},{g.height()}"

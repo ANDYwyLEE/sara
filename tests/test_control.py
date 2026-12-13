@@ -259,3 +259,29 @@ def test_events_and_samples_are_answered_from_the_camera_s_memory(app, address):
     reply = ControlServer(address, "cam1", Core(), None, lambda: None).handle({"cmd": "events"})
     assert not reply["ok"] and reply["error"] == "not_recorded"                      # an older worker
     assert "keeps no record of what happens" in reply["message"]
+
+
+def test_status_carries_the_regions_motion_by_pictures_watches(app, address):
+    """--motion-area and --motion-ignore as `sara cameras --json` gives them: region texts; [] where none was
+    given; none at all where key pictures are not compared."""
+    import keypictures
+
+    k = keypictures.KeyPictures(lambda *a: None)
+    k.regions([(0, 0, 0.5, 1)], [(0.5625, 1 / 9, 0.25, 1 / 3), (0, 0, 0.0625, 0.1111)])
+
+    class Core3(Core):
+        vid_worker = type("W", (), {"last_frame_time": 0.0, "key_pictures": k})()
+
+    server = ControlServer(address, "cam1", Core3(), None, lambda: None)
+    try:
+        st = server.status()
+        assert st["motion_area"] == ["0,0,0.5,1"]
+        assert st["motion_ignore"] == ["0.5625,0.1111,0.25,0.3333", "0,0,0.0625,0.1111"]
+        Core3.vid_worker.key_pictures = keypictures.KeyPictures(lambda *a: None)
+        st = server.status()
+        assert st["motion_area"] == [] and st["motion_ignore"] == []
+        Core3.vid_worker.key_pictures = None                    # SARA_MOTION_PICTURES=0
+        st = server.status()
+        assert "motion_area" not in st and "motion_ignore" not in st
+    finally:
+        server.server.close()

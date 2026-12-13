@@ -18,7 +18,10 @@ the picture before is mapped to this one by the curve of brightness that fits al
 its levels the median level they have now; learned once, then again without the cells that changed), and only
 what that curve does not explain counts; a change that is left in more than half the cells is the light
 (api.PICTURE_CELLS_WHOLE).  Off with
-SARA_MOTION_PICTURES=0."""
+SARA_MOTION_PICTURES=0.
+
+Where to look is the camera's owner's to say (--motion-area, --motion-ignore: watched_cells): the light is still
+judged on the whole picture, and the regions choose which of the cells that count are handed on."""
 import logging
 import os
 import threading
@@ -82,6 +85,74 @@ def _fit(prev, cur, use):
     fit = np.where(prev > xs[-1], prev + (ys[-1] - xs[-1]), fit)
     fit = np.where(prev < xs[0], prev + (ys[0] - xs[0]), fit)
     return cur - np.clip(fit, 0.0, 255.0)
+
+
+def parse_region(option, text):
+    """The text of a --motion-area or --motion-ignore, 'rx,ry,rw,rh' ratios of the picture as --zoom has them ->
+    (rx, ry, rw, rh); ValueError with words that name the option and the text where it is not one."""
+    try:
+        r = tuple(float(v) for v in str(text).split(","))
+    except ValueError:
+        r = ()
+    if len(r) != 4 or any(v != v or abs(v) == float("inf") for v in r):
+        raise ValueError(f"{option} needs four ratios rx,ry,rw,rh of the picture (as --zoom: 0,0,1,1 is the whole "
+                         f"picture), not {text!r}")
+    bad = next((v for v in r if not 0.0 <= v <= 1.0), None)
+    if bad is not None:
+        raise ValueError(f"{option} {text!r}: {bad:g} is outside 0..1")
+    rx, ry, rw, rh = r
+    if rw == 0 or rh == 0:
+        raise ValueError(f"{option} {text!r}: its {'width' if rw == 0 else 'height'} is 0")
+    # (a thousandth over is a ratio written short: 0.6667,0,0.3334,1)
+    for name, end in (("rx + rw", rx + rw), ("ry + rh", ry + rh)):
+        if end > 1.001:
+            raise ValueError(f"{option} {text!r}: the rectangle leaves the picture ({name} is {end:g}, more than 1)")
+    return rx, ry, min(rw, 1.0 - rx), min(rh, 1.0 - ry)
+
+
+def region_cells(region):
+    """A region (rx, ry, rw, rh) -> the cells it holds, GY rows of GX booleans: those whose centre lies inside it
+    (left and top edges in, right and bottom out, so that regions side by side share no cell and leave none
+    out); one that holds no cell's centre holds the cell its own centre lies in (a region drawn around one small
+    light is not empty)."""
+    rx, ry, rw, rh = region
+    cx, cy = np.arange(GX) + 0.5, np.arange(GY) + 0.5
+    eps = 1e-9
+    xs = (cx >= rx * GX - eps) & (cx < (rx + rw) * GX - eps)
+    ys = (cy >= ry * GY - eps) & (cy < (ry + rh) * GY - eps)
+    mask = ys[:, None] & xs[None, :]
+    if not mask.any():
+        x = min(int((rx + rw / 2) * GX), GX - 1)
+        y = min(int((ry + rh / 2) * GY), GY - 1)
+        mask[y, x] = True
+    return mask
+
+
+def watched_cells(areas=(), ignores=(), who="the camera"):
+    """The cells motion by pictures looks at: those of the areas (all cells where none is given) less those of
+    the ignored regions -> GY rows of GX booleans, or None where neither is given (every cell); ValueError where
+    nothing is left.  The camera (--motion-area, --motion-ignore) and tools/picture_replay.py (--area, --ignore)
+    both take it from here."""
+    if not areas and not ignores:
+        return None
+    watch = np.zeros((GY, GX), bool) if areas else np.ones((GY, GX), bool)
+    for r in areas:
+        watch |= region_cells(r)
+    for r in ignores:
+        watch &= ~region_cells(r)
+    if not watch.any():
+        raise ValueError(f"the areas and ignored regions of {who} leave no cell to watch")
+    return watch
+
+
+def regions_text(areas, ignores, watch):
+    """The log line of a camera with regions: how many cells it watches, and the regions."""
+    parts = [f"{int(watch.sum())} of {GX * GY} cells watched"]
+    if areas:
+        parts.append("area " + " ".join(api.region_text(r) for r in areas))
+    if ignores:
+        parts.append("ignored " + " ".join(api.region_text(r) for r in ignores))
+    return "motion by pictures: " + "; ".join(parts)
 
 
 def changed(prev, cur, level=None):
@@ -229,6 +300,16 @@ class KeyPictures:
         self.busy_s = 0.0               # the thread's time, decoding and comparing
         self.frames_ok = True           # the camera's decoded pictures can be used (else its packets are decoded)
         self._often = None              # each cell's share of key pictures that changed it, of late (OFTEN_ALPHA)
+        self.watch = None               # the cells that are handed on (watched_cells); None: every cell
+        self.areas, self.ignores = [], []
+
+    def regions(self, areas=(), ignores=(), who="the camera"):
+        """Where to look (--motion-area, --motion-ignore): regions (rx, ry, rw, rh); ValueError where they leave
+        no cell.  Logged once, where any is given."""
+        self.watch = watched_cells(areas, ignores, who)
+        self.areas, self.ignores = list(areas), list(ignores)
+        if self.watch is not None:
+            logging.info(f"[KeyPictures] {regions_text(self.areas, self.ignores, self.watch)}")
 
     # ------------------------------------------------------------------ the decoder's thread
     def packet(self, data, conn, t):
@@ -326,6 +407,11 @@ class KeyPictures:
             if self.looks.empty():
                 self.looks.start(prev, t)
             count &= self.looks.take(pic, mask, level, t)
+        # The regions choose among the cells that count, after all of the above: the looks, the clock and the share
+        # are kept for every cell, and more than half the picture is the light (activity.py says so of the count
+        # handed on), whatever the regions: a lamp switched on is not motion in a small area.
+        if self.watch is not None and int(count.sum()) <= api.PICTURE_CELLS_WHOLE:
+            count &= self.watch
         n, region = region_of(count)
         return n, pad_region(region, self.pad)
 

@@ -1,6 +1,7 @@
 """keypictures.py: motion by pictures, each key picture made small and compared with the one before.  Pictures made
 up here (a still scene, a block that moves, the light, a sensor's noise); no camera."""
 import io
+import os
 import threading
 import time
 from fractions import Fraction
@@ -497,3 +498,213 @@ def test_an_event_s_region_is_one_cell_wider_on_every_side_and_clipped_to_the_pi
     k = kp.KeyPictures(lambda *a: None)
     cells, region = run(k, [SCENE] * 5 + [with_block(SCENE, 400)])[-1]
     assert inside(region, 400 - W / kp.GX, 180 - H / kp.GY, BLOCK + 2 * W / kp.GX, BLOCK + 2 * H / kp.GY)
+
+
+# ---------------------------------------------------------------- where to look: --motion-area, --motion-ignore
+
+def cells_of(mask):
+    """A mask of cells -> (the columns, the rows) it holds."""
+    ys, xs = np.nonzero(mask)
+    return sorted(set(xs.tolist())), sorted(set(ys.tolist()))
+
+
+def test_a_region_holds_the_cells_whose_centre_lies_inside_it():
+    # a shelf with a string of blinking lights: a tenth of the picture
+    assert cells_of(kp.region_cells((0.5625, 0.1111, 0.25, 0.3333))) == ([9, 10, 11, 12], [1, 2, 3])
+    assert cells_of(kp.region_cells((0.5625, 0.0, 0.25, 0.5556))) == ([9, 10, 11, 12], [0, 1, 2, 3, 4])
+    assert kp.region_cells((0, 0, 1, 1)).all()
+    # edges: left and top in, right and bottom out, so regions side by side share no cell and leave none out
+    left, right = kp.region_cells((0, 0, 0.53125, 1)), kp.region_cells((0.53125, 0, 0.46875, 1))
+    assert cells_of(left)[0] == list(range(8)) and cells_of(right)[0] == list(range(8, 16))
+    assert not (left & right).any() and (left | right).all()
+
+
+@pytest.mark.parametrize("region, cell", [
+    ((0.40, 0.25, 0.02, 0.03), (6, 2)),                 # inside one cell, off its centre
+    ((0.0, 0.0, 0.01, 0.01), (0, 0)),                   # in a corner
+    ((0.99, 0.99, 0.01, 0.01), (15, 8)),                # in the other
+    ((0.0, 0.2, 1.0, 0.02), (8, 1)),                    # a line across, between two rows of centres
+])
+def test_a_region_that_holds_no_cell_s_centre_holds_the_cell_its_own_centre_lies_in(region, cell):
+    mask = kp.region_cells(region)
+    assert mask.sum() == 1 and mask[cell[1], cell[0]]
+
+
+def test_the_watched_cells_are_the_areas_less_the_ignored_regions():
+    assert kp.watched_cells() is None and kp.watched_cells([], []) is None                 # every cell
+    shelf = (0.5625, 0.1111, 0.25, 0.3333)
+    w = kp.watched_cells(ignores=[shelf])
+    assert w.sum() == 144 - 12 and not w[1:4, 9:13].any()
+    w = kp.watched_cells(areas=[(0, 0, 0.5, 1), (0.75, 0, 0.25, 0.5556)], ignores=[(0, 0, 0.25, 1), shelf])
+    assert cells_of(w)[0] == [4, 5, 6, 7, 12, 13, 14, 15] and w.sum() == 4 * 9 + 4 * 5 - 3
+    # an ignored region wins over an area
+    assert kp.watched_cells(areas=[shelf], ignores=[(0.625, 0.1111, 0.0625, 0.3333)]).sum() == 9
+    # the complement of the shelf written as areas is what ignoring the shelf leaves
+    around = [(0, 0, 0.5625, 1), (0.8125, 0, 0.1875, 1), (0.5625, 0, 0.25, 0.1111), (0.5625, 0.4444, 0.25, 0.5556)]
+    assert (kp.watched_cells(areas=around) == kp.watched_cells(ignores=[shelf])).all()
+    with pytest.raises(ValueError, match="the areas and ignored regions of gate leave no cell to watch"):
+        kp.watched_cells(areas=[shelf], ignores=[(0.5, 0, 0.5, 0.5)], who="gate")
+    with pytest.raises(ValueError, match="leave no cell"):
+        kp.watched_cells(ignores=[(0, 0, 1, 1)])
+
+
+@pytest.mark.parametrize("text, words", [
+    ("0.1,0.2,0.3", "--motion-ignore needs four ratios rx,ry,rw,rh of the picture (as --zoom: 0,0,1,1 is the "
+                    "whole picture), not '0.1,0.2,0.3'"),
+    ("a,b,c,d", "needs four ratios"),
+    ("0,0,1,1,1", "needs four ratios"),
+    ("0,0,nan,1", "needs four ratios"),
+    ("", "needs four ratios"),
+    ("1.5,0,0.1,0.1", "--motion-ignore '1.5,0,0.1,0.1': 1.5 is outside 0..1"),
+    ("-0.1,0,0.1,0.1", "-0.1 is outside 0..1"),
+    ("0.2,0.2,0,0.5", "--motion-ignore '0.2,0.2,0,0.5': its width is 0"),
+    ("0.2,0.2,0.5,0", "its height is 0"),
+    ("0.6,0,0.5,1", "--motion-ignore '0.6,0,0.5,1': the rectangle leaves the picture (rx + rw is 1.1, more than 1)"),
+    ("0,0.9,1,0.2", "(ry + rh is 1.1, more than 1)"),
+])
+def test_a_region_that_cannot_be_one_is_refused_with_its_option_and_its_text(text, words):
+    with pytest.raises(ValueError) as e:
+        kp.parse_region("--motion-ignore", text)
+    assert words in str(e.value)
+
+
+def test_a_region_is_read_as_zoom_writes_it():
+    assert kp.parse_region("--motion-area", "0.5625,0.1111,0.25,0.3333") == (0.5625, 0.1111, 0.25, 0.3333)
+    assert kp.parse_region("--motion-area", "0,0,1,1") == (0, 0, 1, 1)
+    assert kp.parse_region("--motion-area", "0.6667,0,0.3334,1") == pytest.approx((0.6667, 0, 0.3333, 1))  # (short)
+    assert api.region_text(kp.parse_region("--motion-area", "0.0625,0.6667,0.25,0.1111")) == "0.0625,0.6667,0.25,0.1111"
+
+
+LIGHTS_CELL = (10 / kp.GX, 2 / kp.GY, 1 / kp.GX, 1 / kp.GY)        # the cell the lights are in
+
+
+def test_a_change_in_an_ignored_region_does_not_count_and_one_outside_does():
+    """The lights come on (a look their cell has not seen) while a block comes in elsewhere: ignored, the lights'
+    cell is not counted, and the event's region is the block's."""
+    scenes = [SCENE] * 5 + [lights(with_block(SCENE, 100), (0, 1, 2, 3))]
+    cells, region = run(kp.KeyPictures(lambda *a: None), scenes)[-1]
+    assert kp.active(cells) and region[0] + region[2] > 10 / kp.GX           # both, without regions
+    k = kp.KeyPictures(lambda *a: None)
+    k.regions(ignores=[LIGHTS_CELL])
+    ignored, region = run(k, scenes)[-1]
+    assert 0 < ignored < cells and inside(region, 100, 180) and region[0] + region[2] <= 5 / kp.GX
+    # the lights alone: nothing
+    k = kp.KeyPictures(lambda *a: None)
+    k.regions(ignores=[LIGHTS_CELL])
+    assert run(k, [SCENE] * 5 + [lights(SCENE, (0, 1, 2, 3))])[-1] == (0, None)
+    # what the cells remember is kept for every cell: the lights' look is known once the region is taken out
+    k.watch = None
+    on = lights(SCENE, (0, 1, 2, 3))
+    assert [cells for cells, _ in run(k, [on, SCENE, on, SCENE], seed=50)] == [0, 0, 0]
+    fresh = kp.KeyPictures(lambda *a: None)                                   # (one that never saw it: once)
+    assert [cells for cells, _ in run(fresh, [SCENE] * 5 + [on, SCENE, on, SCENE], seed=50)][4:] == [1, 0, 0, 0]
+
+
+def test_with_an_area_only_the_cells_inside_it_count():
+    scenes = [SCENE] * 5 + [lights(with_block(SCENE, 100), (0, 1, 2, 3))]
+    k = kp.KeyPictures(lambda *a: None)
+    k.regions(areas=[(0.5, 0, 0.5, 1)])                                       # the right half: the lights
+    cells, region = run(k, scenes)[-1]
+    assert cells == 1 and region == pytest.approx(kp.pad_region(LIGHTS_CELL))
+    k = kp.KeyPictures(lambda *a: None)
+    k.regions(areas=[(0, 0, 0.5, 1)])                                         # the left half: the block
+    cells, region = run(k, scenes)[-1]
+    assert kp.active(cells) and inside(region, 100, 180) and region[0] + region[2] <= 0.5
+
+
+def test_the_light_is_judged_on_the_whole_picture_with_a_small_area(monkeypatch):
+    """A lamp that lights the whole room changes the picture's brightness, which the tone curve takes out, in a
+    small area too; and a key picture where more than half the cells count is the light, handed on whole (not
+    as the few cells of the area), so that no event begins."""
+    k = kp.KeyPictures(lambda *a: None)
+    k.regions(areas=[(0.4, 0.4, 0.2, 0.2)])
+    for light in (lambda s: s + 30, lambda s: 255 * (s / 255) ** 0.6, lambda s: (s - 40) * 0.6):
+        assert run(k, [SCENE] * 5 + [light(SCENE)], seed=9)[-1] == (0, None)
+    # more than half: (with a picture's median cell as noise level no comparison leaves more than half the cells
+    # changed: so they are made up here)
+    many = np.zeros((kp.GY, kp.GX), bool)
+    many[:, :12] = True                                                       # 108 cells
+    monkeypatch.setattr(kp, "changed_level", lambda prev, cur, level=None: (many, 6.0))
+    k = kp.KeyPictures(lambda *a: None, looks=0)
+    k.regions(areas=[(0.4, 0.4, 0.2, 0.2)])
+    k._often, k._muted = np.zeros((kp.GY, kp.GX)), np.zeros((kp.GY, kp.GX), bool)
+    cells, region = k.judge(small(SCENE), small(SCENE), T0)
+    assert cells == 108 and not kp.active(cells)
+    a = activity.Activity(None, clock=lambda: T0)
+    a.pictures(T0, cells, region)
+    assert not [r for r in a.events() if r["kind"] == "motion"]
+    few = np.zeros((kp.GY, kp.GX), bool)
+    few[3:6, 5:10] = True                                                     # 15 cells, 4 of them in the area
+    monkeypatch.setattr(kp, "changed_level", lambda prev, cur, level=None: (few, 6.0))
+    k._muted = np.zeros((kp.GY, kp.GX), bool)
+    assert k.judge(small(SCENE), small(SCENE), T0 + 2)[0] == 4
+
+
+def test_the_regions_are_logged_once_at_the_start(caplog):
+    k = kp.KeyPictures(lambda *a: None)
+    with caplog.at_level("INFO"):
+        k.regions()
+        assert not caplog.records and k.watch is None
+        k.regions([(0, 0, 0.5, 1)], [(0.5625, 0.1111, 0.25, 0.3333)], "gate")
+    assert [r.getMessage() for r in caplog.records] == [
+        "[KeyPictures] motion by pictures: 72 of 144 cells watched; area 0,0,0.5,1; ignored 0.5625,0.1111,0.25,0.3333"]
+    assert k.areas == [(0, 0, 0.5, 1)] and k.ignores == [(0.5625, 0.1111, 0.25, 0.3333)]
+
+
+# ---------------------------------------------------------------- the camera's options
+
+def sara_py(cwd, *args, timeout=60):
+    import subprocess
+    import sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=root)
+    return subprocess.run([sys.executable, "-u", os.path.join(root, "sara.py"), *args], capture_output=True,
+                          text=True, cwd=cwd, env=env, timeout=timeout)
+
+
+@pytest.mark.parametrize("args, words", [
+    (["--motion-ignore", "0.5,0.5,0.6,0.1"], "--motion-ignore '0.5,0.5,0.6,0.1': the rectangle leaves the picture "
+                                            "(rx + rw is 1.1, more than 1)"),
+    (["--motion-area", "0,0,1,1", "--motion-area", "-0.5,0,0.1,0.1"], "--motion-area '-0.5,0,0.1,0.1': -0.5 is "
+                                                                     "outside 0..1"),
+    (["--motion-area", "0.25"], "--motion-area needs four ratios rx,ry,rw,rh of the picture"),
+    (["--motion-area", "0,0,0.5,1", "--motion-ignore", "0,0,0.5,0.5", "--motion-ignore", "0,0.5,0.5,0.5"],
+     "the areas and ignored regions of gate leave no cell to watch"),
+])
+def test_regions_that_cannot_be_watched_stop_the_start_with_words(args, words, tmp_path):
+    """Before anything is opened: `sara start` shows the end of the camera's log where a camera ends at once."""
+    out = sara_py(tmp_path, "--headless", "--recent", "30s", "-i", "rtsp://127.0.0.1:9/none", "-n", "gate", *args)
+    assert out.returncode != 0 and words in out.stdout, (out.stdout, out.stderr)
+    assert "Traceback" not in out.stdout + out.stderr
+
+
+def test_a_camera_with_regions_says_how_many_cells_it_watches(test_clip, tmp_path):
+    import signal
+    import subprocess
+    import sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=root)
+    cmd = [sys.executable, "-u", os.path.join(root, "sara.py"), "--headless", "--recent", "30s", "-i", str(test_clip),
+           "-n", "regions", "--motion-ignore", "0.5625,0.1111,0.25,0.3333", "--motion-ignore", "0,0,0.0625,0.1111",
+           "--motion-area", "0,0,1,1"]
+    kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
+    p = subprocess.Popen(cmd, cwd=tmp_path, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kw)
+    lines = []
+    try:
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            line = p.stdout.readline()
+            if not line:
+                break
+            lines.append(line)
+            if "cells watched" in line:
+                break
+    finally:
+        p.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
+        try:
+            p.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+    assert any("[KeyPictures] motion by pictures: 131 of 144 cells watched; area 0,0,1,1; ignored "
+               "0.5625,0.1111,0.25,0.3333 0,0,0.0625,0.1111" in line for line in lines), "".join(lines)

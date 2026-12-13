@@ -53,7 +53,7 @@ class SaraParser(argparse.ArgumentParser):
                 new_args.append(arg)
                 new_args.append(f" {args[i+1]}")
                 i += 2
-            elif arg in ('--geometry', '--zoom') and i + 1 < len(args) and re.match(r'-\d', args[i + 1]):
+            elif arg in ('--geometry', '--zoom', '--motion-area', '--motion-ignore') and i + 1 < len(args) and re.match(r'-\d', args[i + 1]):
                 new_args.append(f"{arg}={args[i + 1]}")
                 i += 2
             else:
