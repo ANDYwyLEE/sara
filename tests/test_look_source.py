@@ -352,7 +352,7 @@ def test_no_key_picture_in_time_and_no_video(tmp_path, monkeypatch):
     wav = tmp_path / "sound.wav"
     with av.open(str(wav), "w") as c:
         s = c.add_stream("pcm_s16le", rate=8000)
-        s.layout = "mono"
+        s.codec_context.layout = "mono"
         f = av.AudioFrame.from_ndarray(np.zeros((1, 800), np.int16), format="s16", layout="mono")
         f.sample_rate, f.pts, f.time_base = 8000, 0, Fraction(1, 8000)
         for p in s.encode(f):
