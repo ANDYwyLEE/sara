@@ -33,6 +33,16 @@ HELD_S = 120.0
 ENV_KEYS = ("TZ", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "LOCALAPPDATA", "APPDATA")
 
 
+def own_runtime(folder):
+    """The environment that keeps a launcher started in a process of its own inside `folder`: a runtime folder that
+    EXISTS (one that is not there sends the launcher to its fallback, the user's own folder in the temp folder) and
+    a temp folder of its own, where Windows has the launcher's folder whatever XDG_RUNTIME_DIR says."""
+    run, temp = os.path.join(str(folder), "run"), os.path.join(str(folder), "temp")
+    os.makedirs(run, mode=0o700, exist_ok=True)
+    os.makedirs(temp, exist_ok=True)
+    return {"XDG_RUNTIME_DIR": run, "TMPDIR": temp, "TEMP": temp, "TMP": temp}
+
+
 GOP_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "world_gop.bin")
 
 

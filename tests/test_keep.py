@@ -680,8 +680,9 @@ def test_the_launcher_answers_sara_keep_without_qt_or_pyav(tmp_path):
     script = f"import sys; sys.path.insert(0, {ROOT!r}); import cams; cams.read_pids = lambda: {{}}; " \
              f"cams.main(['-c', {ini!r}, 'keep', '--days', '1', '--json']); " \
              f"print('HEAVY', [m for m in ('PySide6', 'av', 'numpy') if m in sys.modules], file=sys.stderr)"
+    from api_world import own_runtime
     r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
-                       env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path / "run")))
+                       env=dict(os.environ, **own_runtime(tmp_path)))
     assert "HEAVY []" in r.stderr, r.stderr[-2000:]
     assert json.loads(r.stdout.splitlines()[0])["step"] == "confirm"
 

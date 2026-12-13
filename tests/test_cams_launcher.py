@@ -72,7 +72,11 @@ def home(tmp_path, monkeypatch):
                         ("PIDS_LOCK", tmp_path / ".sara-pids.lock"), ("LOGDIR", tmp_path / "logs"),
                         ("LAYOUTS", tmp_path / "layouts")):
         monkeypatch.setattr(cams, name, str(value))
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    # A runtime folder of its own that EXISTS (one that is not there sends the launcher to its fallback, the
+    # user's own folder in the temp folder, where the fake cameras then left their sockets), and a short one: a
+    # socket's path holds 104 bytes on macOS, where a test's own folder is longer than that.
+    runtime = tempfile.mkdtemp(prefix="sr", dir="/tmp") if os.name != "nt" else str(tmp_path / "run")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", runtime)
     monkeypatch.setenv("DISPLAY", ":99")                  # `start` refuses windows in a session without a display
     monkeypatch.setattr(cams, "EARLY_EXIT_GRACE", 0.3)
     monkeypatch.setattr(cams, "START_ANSWER_S", 0.3)      # the fake camera answers on POSIX only, and not in every test
@@ -82,6 +86,7 @@ def home(tmp_path, monkeypatch):
             os.kill(e["pid"], 9)
         except OSError:
             pass
+    shutil.rmtree(runtime, ignore_errors=True)
 
 
 def run(home, *argv):

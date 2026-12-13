@@ -604,7 +604,8 @@ def test_the_launcher_answers_these_commands_without_qt_or_pyav(tmp_path):
         heavy = [m for m in ("PySide6", "av", "numpy") if m in sys.modules]
         print("HEAVY", heavy, file=sys.stderr)
     """)
-    env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp_path / "run"), XDG_CACHE_HOME=str(tmp_path / "cache"),
-               LOCALAPPDATA=str(tmp_path / "cache"), HOME=str(tmp_path))      # (a Mac's clips: ~/Library/Caches)
+    from api_world import own_runtime
+    env = dict(os.environ, XDG_CACHE_HOME=str(tmp_path / "cache"), LOCALAPPDATA=str(tmp_path / "cache"),
+               HOME=str(tmp_path), **own_runtime(tmp_path))                   # (a Mac's clips: ~/Library/Caches)
     r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, cwd=str(tmp_path))
     assert "HEAVY []" in r.stderr, r.stderr[-2000:]

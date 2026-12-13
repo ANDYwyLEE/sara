@@ -470,7 +470,8 @@ def test_look_asks_every_running_camera_or_the_ones_named(tmp_path, monkeypatch,
     assert look() == 1 and "no camera is running" in capsys.readouterr().out
 
 
-def test_a_camera_of_an_older_sara_is_told_to_be_restarted(monkeypatch, capsys):
+def test_a_camera_of_an_older_sara_is_told_to_be_restarted(tmp_path, monkeypatch, capsys):
+    runtime_here(tmp_path, monkeypatch)                     # `look` makes its folder for stills before it asks
     monkeypatch.setattr(cams, "read_pids", lambda: {"a": {"pid": 11, "control": "s"}})
     monkeypatch.setattr(cams, "alive", lambda pid: True)
     monkeypatch.setattr(cams, "control", lambda *a, **k: {"ok": False, "error": "unknown command 'look'"})
