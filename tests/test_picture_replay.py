@@ -21,7 +21,7 @@ def video(path, seconds=120):
     rng = np.random.default_rng(3)
     with av.open(path, "w") as c:
         s = c.add_stream("libx264", rate=FPS)
-        s.width, s.height, s.pix_fmt = tk.W, tk.H, "yuv420p"
+        s.codec_context.width, s.codec_context.height, s.codec_context.pix_fmt = tk.W, tk.H, "yuv420p"
         s.codec_context.gop_size = GOP
         s.codec_context.options = {"bf": "0", "preset": "ultrafast", "sc_threshold": "0", "keyint_min": str(GOP)}
         on = False

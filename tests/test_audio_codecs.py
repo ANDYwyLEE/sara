@@ -87,5 +87,5 @@ def test_camera_audio_codec_plays_and_records(tmp_path, port, encoder, extra, ra
     w.close()
     with av.open(str(out)) as r:
         a = r.streams.audio[0]
-        assert a.codec_context.name == "aac" and a.rate == f0.sample_rate
+        assert a.codec_context.name == "aac" and a.codec_context.sample_rate == f0.sample_rate
         assert sum(fr.samples for fr in r.decode(audio=0)) > 0

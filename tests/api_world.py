@@ -59,7 +59,7 @@ def _encode_gop():
     buf = io.BytesIO()
     with av.open(buf, "w", format="h264") as c:
         s = c.add_stream("libx264", rate=FPS)
-        s.width, s.height, s.pix_fmt = SIZE[0], SIZE[1], "yuv420p"
+        s.codec_context.width, s.codec_context.height, s.codec_context.pix_fmt = SIZE[0], SIZE[1], "yuv420p"
         s.codec_context.gop_size = GOP
         s.codec_context.options = {"bf": "0", "preset": "ultrafast", "threads": "1"}
         out = []

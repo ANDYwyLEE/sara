@@ -1058,23 +1058,23 @@ class AVWriter:
             self.v_stream = self.container.add_stream(self.v_encoder, rate=self.fps, hwaccel=hw)
         else:
             self.v_stream = self.container.add_stream(self.v_encoder, rate=self.fps)
-        self.v_stream.width = self.width
-        self.v_stream.height = self.height
-        self.v_stream.pix_fmt = _get_best_pix_fmt(self.v_encoder)
         v_ctx = self.v_stream.codec_context
+        v_ctx.width = self.width
+        v_ctx.height = self.height
+        v_ctx.pix_fmt = _get_best_pix_fmt(self.v_encoder)
         c_name = self.v_encoder.lower()
 
         user_pf = self.enc_v_opts.get('pix_fmt')
         if user_pf:
             supported = [f.name for f in (getattr(v_ctx.codec, 'video_formats', None) or [])]
             if supported and user_pf not in supported:
-                logging.warning(f"[AVWriter] {c_name} does not support -pix_fmt {user_pf} (supported: {', '.join(supported)}); keeping {self.v_stream.pix_fmt}")
+                logging.warning(f"[AVWriter] {c_name} does not support -pix_fmt {user_pf} (supported: {', '.join(supported)}); keeping {v_ctx.pix_fmt}")
             else:
-                self.v_stream.pix_fmt = user_pf
+                v_ctx.pix_fmt = user_pf
 
         # what Sara's pictures are converted to. Remembered here: once a hardware encoder that was handed a
         # device is open, the stream names the GPU format (vaapi), which no picture can be converted to.
-        self._v_pix_fmt = self.v_stream.pix_fmt
+        self._v_pix_fmt = v_ctx.pix_fmt
 
         # fine-grained timestamps: real frame timing is kept even when the camera's declared
         # frame rate is wrong; `framerate` still tells the encoder the nominal rate.
@@ -1136,7 +1136,7 @@ class AVWriter:
         if tag:
             try: v_ctx.codec_tag = tag
             except Exception as e: logging.debug(f"[AVWriter] codec_tag {tag} rejected: {e}")
-        logging.debug(f"[AVWriter] video {c_name} pix_fmt={self.v_stream.pix_fmt} gop={getattr(v_ctx, 'gop_size', '?')} opts={v_ctx.options}")
+        logging.debug(f"[AVWriter] video {c_name} pix_fmt={v_ctx.pix_fmt} gop={getattr(v_ctx, 'gop_size', '?')} opts={v_ctx.options}")
 
     def _setup_audio(self, audio_enable, a_encoder):
         self.a_stream = None
@@ -1527,7 +1527,7 @@ class AVWriter:
             w, h = o.width - o.width % 2, o.height - o.height % 2
             if (w, h) != (self.width, self.height):
                 self.width, self.height = w, h
-                self.v_stream.width, self.v_stream.height = w, h
+                self.v_stream.codec_context.width, self.v_stream.codec_context.height = w, h
             logging.info(f"[AVWriter] -vf '{self.vf}' -> {w}x{h} {o.format.name}")
         return out
 

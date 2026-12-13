@@ -80,13 +80,13 @@ def check(name, ok, detail=""):
 def make_clip(path, seconds=10, audio=True):
     with av.open(path, "w") as out:
         v = out.add_stream("libx264", rate=25)
-        v.width, v.height, v.pix_fmt = 640, 360, "yuv420p"
+        v.codec_context.width, v.codec_context.height, v.codec_context.pix_fmt = 640, 360, "yuv420p"
         v.codec_context.gop_size = 25
         v.codec_context.options = {"preset": "ultrafast", "tune": "zerolatency"}
         a = None
         if audio:
             a = out.add_stream("aac", rate=48000)
-            a.layout = "stereo"
+            a.codec_context.layout = "stereo"
         n = seconds * 25
         apts = 0
         for i in range(n):
@@ -300,7 +300,7 @@ def main():
                     vs = c.streams.video[0]
                     n = sum(1 for _ in c.decode(vs))
                     frames.append(n)
-                    print(f"{os.path.relpath(fpath, ROOT)}: {vs.codec_context.name} {vs.width}x{vs.height}, {n} frames, "
+                    print(f"{os.path.relpath(fpath, ROOT)}: {vs.codec_context.name} {vs.codec_context.width}x{vs.codec_context.height}, {n} frames, "
                           f"audio {[s.codec_context.name for s in c.streams.audio]}", flush=True)
             except av.error.FFmpegError as e:
                 check(f"recording {os.path.basename(fpath)} decodes", False, str(e))

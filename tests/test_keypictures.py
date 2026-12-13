@@ -151,7 +151,7 @@ def stream(seconds, block_at):
     out = []
     with av.open(io.BytesIO(), "w", format="h264") as c:
         s = c.add_stream("libx264", rate=FPS)
-        s.width, s.height, s.pix_fmt = W, H, "yuv420p"
+        s.codec_context.width, s.codec_context.height, s.codec_context.pix_fmt = W, H, "yuv420p"
         s.codec_context.gop_size = GOP
         s.codec_context.options = {"bf": "0", "preset": "ultrafast", "threads": "1", "sc_threshold": "0",
                                    "keyint_min": str(GOP)}
@@ -319,7 +319,7 @@ def camera_file(folder, seconds=20):
     path = str(folder / "cam.ts")
     with av.open(path, "w", format="mpegts") as c:
         v = c.add_stream("libx264", rate=FPS)
-        v.width, v.height, v.pix_fmt = W, H, "yuv420p"
+        v.codec_context.width, v.codec_context.height, v.codec_context.pix_fmt = W, H, "yuv420p"
         v.codec_context.gop_size = GOP
         v.codec_context.options = {"bf": "0", "preset": "ultrafast", "sc_threshold": "0", "keyint_min": str(GOP)}
         for i in range(seconds * FPS):

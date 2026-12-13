@@ -511,7 +511,7 @@ def test_parameter_sets_that_come_as_a_packet_become_the_mp4_header(tmp_path, mo
     path = str(tmp_path / "v.mp4")
     out = av.open(path, "w", format="mp4", options={"movflags": movflags} if movflags else {})
     st = out.add_stream("libx264", rate=10)
-    st.width, st.height, st.pix_fmt = 320, 180, "yuv420p"
+    st.codec_context.width, st.codec_context.height, st.codec_context.pix_fmt = 320, 180, "yuv420p"
     ctx = st.codec_context
     ctx.flags &= ~int(av.codec.context.Flags.global_header)      # headers inside the stream, none in the context
     ctx.options = {"bf": "0", "tune": "zerolatency"}

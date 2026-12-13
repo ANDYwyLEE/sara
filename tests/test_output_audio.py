@@ -86,7 +86,7 @@ def test_audio_that_starts_after_the_first_video_frame_gets_a_track(tmp_path):
     w.close()
     with av.open(str(out)) as c:
         a = c.streams.audio[0]
-        assert (a.codec_context.name, a.rate, a.codec_context.layout.name) == ("aac", 16000, "stereo")
+        assert (a.codec_context.name, a.codec_context.sample_rate, a.codec_context.layout.name) == ("aac", 16000, "stereo")
         assert sum(1 for _ in c.decode(video=0)) == 62
     assert len(decoded_audio(out)) / 2 > 16000 * 1.5            # ~2 s of stereo samples
 

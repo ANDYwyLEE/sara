@@ -40,7 +40,7 @@ def _write_clip(path, *, frames=75, audio_s=None, codec="libx264", pix_fmt="yuv4
     w, h = size
     with av.open(str(path), "w", format=fmt) as out:
         v = out.add_stream(codec, rate=25)
-        v.width, v.height, v.pix_fmt = w, h, pix_fmt
+        v.codec_context.width, v.codec_context.height, v.codec_context.pix_fmt = w, h, pix_fmt
         if codec == "libx264":
             v.codec_context.options = {"preset": "ultrafast", "g": str(gop), **({"bf": str(bframes)} if bframes else {})}
         elif options:
@@ -48,7 +48,7 @@ def _write_clip(path, *, frames=75, audio_s=None, codec="libx264", pix_fmt="yuv4
         a = None
         if audio_s:
             a = out.add_stream("aac", rate=48000)
-            a.layout = "mono"
+            a.codec_context.layout = "mono"
         nv = na = 0
         rng = np.random.default_rng(1)
 

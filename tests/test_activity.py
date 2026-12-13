@@ -660,11 +660,11 @@ def camera_with_sound(folder, seconds=3):
     path = str(folder / "cam.ts")
     with av.open(path, "w", format="mpegts") as c:
         v = c.add_stream("libx264", rate=FPS)
-        v.width, v.height, v.pix_fmt = 160, 96, "yuv420p"
+        v.codec_context.width, v.codec_context.height, v.codec_context.pix_fmt = 160, 96, "yuv420p"
         v.codec_context.gop_size = 10
         v.codec_context.options = {"bf": "0", "preset": "ultrafast"}
         a = c.add_stream("aac", rate=16000)
-        a.layout = "mono"
+        a.codec_context.layout = "mono"
         for i in range(seconds * FPS):
             f = av.VideoFrame.from_ndarray(np.full((96, 160, 3), (i * 7) % 255, np.uint8), format="rgb24")
             f.pts = i

@@ -27,7 +27,7 @@ if sys.argv[1] == "--check":
 
 with av.open(sys.argv[1], "w") as c:
     s = c.add_stream("libx264", rate=10)
-    s.width, s.height, s.pix_fmt = 640, 360, "yuv420p"
+    s.codec_context.width, s.codec_context.height, s.codec_context.pix_fmt = 640, 360, "yuv420p"
     for i in range(300):
         f = av.VideoFrame.from_ndarray(np.full((360, 640, 3), (i * 3) % 255, np.uint8), format="rgb24")
         f.pts, f.time_base = i, Fraction(1, 10)

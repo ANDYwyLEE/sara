@@ -287,7 +287,7 @@ def _encoder(container, w, h, rate):
     for name in names:
         try:
             s = container.add_stream(name, rate=rate)
-            s.width, s.height, s.pix_fmt = w, h, "yuv420p"
+            s.codec_context.width, s.codec_context.height, s.codec_context.pix_fmt = w, h, "yuv420p"
             s.codec_context.time_base = TB
             s.time_base = TB
             s.codec_context.options = dict(ENCODER_OPTS.get(name, {}))

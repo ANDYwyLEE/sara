@@ -1872,7 +1872,7 @@ class VideoWorker(QThread):
                                                 f"({_short_err(e)}); audio is ignored until the next connection")
                                 audio_context = None
                     for frame in aframes:
-                        sr = frame.sample_rate or (audio_stream.rate if audio_stream else 0) or 48000
+                        sr = frame.sample_rate or (audio_stream.codec_context.sample_rate if audio_stream else 0) or 48000
                         self.sample_rate = sr
                         self.channels = _nb_channels(frame)
 
@@ -2108,7 +2108,7 @@ def _audio_desc(stream):
         cc = stream.codec_context
         ch = cc.layout.nb_channels if cc.layout else 0
         chs = {0: "", 1: " mono", 2: " stereo"}.get(ch, f" {ch} ch")
-        return f"{cc.name} {stream.rate or cc.sample_rate or '?'} Hz{chs}"
+        return f"{cc.name} {cc.sample_rate or '?'} Hz{chs}"
     except Exception:
         return getattr(getattr(stream, "codec_context", None), "name", None) or "audio"
 

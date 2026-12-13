@@ -44,7 +44,7 @@ def camera_file(folder, name="cam.ts", codec="libx264", n=60, size=(320, 180), *
     path = os.path.join(str(folder), name)
     with av.open(path, "w", format="mpegts" if name.endswith(".ts") else None) as c:
         s = c.add_stream(codec, rate=25)
-        s.width, s.height, s.pix_fmt = size[0], size[1], "yuv420p"
+        s.codec_context.width, s.codec_context.height, s.codec_context.pix_fmt = size[0], size[1], "yuv420p"
         s.codec_context.gop_size = GOP
         s.codec_context.options = {"bf": "0", **({"x265-params": "log-level=error:bframes=0"} if codec == "libx265"
                                                  else {"preset": "ultrafast"}), **opts}
@@ -285,7 +285,7 @@ def test_an_av1_camera_is_av1_whatever_decodes_it(tmp_path):
     path = os.path.join(str(tmp_path), "cam.mkv")
     with av.open(path, "w") as c:
         s = c.add_stream("libsvtav1", rate=25)
-        s.width, s.height, s.pix_fmt = 320, 180, "yuv420p"
+        s.codec_context.width, s.codec_context.height, s.codec_context.pix_fmt = 320, 180, "yuv420p"
         s.codec_context.options = {"preset": "12", "g": str(GOP)}
         for i in range(30):
             f = av.VideoFrame.from_ndarray(np.full((180, 320, 3), (i * 8) % 255, np.uint8), format="rgb24").reformat(format="yuv420p")

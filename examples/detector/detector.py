@@ -219,7 +219,7 @@ class Reader:
         try:
             with av.open(Pipe(p.stdout, self.stopping), format="matroska") as c:
                 video = c.streams.video[0]
-                video.thread_type = "AUTO"
+                video.codec_context.thread_type = "AUTO"
                 for frame in c.decode(video):
                     t = start + float(frame.pts * video.time_base)     # when its packet came to Sara: a WHEN
                     if since and round(t, 3) <= round(since, 3):

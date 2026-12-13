@@ -293,10 +293,10 @@ def test_a_copy_of_the_recordings_carries_their_sound(tmp_path):
     with av.open(path, "w", format="mp4", options={"movflags": "+frag_keyframe+empty_moov"}) as c:
         c.metadata["date"] = recordings.start_text(T0)
         v = c.add_stream("libx264", rate=25)
-        v.width, v.height, v.pix_fmt = 64, 48, "yuv420p"
+        v.codec_context.width, v.codec_context.height, v.codec_context.pix_fmt = 64, 48, "yuv420p"
         v.codec_context.options = {"preset": "ultrafast", "g": "25"}
         a = c.add_stream("aac", rate=16000)
-        a.layout = "mono"
+        a.codec_context.layout = "mono"
         for i in range(250):
             f = av.VideoFrame.from_ndarray(np.full((48, 64, 3), i % 255, np.uint8), format="rgb24")
             f.pts = i

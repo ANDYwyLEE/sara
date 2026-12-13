@@ -66,7 +66,7 @@ def replay(path, start=0.0, old=False, looks=None, forget_s=None, pad=None, cell
     with av.open(path) as c:
         s = c.streams.video[0]
         s.codec_context.skip_frame = "NONKEY"
-        s.thread_type = "SLICE"         # (frame threads would hand pictures back later than their packet)
+        s.codec_context.thread_type = "SLICE"       # (frame threads would hand pictures back later than their packet)
         prev, first = None, None
         for packet in c.demux(s):
             if packet.pts is None or not packet.size:

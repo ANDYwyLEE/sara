@@ -73,7 +73,7 @@ def test_decoded_mjpeg_422_reaches_both_queues(tmp_path):
     path = tmp_path / "m.avi"
     with av.open(str(path), "w") as out:
         s = out.add_stream("mjpeg", rate=25)
-        s.width, s.height, s.pix_fmt = 641, 361, "yuvj422p"
+        s.codec_context.width, s.codec_context.height, s.codec_context.pix_fmt = 641, 361, "yuvj422p"
         f = av.VideoFrame.from_ndarray(np.full((361, 641, 3), 99, np.uint8), format="rgb24").reformat(format="yuvj422p")
         f.pts = 0
         for p in s.encode(f): out.mux(p)

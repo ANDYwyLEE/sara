@@ -55,7 +55,7 @@ def test_clip(tmp_path_factory):
     path = tmp_path_factory.mktemp("media") / "clip.mp4"
     with av.open(str(path), "w") as out:
         v = out.add_stream("libx264", rate=25)
-        v.width, v.height, v.pix_fmt = 320, 180, "yuv420p"
+        v.codec_context.width, v.codec_context.height, v.codec_context.pix_fmt = 320, 180, "yuv420p"
         v.codec_context.options = {"preset": "ultrafast", "tune": "zerolatency"}
         for i in range(75):
             img = np.zeros((180, 320, 3), dtype=np.uint8)

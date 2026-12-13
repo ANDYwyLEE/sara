@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-13 — PyAV 19.1.0: no deprecated stream attributes
+
+PyAV 19.1.0 deprecates the attributes a stream handed on to its codec context (`stream.width`, `stream.pix_fmt`, an audio stream's `rate` and `layout`, `thread_type` and the rest; `stream.cctx` is the new name of the context, and 19.0.2 does not have it). Sara set and read some of them, and with 19.1.0 the suite printed 747 deprecation warnings from 57 places, six attributes in all. Sara now names `stream.codec_context`, which both versions have, everywhere: the recorder (`avwriter.py`), the H.264 encoder of `sara clip`, the description of a camera's sound and its sample rate (`videoworker.py`), `tools/picture_replay.py`, `tools/ci_clip.py`, `examples/detector`, the Windows test script and the tests. Users saw none of it but the warnings; nothing else changed.
+
+- **The same files**: each attribute was compared on the stream and on its context in both versions, on streams that are written and streams that are read (video: 23 attributes, sound: 11): every one gives the same value, and the ones Sara sets (width, height, pix_fmt, thread_type, layout) set the same on the context whichever is named (an audio context's `rate` is its `sample_rate` in both). Recordings made by the recorder before and after the change from the same pictures and sound with libx264 (MP4; Matroska with `-pix_fmt yuv444p`; a `-pix_fmt` the encoder refuses; `-vf transpose=1` and `-vf scale=162:91`, which set the size after the first picture) are identical byte for byte, with 19.0.2 and with 19.1.0.
+- **Runs**: with 19.1.0 the suite passes with no warning at all (1136 passed, 13 skipped; before: 747 warnings); with 19.0.2 1137 passed, 12 skipped.
+
 ## 2026-12-13 — Version 2 on Windows: `sara keep` deletes, `sara stream` streams
 
 The commands of version 2 were written on Linux, and their tests had never passed on Windows: GitHub's Windows runner (Python 3.13) failed 36 of them (1021 passed, 88 skipped). Now none fails there: 1072 passed, 75 skipped (each skip a thing Windows does not have: Unix sockets, /proc, time zones set by tzset, desktop entries), and macOS passes as before (1111 passed, 38 skipped).
