@@ -682,7 +682,8 @@ def test_the_worker_hands_over_every_packet_every_sound_frame_and_the_end_of_the
     from videoworker import VideoWorker
     w = VideoWorker(str(tmp_path / "none.ts"), 30, False, None, True, None, recent=60)
     w.kept_only = True                      # nothing decodes the pictures: they are counted all the same
-    w.activity = Activity(str(tmp_path / "events"), clock=lambda: 0.0)
+    # (a moment of these years: Windows' localtime takes no moment before 1970, which the 30 days before 0 are)
+    w.activity = Activity(str(tmp_path / "events"), clock=lambda: 1.8e9)
     with av.open(camera_with_sound(tmp_path)) as c:
         w._stream_loop(c, "file")
     rows = w.activity.samples()

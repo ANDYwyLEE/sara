@@ -2,6 +2,7 @@
 import hashlib
 import os
 import json
+import re
 import sys
 import tempfile
 import time
@@ -408,6 +409,16 @@ def test_look_s_line_for_a_camera():
     assert cams.look_line("gate", 4, no, True) == "gate  no_pictures: no picture yet."
 
 
+def runtime_here(tmp_path, monkeypatch):
+    """The launcher's folder for the session (control sockets, stills) in this test's own: XDG_RUNTIME_DIR, and on
+    Windows, which has none, the temporary folder it uses instead -> where runtime_dir() now is."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    folder = tmp_path / ("sara-" + re.sub(r"\W", "_", os.environ.get("USERNAME", "user")) if os.name == "nt" else "sara")
+    assert cams.runtime_dir() == str(folder)
+    return folder
+
+
 def test_look_asks_every_running_camera_or_the_ones_named(tmp_path, monkeypatch, capsys):
     asked = {}
 
@@ -426,7 +437,7 @@ def test_look_asks_every_running_camera_or_the_ones_named(tmp_path, monkeypatch,
     monkeypatch.setattr(cams, "read_pids", lambda: pids)
     monkeypatch.setattr(cams, "alive", lambda pid: pid != 14)
     monkeypatch.setattr(cams, "control", control)
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    folder = runtime_here(tmp_path, monkeypatch) / "look"
     listed = [cams.Camera(i, {"url": "rtsp://x/1"}) for i in ("a", "b", "c", "gone", "never")]
     look = lambda *words: sara(monkeypatch, listed)("look", *words)      # noqa: E731
 
@@ -434,7 +445,6 @@ def test_look_asks_every_running_camera_or_the_ones_named(tmp_path, monkeypatch,
     out = capsys.readouterr().out.splitlines()
     assert [line.split()[0] for line in out] == ["a", "b"] and set(asked) == {"sock-a", "sock-b"}
     req, timeout = asked["sock-a"]
-    folder = tmp_path / "sara" / "look"
     assert req["cmd"] == "look" and req["width"] == 640 and timeout == cams.LOOK_ANSWER_S
     assert os.path.dirname(req["path"]) == str(folder) and os.path.basename(req["path"]).startswith("a-")
     assert sorted(os.listdir(folder)) == sorted(os.path.basename(asked[s][0]["path"]) for s in ("sock-a", "sock-b"))
@@ -474,8 +484,9 @@ def test_a_camera_of_an_older_sara_is_told_to_be_restarted(monkeypatch, capsys):
 
 
 def test_old_stills_leave_the_launcher_s_folder(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    expected = str(runtime_here(tmp_path, monkeypatch) / "look")
     folder = cams.look_dir()
+    assert folder == expected
     old, new, other = (os.path.join(folder, n) for n in ("a-1.jpg", "a-2.jpg", "notes.txt"))
     for p in (old, new, other):
         open(p, "w").close()
@@ -546,9 +557,10 @@ def test_a_camera_s_event_folder_comes_from_what_it_runs_with(tmp_path, monkeypa
     cam = lambda opts, name="Front door": cams.Camera("gate", {"url": "rtsp://x/1", "name": name, "opts": opts})  # noqa: E731
     assert cams.events_folder(cam(""), {}) is None                                  # no --events, no files
     assert cams.events_folder(cam("--events"), {}) == os.path.join(str(tmp_path), ".", "events", "Front_door")
-    assert cams.events_folder(cam("--events --output-dir /data/cams"), {}) == "/data/cams/events/Front_door"
-    assert cams.events_folder(cam("--events-dir=/data/ev"), {}) == "/data/ev/Front_door"
-    assert cams.events_folder(cam(""), {"opts": "--events-dir /data/ev"}) == "/data/ev/Front_door"     # [defaults]
+    here = lambda *p: os.path.join(str(tmp_path), *p)      # noqa: E731  (Windows: /data is on the drive of HERE)
+    assert cams.events_folder(cam("--events --output-dir /data/cams"), {}) == here("/data/cams", "events", "Front_door")
+    assert cams.events_folder(cam("--events-dir=/data/ev"), {}) == here("/data/ev", "Front_door")
+    assert cams.events_folder(cam(""), {"opts": "--events-dir /data/ev"}) == here("/data/ev", "Front_door")  # [defaults]
     st = {"ok": True, "activity": {"dir": "/run/it/says"}}
     assert cams.events_folder(cam(""), {}, st) == "/run/it/says"
     os.makedirs(tmp_path / "events" / "Front_door")                                 # an earlier `sara start gate --events`
