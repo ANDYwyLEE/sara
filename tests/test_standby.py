@@ -300,7 +300,8 @@ pytest.importorskip("PySide6.QtNetwork")
 def address(tmp_path, monkeypatch):
     if os.name == "nt":
         import uuid
-        return f"sara-test-{uuid.uuid4().hex[:8]}"
+        yield f"sara-test-{uuid.uuid4().hex[:8]}"       # (a pipe's name; `yield`: this is a generator, as below)
+        return
     run = tempfile.mkdtemp(prefix="sb", dir="/tmp")
     monkeypatch.setenv("XDG_RUNTIME_DIR", run)
     yield cams.control_address("cam1")
@@ -494,7 +495,7 @@ def home(tmp_path, monkeypatch):
                         ("PIDS_LOCK", tmp_path / ".sara-pids.lock"), ("LOGDIR", tmp_path / "logs"),
                         ("LAYOUTS", tmp_path / "layouts")):
         monkeypatch.setattr(cams, name, str(value))
-    runtime = tempfile.mkdtemp(prefix="sr", dir="/tmp")
+    runtime = tempfile.mkdtemp(prefix="sr", dir="/tmp") if os.name != "nt" else str(tmp_path / "run")
     monkeypatch.setenv("XDG_RUNTIME_DIR", runtime)
     monkeypatch.setenv("DISPLAY", ":99")
     monkeypatch.setattr(cams, "EARLY_EXIT_GRACE", 0.3)
