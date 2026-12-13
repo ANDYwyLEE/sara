@@ -5,7 +5,8 @@ video.  For a recording of your own
 or a capture of `sara stream`: to see what the rule finds and misses in a scene before relying on it, and what a
 change of a constant would do.
 
-    python tools/picture_replay.py FILE [--start WHEN] [--json] [--cells] [--old] [--sizes] [--sizes-only]
+    python tools/picture_replay.py FILE [FILE ...] [--start WHEN] [--json] [--cells] [--old] [--sizes]
+                                   [--sizes-only] [--area R] [--ignore R]
                                    [--looks N] [--alike A] [--forget S] [--pad N] [--cell-level L]
                                    [--ratio R] [--floor B] [--base-s S] [--base-q Q] [--steady-s S] [--plain]
                                    [--quiet S]
@@ -21,6 +22,17 @@ counted them in its samples (each packet at the second of its timestamp: give --
 clock, which is where a camera's seconds begin), and --sizes-only runs that alone and decodes nothing (half an
 hour of a 25-a-second camera in a few seconds).  --ratio, --floor, --base-s, --base-q, --steady-s and --plain
 are the size rule's, as tools/motion_replay.py takes them (which replays the samples cameras wrote, not a file).
+
+--area R and --ignore R (each may be given several times) are a camera's --motion-area and --motion-ignore:
+the regions rx,ry,rw,rh where motion by pictures is looked for, and where what changes does not count, taken
+into cells by the camera's own code (keypictures.watched_cells).  So a region can be tried on a recording before
+it goes into cameras.ini.
+
+Several FILEs are replayed one after the other as one camera that ran through them (a camera's recording
+folder, its files in the order given): the cells' looks, the clock's cells and an open event go on from one
+file to the next, as they did at the camera, and a key picture is compared with the last of the file before
+where it came at most GAP_S after it.  Their times are moments: each file's timestamp 0 is the moment its
+`date` tag says (Sara's recordings carry one), or --start for the first file and each next one where it ends.
 
 --old replays the rule as it was before cells remembered their looks (no looks, the region not widened, a cell
 that changes at most key pictures muted whenever that begins).  --cells prints every key picture that had changed
@@ -41,15 +53,29 @@ import keypictures as kp        # noqa: E402
 import util                     # noqa: E402
 
 
+GAP_S = 30.0        # (several files) a key picture this soon after the last of the file before is compared with it
+
+
+def file_start(path):
+    """The moment of a file's timestamp 0 as its `date` tag says it (Sara's recordings), or None."""
+    import recordings
+    return recordings.head_start(path)
+
+
 def replay(path, start=0.0, old=False, looks=None, forget_s=None, pad=None, cell_level=None, quiet=None,
-           sizes=False, each=None, alike=None, rule=None, pictures=True):
+           sizes=False, each=None, alike=None, rule=None, pictures=True, areas=(), ignores=()):
     """The motion end records the rule makes of a file's key pictures -> (records, summary).  each(t, cells,
     changed, region) is called for every key picture compared.  `rule`: an activity.Rule (its quiet is `quiet`
-    where that is given); `pictures` False: the key pictures are not decoded (with `sizes`, the size rule alone)."""
+    where that is given); `pictures` False: the key pictures are not decoded (with `sizes`, the size rule alone).
+    `path` may be a list of files, replayed as one camera (their starts: file_start, else where the one before
+    ended; `start` is the first's where it has none).  areas, ignores: regions (rx, ry, rw, rh), as the camera's
+    --motion-area and --motion-ignore."""
     import av
+    paths = [path] if isinstance(path, str) else list(path)
     if old:
         looks, pad = 0, 0
     k = kp.KeyPictures(lambda *a: None, looks=looks, forget_s=forget_s, pad=pad, mute_later=old, alike=alike)
+    k.regions(areas, ignores, "the replay")             # (as the camera: keypictures.watched_cells)
     clock = [start]
     rule = rule or activity.Rule()
     if quiet is not None:
@@ -58,45 +84,60 @@ def replay(path, start=0.0, old=False, looks=None, forget_s=None, pad=None, cell
     got = []
     keep = a._record
     a._record = lambda rec: (got.append(rec), keep(rec))
-    summary = {"file": os.path.basename(path), "key_pictures": 0, "compared": 0, "seconds": 0.0,
-               "decode_ms": 0.0, "small_ms": 0.0, "judge_ms": 0.0}
+    summary = {"file": os.path.basename(paths[0]) if len(paths) == 1 else f"{len(paths)} files",
+               "key_pictures": 0, "compared": 0, "seconds": 0.0, "decode_ms": 0.0, "small_ms": 0.0,
+               "judge_ms": 0.0}
     if cell_level is not None:
         os.environ["SARA_MOTION_CELL_LEVEL"] = str(cell_level)      # (read by keypictures.cell_level)
     level = kp.cell_level()
-    with av.open(path) as c:
-        s = c.streams.video[0]
-        s.codec_context.skip_frame = "NONKEY"
-        s.codec_context.thread_type = "SLICE"       # (frame threads would hand pictures back later than their packet)
-        prev, first = None, None
-        for packet in c.demux(s):
-            if packet.pts is None or not packet.size:
-                continue
-            t = start + float(packet.pts * packet.time_base)
-            first = t if first is None else first
-            clock[0] = max(clock[0], t)
-            if packet.is_keyframe or sizes:
-                a.video(packet.size, packet.is_keyframe, t)
-            if not packet.is_keyframe or not pictures:
-                continue
-            b = time.perf_counter()
-            frames = [f for f in s.codec_context.decode(packet) if f.width]
-            summary["decode_ms"] += (time.perf_counter() - b) * 1000
-            if not frames:
-                continue
-            b = time.perf_counter()
-            pic = kp.small(frames[-1])
-            summary["small_ms"] += (time.perf_counter() - b) * 1000
-            summary["key_pictures"] += 1
-            if prev is not None:
+    prev, first, last, seconds = None, None, None, 0.0
+    for i, p in enumerate(paths):
+        if len(paths) > 1:
+            at = file_start(p)
+            if at is None:
+                at = start if i == 0 else clock[0]
+            start = at
+        file_first, joined = None, i == 0
+        with av.open(p) as c:
+            s = c.streams.video[0]
+            s.codec_context.skip_frame = "NONKEY"
+            s.codec_context.thread_type = "SLICE"   # (frame threads would hand pictures back later than their packet)
+            for packet in c.demux(s):
+                if packet.pts is None or not packet.size:
+                    continue
+                t = start + float(packet.pts * packet.time_base)
+                first = t if first is None else first
+                file_first = t if file_first is None else file_first
+                clock[0] = max(clock[0], t)
+                if packet.is_keyframe or sizes:
+                    a.video(packet.size, packet.is_keyframe, t)
+                if not packet.is_keyframe or not pictures:
+                    continue
                 b = time.perf_counter()
-                cells, region = k.judge(prev, pic, t)
-                summary["judge_ms"] += (time.perf_counter() - b) * 1000
-                summary["compared"] += 1
-                a.pictures(t, cells, region)
-                if each is not None:
-                    each(t, cells, int(kp.changed(prev, pic).sum()), region)
-            prev = pic
-        summary["seconds"] = round((clock[0] - first) if first is not None else 0.0, 1)
+                frames = [f for f in s.codec_context.decode(packet) if f.width]
+                summary["decode_ms"] += (time.perf_counter() - b) * 1000
+                if not frames:
+                    continue
+                b = time.perf_counter()
+                pic = kp.small(frames[-1])
+                summary["small_ms"] += (time.perf_counter() - b) * 1000
+                summary["key_pictures"] += 1
+                if not joined:              # the first key picture of a next file
+                    joined = True
+                    if last is None or not 0 <= t - last <= GAP_S:
+                        prev = None
+                if prev is not None and prev.shape == pic.shape:
+                    b = time.perf_counter()
+                    cells, region = k.judge(prev, pic, t)
+                    summary["judge_ms"] += (time.perf_counter() - b) * 1000
+                    summary["compared"] += 1
+                    a.pictures(t, cells, region)
+                    if each is not None:
+                        each(t, cells, int(kp.changed(prev, pic).sum()), region)
+                prev, last = pic, t
+        if file_first is not None:
+            seconds += clock[0] - file_first
+    summary["seconds"] = round(seconds, 1)
     clock[0] += 3600
     a.close()
     n = max(1, summary["compared"])
@@ -110,13 +151,16 @@ def replay(path, start=0.0, old=False, looks=None, forget_s=None, pad=None, cell
     summary["rule"] = {"old": bool(old), "looks": 0 if k.looks is None else k.looks.n,
                        "forget_s": None if k.looks is None else k.looks.forget,
                        "alike": None if k.looks is None else k.looks.alike, "pad": k.pad,
-                       "cell_level": level, "quiet_s": a.rule.quiet}
+                       "cell_level": level, "quiet_s": a.rule.quiet,
+                       "area": [api.region_text(r) for r in k.areas],
+                       "ignore": [api.region_text(r) for r in k.ignores],
+                       "watched_cells": None if k.watch is None else int(k.watch.sum())}
     return ends, summary
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("file")
+    ap.add_argument("file", nargs="+", help="a video file; several: replayed as one camera, one after the other")
     ap.add_argument("--start", help="the moment of the file's timestamp 0 (else seconds into the file)")
     ap.add_argument("--json", action="store_true", help="one JSON object a line")
     ap.add_argument("--cells", action="store_true", help="every key picture with changed cells, too")
@@ -139,14 +183,28 @@ def main(argv=None):
     ap.add_argument("--plain", action="store_true", help="sizes: the rule before 2026-12-12 (the second's largest "
                     "picture not left out, the median as baseline)")
     ap.add_argument("--quiet", type=float, help=f"seconds an event ends after ({api.MOTION_QUIET_S:g})")
+    ap.add_argument("--area", action="append", metavar="R", help="motion by pictures is looked for in this region "
+                    "only (rx,ry,rw,rh; a camera's --motion-area); may repeat")
+    ap.add_argument("--ignore", action="append", metavar="R", help="what changes in this region does not count "
+                    "(a camera's --motion-ignore); may repeat")
     o = ap.parse_args(argv)
-    if not os.path.isfile(o.file):
-        print(f"{o.file}: no such file", file=sys.stderr)
+    for f in o.file:
+        if not os.path.isfile(f):
+            print(f"{f}: no such file", file=sys.stderr)
+            return 2
+    try:
+        areas = [kp.parse_region("--area", r) for r in o.area or []]
+        ignores = [kp.parse_region("--ignore", r) for r in o.ignore or []]
+        kp.watched_cells(areas, ignores, "--area and --ignore")
+    except ValueError as e:
+        print(e, file=sys.stderr)
         return 2
     start = util.parse_when(o.start) if o.start else 0.0
 
+    moments = bool(o.start) or len(o.file) > 1
+
     def when(t):
-        return time.strftime("%H:%M:%S", time.localtime(t)) + f".{int(t * 10) % 10}" if o.start else f"{t:8.1f}"
+        return time.strftime("%H:%M:%S", time.localtime(t)) + f".{int(t * 10) % 10}" if moments else f"{t:8.1f}"
 
     def each(t, cells, changed, region):
         if not changed:
@@ -158,10 +216,11 @@ def main(argv=None):
     rule = activity.Rule(ratio=o.ratio, floor=o.floor, base_s=o.base_s, base_q=o.base_q, steady_s=o.steady_s,
                          plain=o.plain)
     try:
-        ends, summary = replay(o.file, start, o.old, o.looks, o.forget, o.pad, o.cell_level, o.quiet,
-                               o.sizes or o.sizes_only, each if o.cells else None, o.alike, rule, not o.sizes_only)
+        ends, summary = replay(o.file[0] if len(o.file) == 1 else o.file, start, o.old, o.looks, o.forget, o.pad,
+                               o.cell_level, o.quiet, o.sizes or o.sizes_only, each if o.cells else None, o.alike,
+                               rule, not o.sizes_only, areas, ignores)
     except Exception as e:
-        print(f"{o.file}: cannot be read as video ({type(e).__name__}: {e})", file=sys.stderr)
+        print(f"{' '.join(o.file)}: cannot be read as video ({type(e).__name__}: {e})", file=sys.stderr)
         return 1
     for r in ends:
         if o.json:
@@ -181,7 +240,9 @@ def main(argv=None):
               f"{summary['compared']} key pictures compared; rule: "
               + ("old (no looks, no widening), " if r["old"] else
                  f"looks {r['looks']}, alike {r['alike']:g}, forget {r['forget_s']:g} s, pad {r['pad']}, ")
-              + f"cell level {r['cell_level']:g}, quiet {r['quiet_s']:g} s; per key picture: "
+              + f"cell level {r['cell_level']:g}, quiet {r['quiet_s']:g} s; "
+              + (f"{r['watched_cells']} of {kp.GX * kp.GY} cells watched; " if r["watched_cells"] is not None else "")
+              + "per key picture: "
               f"decode {summary['decode_ms']} ms, made small {summary['small_ms']} ms, compared "
               f"{summary['judge_ms']} ms; looks kept {summary['looks_kb']} kB")
         if summary["sizes"]:
