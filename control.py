@@ -31,6 +31,9 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 FRESH_FRAME_S = 3.0      # a frame this recent means the camera is playing, whatever the overlay said last
+STOP_TELL_MS = 300       # a camera on standby stopped while a request waits: its reply is written before it quits
+WAIT_STREAM_S = 13.0     # a stream of a camera on standby waits this long for its connection's first key picture
+                         # (the launcher waits cams.STREAM_WAIT_S, 15 s, for the stream's reply)
 
 
 def _player_state(p):
@@ -49,6 +52,11 @@ def _activity(core):
 def _recent(core):
     """The camera's memory of its last packets (recent.py); None where it has none."""
     return getattr(getattr(core, "vid_worker", None), "recent", None)
+
+
+def _standby(core):
+    """standby.Standby of a camera on standby (`sara standby ID`); None for any other."""
+    return getattr(core, "standby", None)
 
 
 class ControlServer(QObject):
@@ -155,12 +163,28 @@ class ControlServer(QObject):
         except (TypeError, ValueError):
             start = None
 
+        sb = _standby(self.core)
+
         def run():
             try:
+                if sb is not None:
+                    # connects where it has no connection; the stream is use while it is open (standby.py)
+                    gen, made = sb.wake()
+                    if made:
+                        from recent import LookError
+                        try:
+                            sb.wait_key(gen, limit=WAIT_STREAM_S)
+                        except LookError as e:
+                            from api import failure
+                            sock.settimeout(5.0)
+                            sock.sendall((json.dumps(failure(e.code, str(e))) + "\n").encode())
+                            return
                 recent.relay.serve(sock, start)
             except Exception as e:
                 logging.warning(f"[Control] a stream ended: {type(e).__name__}: {e}")
             finally:
+                if sb is not None:
+                    sb.done()
                 for how in (lambda: sock.shutdown(socket.SHUT_RDWR), sock.close):
                     try:
                         how()                            # the caller sees the end; Qt sees it and drops its socket
@@ -197,7 +221,10 @@ class ControlServer(QObject):
             return {"ok": True, **self.status()}
         if cmd == "stop":
             logging.info("[Control] stop requested")
-            QTimer.singleShot(0, self.quit_fn)
+            sb = _standby(self.core)
+            if sb is not None:
+                sb.stop()                                # a request waiting for a key picture is told why, at once
+            QTimer.singleShot(STOP_TELL_MS if sb is not None and sb.busy else 0, self.quit_fn)
             return {"ok": True}
         if cmd == "place":
             return self.place(req.get("geometry"), req.get("zoom"))
@@ -207,6 +234,8 @@ class ControlServer(QObject):
             if recent is None:
                 return {"ok": False, "error": "no_pictures",
                         "message": "this camera keeps no pictures in memory (its log says why)"}
+            if _standby(self.core) is not None:
+                return self._standby_answer(cmd, req, recent)
             if cmd == "look":
                 from recent import answer
                 return answer(recent, req)
@@ -220,12 +249,54 @@ class ControlServer(QObject):
                                                                "connection (its log says why)"}
         if cmd in ("events", "samples"):
             act = _activity(self.core)
+            if act is None and _standby(self.core) is not None:
+                return {"ok": False, "error": "not_recorded",
+                        "message": "this camera is on standby: it keeps no record of what happens"}
             if act is None:
                 return {"ok": False, "error": "not_recorded",
                         "message": "this camera keeps no record of what happens (its log says why)"}
             import activity
             return activity.answer(act, req)
         return {"ok": False, "error": "unknown_command", "message": f"unknown command {cmd!r}"}
+
+    def _standby_answer(self, cmd, req, recent):
+        """`look` or `clip` of a camera on standby, on the request's own thread.  A still of now wakes it and waits
+        here for the first key picture of the connection (standby.py says why the camera waits, not the launcher);
+        a moment before the connection is not in memory (`not_held`, and the launcher asks the recordings); a clip
+        wakes it and is answered by what memory holds."""
+        import time as time_
+        from api import failure
+        from recent import LookError, answer
+        import clip
+        sb, t0, asked = _standby(self.core), time_.monotonic(), time_.time()
+        moment = cmd == "clip" or req.get("at") is not None or req.get("from") is not None
+        if moment and not sb.connected():
+            if cmd == "clip":
+                sb.wake()
+                sb.done()
+            return failure("not_held", f"{self.camera_id} was on standby without a connection: memory holds nothing "
+                                       f"before " + ("the connection this request has begun" if cmd == "clip" else
+                                                     "its next connection, which a still of now makes") + ".",
+                           held=recent.held())
+        gen, made = sb.wake()
+        try:
+            if made:
+                try:
+                    sb.wait_key(gen)
+                except LookError as e:
+                    return failure(e.code, str(e), held=recent.held())
+            reply = answer(recent, req) if cmd == "look" else clip.answer(recent, req)
+        finally:
+            sb.done()
+        if made and reply.get("ok"):
+            reply["source"] = "camera"
+            reply["ms"] = round((time_.monotonic() - t0) * 1000)
+            reply["notes"] = [*reply.get("notes", []), f"{self.camera_id} was on standby: connected for this still"]
+            times = dict(sb.times)
+            stages = ", ".join(f"{name} +{times[k] - asked:.3f} s" for k, name in
+                               (("opened", "connected"), ("first", "first packet"), ("key", "key picture")) if k in times)
+            logging.info(f"[Standby] a still woke it at {asked:.3f}: {stages}, answered +{time_.time() - asked:.3f} s")
+        return reply
 
     def status(self):
         core = self.core
@@ -262,6 +333,19 @@ class ControlServer(QObject):
         if act is not None:
             st["activity"] = act.summary()               # the last hour's events, and where they are written
             st["fps"] = act.fps()
+        sb = _standby(core)
+        if sb is not None:
+            s = sb.state()
+            st["standby"] = s                            # (cams.py: the mode of `sara cameras` and `sara standby`)
+            facts = s["facts"] or {}
+            if facts.get("width") and facts.get("height"):
+                st["video"] = f"{facts['width']}x{facts['height']}"
+            st["video_codec"] = facts.get("codec")
+            st["fps"] = facts.get("fps")
+            st["audio_codec"] = facts.get("audio")
+            st["playing"] = bool(st["playing"] and s["connected"])
+            if not s["connected"]:
+                st["held"] = None                        # no connection: memory holds nothing
         keeper = getattr(core, "keeper", None)
         if keeper is not None:
             st["keep"] = keeper.state()                  # its `sara keep` rule, enforced by this process (keep.py)

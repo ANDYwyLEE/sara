@@ -145,6 +145,29 @@ AV_NOISE = (
 )
 
 
+# FFmpeg's lines about a stream analysis that short probing cuts short (camsource.SHORT_PROBE), said by the open of a
+# camera on standby at every wake (standby.py): the analysis decodes the first packet it reads, which is seldom a key
+# picture (h264_refs.c, AV_LOG_ERROR), and it saw too few pictures for a frame rate, which the camera's kept facts
+# give (utils.c, AV_LOG_WARNING); a camera whose session description has no parameter sets gives no size that way
+# (demux.c, AV_LOG_WARNING), and is opened once more with normal probing (videoworker._standby_open says so at DEBUG).
+# Demoted to DEBUG on the thread that opens, while it opens (short_open), and nowhere else: the same line from a
+# camera's own decoder or its normal open stays what it is.
+SHORT_OPEN_NOISE = ("Missing reference picture", "not enough frames to estimate rate", "Could not find codec parameters")
+_short_open = set()
+
+
+@contextlib.contextmanager
+def short_open():
+    """FFmpeg's SHORT_OPEN_NOISE lines of this thread are DEBUG lines while it is inside (an av.open() with
+    short probing: FFmpeg's analysis runs on the thread that opens)."""
+    me = threading.get_ident()
+    _short_open.add(me)
+    try:
+        yield
+    finally:
+        _short_open.discard(me)
+
+
 class AVNoiseFilter(logging.Filter):
     """AV_NOISE applied to PyAV's libav.* records.  A handler filter: a filter on the "libav" logger
     never sees the records of its children (libav.h264, ...).  PyAV's own "Some options were not
@@ -161,6 +184,11 @@ class AVNoiseFilter(logging.Filter):
         if not record.name.startswith("libav"):
             return True
         msg = record.getMessage()
+        if record.thread in _short_open and any(n in msg for n in SHORT_OPEN_NOISE):
+            if record.levelno > logging.DEBUG:
+                record.levelno = logging.DEBUG
+                record.levelname = logging.getLevelName(logging.DEBUG)
+            return logging.getLogger().isEnabledFor(logging.DEBUG)
         for needle, action in AV_NOISE:
             if needle in msg:
                 if action == DROP:

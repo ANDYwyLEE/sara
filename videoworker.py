@@ -12,6 +12,7 @@ import random
 import logging
 import traceback
 import queue
+import contextlib
 from collections import deque
 
 import numpy as np
@@ -33,6 +34,7 @@ from campacket import CamStream, CamPacket, FRAME, PACKET
 from recent import Recent
 from activity import Activity
 from keypictures import KeyPictures, enabled as key_pictures_enabled
+from standby import facts_text as standby_facts_text
 
 import av
 from av.codec.hwaccel import HWAccel, hwdevices_available
@@ -115,6 +117,9 @@ HW_ANSWER_S = 5.0            # less than the 10 s without a picture that end a c
 _LEFT_BEHIND = []           # decoders that never answered: their thread is inside them, they are not freed
 
 _NOT_IMPLEMENTED = getattr(av.error, "NotImplementedError", ())    # ENOSYS, as PyAV raises it
+# what a camera that refuses or does not answer says at av.open(): opening it again with normal probing would not help
+_REFUSALS = tuple(e for e in (av.error.HTTPClientError, av.error.HTTPServerError, getattr(av.error, "HTTPError", None),
+                              av.error.ExitError, av.error.TimeoutError, av.error.ConnectionRefusedError) if e)
 HW_RETRY_S = 300.0          # a hardware decoder that failed is tried again after 5 min, then 10, 20, ...
 HW_RETRY_MAX_S = 3600.0
 GIVE_UP_KEYFRAMES = 3       # a decoder with no picture after this many keyframes has failed
@@ -827,8 +832,12 @@ class VideoWorker(QThread):
     sz_sig = Signal(int, int) # (w, h)
     exit_sig = Signal()
 
-    def __init__(self, url, fps_disp, opengl, accel, headless, ffmpeg, gpu=None, recent=0.0):
+    def __init__(self, url, fps_disp, opengl, accel, headless, ffmpeg, gpu=None, recent=0.0, standby=None):
         super().__init__()
+        # sara standby: no connection until a picture is asked for (standby.Standby; None: a camera as ever)
+        self.standby = standby
+        self._short_ok = True           # (on standby) short probing gives this camera's codec and size
+        self._ffmpeg = ffmpeg or ""
         self.url = url                  # as typed by the user (may be onvif://, xmeye://, '0', ...)
         self.fps_disp = fps_disp
         self.opengl = opengl
@@ -911,7 +920,9 @@ class VideoWorker(QThread):
         # motion by pictures: each key picture made small and compared with the one before, on a thread of its
         # own (keypictures.py); None where SARA_MOTION_PICTURES=0
         self.key_pictures = KeyPictures(lambda t, cells, region: self._note("pictures", t, cells, region)) \
-            if key_pictures_enabled() else None
+            if key_pictures_enabled() and standby is None else None
+        if standby is not None:
+            self.activity = None        # on standby nothing is recorded of what happens, and no motion is looked for
 
     def width(self): return self._size[0]
     def height(self): return self._size[1]
@@ -970,6 +981,11 @@ class VideoWorker(QThread):
             self.exit_sig.emit()
             return
 
+        if self.standby is not None:
+            self._run_standby()
+            logging.debug("[VideoWorker] loop finished")
+            return
+
         while self.run_flag:
             src = self._resolve_source()
             if not self.run_flag: break
@@ -1019,6 +1035,8 @@ class VideoWorker(QThread):
         if self.run_flag:
             self.run_flag = False
             self.clock.wake()
+            if self.standby is not None:
+                self.standby.stop()
             if not self.wait(int(_timeout_seconds() * 1000) + 3000):
                 logging.warning("[VideoWorker] decoder thread did not finish in time (blocked in I/O)")
                 return False
@@ -1160,6 +1178,174 @@ class VideoWorker(QThread):
             logging.trace(f"[VideoWorker] Exception Traceback: {traceback.format_exc()}")
             self.clock.sleep(10000)
         return None
+
+    # ------------------------------------------------------------------ sara standby (standby.py)
+    def _run_standby(self):
+        """A camera on standby: its facts learned once with normal probing, then a connection only while a request
+        uses it (standby.Standby says when), with short probing and no reconnect of its own."""
+        sb = self.standby
+        self.stat_sig.emit("On standby:\nlearning the camera's facts")
+        self._standby_learn()
+        while self.run_flag:
+            self.stat_sig.emit("On standby:\nnot connected")
+            if not sb.wait_wake(lambda: self.run_flag):
+                break
+            self._standby_session()
+        self.recent_clear()
+
+    def _standby_learn(self):
+        """The first connection: FFmpeg's normal probing, the facts kept, disconnected again."""
+        sb, t0 = self.standby, time.monotonic()
+        src = self._resolve_source()
+        if src is None:
+            why = f"{sb.cid}'s address could not be found ({self._resolve_reason or 'no answer'})."
+            sb.learn_failed(camsource.without_address(why), time.monotonic() - t0)
+            logging.warning(f"[Standby] {camsource.without_address(why)} It is connected to when a picture is asked for")
+            return
+        container, why = self._standby_open(src, short=False)
+        if container is None:
+            if self.run_flag:
+                sb.learn_failed(why, time.monotonic() - t0)
+                logging.warning(f"[Standby] at its start: {why} It is connected to when a picture is asked for")
+            return
+        try:
+            video = container.streams.video[0]
+            audio = next(iter(container.streams.audio), None)
+            ctx = video.codec_context
+            fps = None
+            for rate in (video.average_rate, video.guessed_rate):
+                try:
+                    r = float(rate) if rate else 0.0
+                except (TypeError, ValueError, ZeroDivisionError):
+                    r = 0.0
+                if 0 < r <= FPS_MAX:
+                    fps = round(r, 2) if abs(r - round(r)) >= 0.01 else int(round(r))
+                    break
+            facts = {"codec": codec_family(ctx.codec), "width": int(ctx.width or 0), "height": int(ctx.height or 0),
+                     "fps": fps, "audio": _audio_desc(audio)}
+        finally:
+            container.close()
+        took = time.monotonic() - t0
+        self._standby_facts(facts)
+        sb.learned(facts, took)
+        logging.info(f"[Standby] {standby_facts_text(facts)} (learned in {took:.1f} s); disconnected: a still, a clip "
+                     f"or a stream connects again, and {sb.idle_s:g} s without one disconnect")
+
+    def _standby_facts(self, f):
+        """The kept facts, where the status reply reads a running camera's."""
+        if f.get("width") and f.get("height"):
+            self._size = (f["width"], f["height"])
+        if f.get("fps"):
+            self.fps = f["fps"]
+        self.codec_name = f.get("codec") or self.codec_name
+        self.audio_codec = f.get("audio")
+
+    def _standby_session(self):
+        """One connection: short probing, the packets into memory until the connection has gone unused for the
+        idle time (or is lost, or the camera stops); then memory is emptied."""
+        sb = self.standby
+        gen = sb.begin()
+        src = self._resolve_source()
+        if not self.run_flag:
+            sb.failed(gen, f"{sb.cid} was stopped while it connected.")
+            return
+        if src is None:
+            sb.failed(gen, camsource.without_address(f"{sb.cid}'s address could not be found "
+                                                     f"({self._resolve_reason or 'no answer'})."))
+            return
+        self.stat_sig.emit("On standby:\nconnecting")
+        container, why = self._standby_open(src, short=self._short_ok)
+        if container is None:
+            sb.failed(gen, why or f"{sb.cid} was stopped while it connected.")
+            logging.info(f"[Standby] woken, and the connection failed: {why}")
+            return
+        video = container.streams.video[0]
+        ctx = video.codec_context
+        audio = next(iter(container.streams.audio), None)
+        sb.opened(gen, codec_family(ctx.codec), int(ctx.width or 0), int(ctx.height or 0), _audio_desc(audio))
+        self._standby_facts(sb.facts or {})
+        logging.info(f"[Standby] woken: connected ({sb.idle_s:g} s without use disconnect)")
+        t0, why = time.monotonic(), "lost"
+        self._standby_end = None
+        try:
+            self._stream_loop(container, display_url(src))
+            why = self._standby_end or ("the camera was stopped" if not self.run_flag else "the stream ended")
+        except Exception as e:
+            why = f"{_short_err(e)}"
+            logging.warning(f"[Standby] the connection ended: {_mask(str(e))}")
+        finally:
+            try:
+                container.close()
+            except Exception:
+                pass
+        sb.settle(lambda: self.run_flag)
+        readers = getattr(getattr(self.recent, "relay", None), "count", lambda: 0)()
+        if readers:
+            self.recent.relay.end_all("stopped", f"the camera's connection was closed: {why}", wait=1.0)
+        self.recent_clear()
+        sb.ended(gen, why)
+        self.last_frame_time = 0.0
+        logging.info(f"[Standby] disconnected after {time.monotonic() - t0:.0f} s: {why}; memory emptied")
+
+    def recent_clear(self):
+        if self.recent is not None:
+            self.recent.clear()
+
+    def _standby_open(self, src, short):
+        """(the open source, None) or (None, why in words without the address: camsource's, as `sara look` says
+        it of a camera that does not run).  An RTSP source opened with short probing that gives no codec or size is
+        opened once more with normal probing; FFmpeg's lines about the analysis that short probing cuts short are
+        DEBUG lines of this open (logsync.short_open)."""
+        from recent import LookError
+        cid = self.standby.cid
+        try:
+            file, fmt, options, device, shortened = camsource.open_plan(src, self._ffmpeg, short)
+        except LookError as e:
+            return None, str(e)
+        t_s = _timeout_seconds()
+        if not device:
+            try:
+                target = camsource.probe_target(file)
+            except camsource.BadURL:
+                target = None
+            reason = self._probe_host(file, t_s) if target else None
+            if not self.run_flag:
+                return None, None
+            if reason is not None:
+                return None, camsource._unreachable(cid, reason, target, t_s)
+        kwargs = {"options": dict(options)}
+        if fmt:
+            kwargs["format"] = fmt
+        if not device:
+            kwargs["timeout"] = (t_s, t_s)
+            self._read_limit_s = t_s
+        logging.debug(f"[Standby] av.open({_mask(file)}, format={fmt}, options={options})")
+        began = time.monotonic()
+        try:
+            with (logsync.short_open() if shortened else contextlib.nullcontext()):
+                container = av.open(file, **kwargs)
+        except Exception as e:
+            if shortened and self.run_flag and not isinstance(e, _REFUSALS) and time.monotonic() - began < 0.9 * t_s:
+                logging.debug(f"[Standby] no picture with short probing ({_mask(_short_err(e))}); once more with "
+                              f"normal probing")
+                return self._standby_open(src, False)
+            return None, camsource._open_failed(cid, e, src, t_s)
+        videos = container.streams.video
+        ctx = videos[0].codec_context if videos else None
+        if videos and (ctx.codec is None or not ctx.width or not ctx.height) and shortened:
+            container.close()
+            # (the session description has no parameter sets: this camera is opened with normal probing from now on)
+            logging.info("[Standby] short probing gives no codec or size of this camera (its session description "
+                         "has no parameter sets): it is opened with FFmpeg's normal probing from now on")
+            self._short_ok = False
+            return self._standby_open(src, False)
+        if not videos:
+            container.close()
+            return None, f"{cid}'s source has no video."
+        if ctx.codec is None or not getattr(ctx.codec, "name", None):
+            container.close()
+            return None, f"{cid}'s video is in a codec this FFmpeg build cannot decode."
+        return container, None
 
     def _probe_host(self, url, budget_s):
         """TCP connect to the camera's host:port, in 0.5 s slices so stop() interrupts it at once.
@@ -1558,18 +1744,24 @@ class VideoWorker(QThread):
             dec.open()
         audio_context = audio_stream.codec_context if audio_stream else None
         self.audio_codec = _audio_desc(audio_stream)
-        if audio_stream is not None:
+        if audio_stream is not None and self.standby is None:
             logging.info(f"[VideoWorker] audio: {self.audio_codec}")
 
-        fps_cap = self._frame_rate(video_stream)
-        self.fps = fps_cap
+        sb = self.standby
+        if sb is not None:
+            # short probing gives no frame rate (or a wrong one: 20 for a camera that sends 10): the kept facts do
+            fps_cap = (sb.facts or {}).get("fps") or self.fps or 0
+            fps_cap = max(1, int(round(fps_cap))) if fps_cap else max(1, int(self.fps_disp or 30))
+        else:
+            fps_cap = self._frame_rate(video_stream)
+            self.fps = fps_cap
 
         sk = Skipper(maxfps=self.fps_disp, o_fps=fps_cap)
         fr = FrameRator()
         logging.verbose(f"[VideoWorker] fps_disp:{self.fps_disp}, fps_cap:{fps_cap}")
 
         streams = [video_stream]
-        if audio_stream is not None:
+        if audio_stream is not None and sb is None:      # (on standby nothing takes the sound: it is not read)
             streams.append(audio_stream)
         self.has_audio = audio_stream is not None     # writers need not wait for audio that cannot come
 
@@ -1756,6 +1948,10 @@ class VideoWorker(QThread):
                 else:
                     logging.debug(f"[VideoWorker] {packet}")
 
+                if sb is not None and sb.idle(self.recent.relay.count() if self.recent is not None else 0):
+                    self._standby_end = f"unused for {sb.idle_s:g} s"
+                    break
+
                 # watchdog: audio (or data) keeps the connection busy while the picture is gone
                 if now - t_vpkt > VIDEO_STALL_S:
                     raise _Reconnect(f"no video for {now - t_vpkt:.0f} s while audio keeps flowing")
@@ -1782,7 +1978,9 @@ class VideoWorker(QThread):
                     self._a_stall_wait = _audio_stall_s() if lasted else min(AUDIO_STALL_MAX_S, self._a_stall_wait * 2)
                     after = f" since the video timestamps went back {back_s:.0f} s" if stopped_with_clock else ""
                     raise _Reconnect(f"no audio for {now - t_apkt:.0f} s{after} while video keeps flowing")
-            if self.run_flag:                # the demuxer hit the end of the stream (EOF)
+            if self.run_flag and sb is not None and self._standby_end is None:
+                self._standby_end = "the stream ended"
+            elif self.run_flag and sb is None:      # the demuxer hit the end of the stream (EOF)
                 logging.info(f"[VideoWorker] stream ended after {time.monotonic() - t_start:.0f} s; reconnecting [{u_disp}]")
                 self._note("lost", "the stream ended")
         except _NoDecoder as r:
@@ -1791,6 +1989,9 @@ class VideoWorker(QThread):
             self._log_fail(str(r), f"[VideoWorker] ❌ {r}; retrying every 10 s [{u_disp}]", logging.ERROR)
             self._note("lost", str(r))
         except _Reconnect as r:
+            if sb is not None:              # not chased: the next request connects again
+                self._standby_end = str(r)
+                return
             self.stat_sig.emit(f"Reconnecting:\n{r}")
             self._log_fail(re.sub(r"\d+", "#", str(r)), f"[VideoWorker] {r}; reconnecting. [{u_disp}]")
             self._note("lost", str(r))
@@ -1862,6 +2063,12 @@ class VideoWorker(QThread):
             return
         try:
             self.recent.take(packet)
+            sb = self.standby
+            if sb is not None:
+                sb.picture(float(packet.pts * packet.time_base) if packet.pts is not None and packet.time_base
+                           else None)
+                if packet.is_keyframe and packet.size:
+                    sb.key()            # the request that woke the camera is answered from here on
         except Exception as e:
             self.recent = None
             logging.warning(f"[VideoWorker] the last pictures are no longer kept in memory (sara look): "

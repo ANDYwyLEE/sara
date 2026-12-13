@@ -141,6 +141,17 @@ if __name__ == "__main__":
     except ValueError as e:
         print(str(e))
         sys.exit(-1)
+    standby = None
+    if args.standby:
+        # `sara standby ID` (standby.py): of the camera's options in cameras.ini only its source, its --ffmpeg's input
+        # side, its name, -l and its folders count.  It shows nothing, records nothing, streams nothing, writes no
+        # events, encodes nothing and uses no GPU, whatever its opts say (-r, -t URL, -e, --events, --accel ...)
+        from standby import Standby
+        standby = Standby(camera_id or args.camera_name or "camera")
+        args.headless, args.opengl, args.auto_record, args.auto_audio = True, False, False, False
+        args.target, args.encoder, args.accel, args.gpu = None, None, None, None
+        args.events, args.events_dir = False, None
+        recent = standby.idle_s             # memory as long as the idle time; emptied at every disconnect
 
     # Validate the log level
     log_level = args.log_level
@@ -264,6 +275,7 @@ if __name__ == "__main__":
         recent=recent,
         events_dir=events_dir,
         motion_regions=(motion_area, motion_ignore),
+        standby=standby,
     )
 
     sara = None
@@ -290,7 +302,7 @@ if __name__ == "__main__":
 
     # `sara keep`: a camera started from cameras.ini enforces its own rule (keep.py); one started by hand has none
     keeper = None
-    if camera_id and config:
+    if camera_id and config and standby is None:        # (on standby it writes nothing: no rule to keep)
         keeper = start_keeper(config, camera_id, core)
 
     control = None

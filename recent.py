@@ -158,6 +158,16 @@ class Recent:
                 logging.debug(f"[Recent] no copy of this connection's packets can be written: {short_err(e)}")
         self._conn = None if conn is None or conn.codec in NOT_KEPT else conn
 
+    def clear(self):
+        """Nothing is held any more, and nothing is kept until the next connection begins (`sara standby`: the
+        connection was closed)."""
+        with self._lock:
+            self._kept.clear()
+            self._bytes = 0
+            self._last_key = None
+            self._conn = None
+        give_back()
+
     def take(self, packet):
         """A video packet of the open connection, as it came."""
         if self._conn is not None and packet.size:

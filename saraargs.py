@@ -200,6 +200,9 @@ def build_parser():
     )
     parser.add_argument("--config", metavar="FILE", help="The cameras.ini that --camera reads.")
     parser.add_argument("--control", help=argparse.SUPPRESS)      # control channel address (control.py)
+    # `sara standby ID` (cams.cmd_standby): no connection until a picture is asked for (standby.py); the camera's own
+    # options that would show, record, stream, encode, write events or use a GPU do not apply then
+    parser.add_argument("--standby", action="store_true", help=argparse.SUPPRESS)
     return parser
 
 

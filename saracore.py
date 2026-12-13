@@ -53,6 +53,7 @@ class SaraCore(QObject):
                  recent=0.0,
                  events_dir=None,
                  motion_regions=None,
+                 standby=None,
         ):
         super().__init__()
 
@@ -87,7 +88,9 @@ class SaraCore(QObject):
         self.snapshot_dir = snapshot_dir or "./snapshots"
         os.makedirs(self.snapshot_dir, exist_ok=True)
 
-        self.vid_worker = VideoWorker(url, fps, opengl, accel, headless, ffmpeg, gpu=gpu, recent=recent)
+        self.standby = standby          # standby.Standby of `sara standby ID`; None: a camera as ever
+        self.vid_worker = VideoWorker(url, fps, opengl, accel, headless, ffmpeg, gpu=gpu, recent=recent,
+                                      standby=standby)
         self.vid_worker.kept_only = bool(headless and recent and not auto_record and target_url is None)
         if events_dir:                  # --events: what happened goes to events/NAME/ as well (activity.py)
             from activity import Activity
@@ -96,6 +99,9 @@ class SaraCore(QObject):
         if areas or ignores:            # --motion-area, --motion-ignore (sara.py checked them)
             if self.vid_worker.key_pictures is not None:
                 self.vid_worker.key_pictures.regions(areas, ignores, self.camera_name)
+            elif standby is not None:
+                logging.debug("[Sara] --motion-area and --motion-ignore do nothing on standby: key pictures are not "
+                              "compared")
             else:
                 logging.info("[Sara] --motion-area and --motion-ignore do nothing here: key pictures are not "
                              "compared (SARA_MOTION_PICTURES=0)")

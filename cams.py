@@ -51,6 +51,7 @@ RECORD_FLAGS = ("-r", "--record", "--auto-record")
 STREAM_FLAGS = ("-t", "--target")
 GPU_FLAGS = ("--gpu",)
 RECENT_FLAGS = ("--recent",)
+STANDBY = "standby"         # the mode of a camera that `sara standby` started (pid file, `sara status`)
 EARLY_EXIT_GRACE = 1.5      # seconds a camera must survive before `start` reports it as running ...
 START_ANSWER_S = 15.0       # ... and, where it takes longer to load, until it answers on its control channel: this at most
 CONTROL_STALE_S = 60.0      # a control socket nobody listens on is removed when it is older than this
@@ -77,6 +78,8 @@ sara - start and stop the Sara cameras listed in cameras.ini (template: cameras.
   sara run    [ID]     [sara.py options]   one camera in this terminal: log on screen, Ctrl-C quits
   sara stop   [ID ...] [--timeout S]       stop cameras started by start/record (saves state like Ctrl-C)
   sara restart [ID ...] [sara.py options]  stop, then start again as launched (record stays record, layout stays)
+  sara standby ID [ID ...]                 cameras that wait without a connection: a still, clip or stream asked of
+                                           one connects it, a minute without use disconnects it (start takes it over)
   sara status                              launched cameras: running or exited, uptime, recording/stream state
 {api_usage}
   sara list                                cameras, enabled state and options (passwords masked)
@@ -1083,7 +1086,8 @@ def cmd_list(defaults, env, cams, args):
     print(f"python: {python_exe(defaults)}")
 
 
-def cmd_start(defaults, env, cams, args, record=False):
+def cmd_start(defaults, env, cams, args, record=False, standby=False):
+    """`sara start`, `sara record` and `sara standby` (standby: the cameras wait without a connection, standby.py)."""
     os.makedirs(LOGDIR, exist_ok=True)
     pids = read_pids()
     sweep_controls(pids)
@@ -1099,17 +1103,23 @@ def cmd_start(defaults, env, cams, args, record=False):
         chosen = [known[i] for i in layout["cameras"] if i in known]
     else:
         chosen = select(cams, args.ids, only_enabled=True)
-    tiles = tile_flags(chosen, pids, defaults, args.extra, record, layout)
+    tiles = {} if standby else tile_flags(chosen, pids, defaults, args.extra, record, layout)
     for cam in chosen:
         old = pids.get(cam.id)
+        if old and alive(old["pid"]) and old.get("mode") == STANDBY and not standby:
+            # `start` and `record` take a camera on standby over: it is stopped, then started as they start it
+            if stop_entries(pids, {cam.id: old}, stop_timeout(env)):
+                failed += 1
+                continue
+            old = None
         if old and alive(old["pid"]):
             print(f"{cam.id}: already running (pid {old['pid']}, {old['mode']})")
             continue
         if old:
             forget_control(old)             # it ended without a `sara stop`: its entry is replaced below
-        extra = list(args.extra) + tiles.get(cam.id, [])
+        extra = list(args.extra) + tiles.get(cam.id, []) + (["--standby"] if standby else [])
         argv = command(cam, defaults, extra, record, layout)
-        mode = mode_of(argv)
+        mode = STANDBY if standby else mode_of(argv)
         if mode == "headless" and not has_flag(argv, RECENT_FLAGS):
             print(f"{cam.id}: refused - headless without -r or -t would neither show nor save anything "
                   f"(use `sara record`, or add -t URL; --recent TIME keeps its last pictures for `sara look`)")
@@ -1122,11 +1132,12 @@ def cmd_start(defaults, env, cams, args, record=False):
             print(f"{cam.id}: refused - {why}")
             failed += 1
             continue
-        gpu = assign_gpu(cam, cams, env, argv)
+        gpu = None if standby else assign_gpu(cam, cams, env, argv)        # (on standby nothing uses a GPU)
         address = control_address(cam.id)
         run = launch_argv(cam, defaults, extra, args.config, address, record, layout)
+        verb = "standby" if standby else "record" if record else "start"
         with open_log(cam.id) as log:
-            log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} sara {'record' if record else 'start'} "
+            log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} sara {verb} "
                       f"{cam.id} ({mode}) =====\n".encode())
             log.flush()
             kw = {"cwd": HERE, "env": process_env(env, gpu), "stdout": log, "stderr": subprocess.STDOUT,
@@ -1147,7 +1158,8 @@ def cmd_start(defaults, env, cams, args, record=False):
                         "control": address, "config": os.path.abspath(args.config)}
         write_pids(pids)
         tags = mode + (f", gpu {gpu}" if gpu is not None else "") + (f", layout {args.layout}" if layout else "")
-        print(f"{cam.id}: starting (pid {p.pid}, {tags}) -> logs/{cam.id}.log")
+        if not standby:
+            print(f"{cam.id}: starting (pid {p.pid}, {tags}) -> logs/{cam.id}.log")
         launched.append((cam, p, time.time(), address))
         time.sleep(stagger)
     # A camera that dies at its start did not start: say so instead of "started".
@@ -1160,12 +1172,69 @@ def cmd_start(defaults, env, cams, args, record=False):
         for line in log_tail(cam.id):
             print(f"    {line}")
     write_pids(pids)
+    if standby:
+        return standby_report(launched, failed)
     ok = sum(1 for _, p, _, _ in launched if p.returncode is None)
     if not launched and not failed:
         print("nothing started")
     else:
         print(f"{ok} running" + (f", {failed} failed" if failed else ""))
     return 1 if failed else 0
+
+
+def cmd_standby(defaults, env, cams, args):
+    """`sara standby ID [ID ...]`: each camera's process waits without a connection to its camera (standby.py)."""
+    return cmd_start(defaults, env, cams, args, standby=True)
+
+
+STANDBY_LEARN_S = 20.0      # `sara standby` waits this long for each camera's first connection, where its facts are learned
+
+
+def standby_report(launched, failed):
+    """What `sara standby` says once each camera's process has made its first connection: the facts it learned and
+    disconnected, or why the camera could not be reached (its process waits on standby all the same: the camera
+    may come later).  Exit 1 where a camera failed to start or could not be reached."""
+    from standby import facts_text
+    alive_ones = [(cam, p, t0, address) for cam, p, t0, address in launched if p.returncode is None]
+    states = {}
+
+    def wait(cam, p, t0, address):
+        st = None
+        while time.time() - t0 < STANDBY_LEARN_S and p.poll() is None:
+            st = control(address, {"cmd": "status"}, timeout=1.0)
+            learning = ((st or {}).get("standby") or {}).get("learning") or {}
+            if learning.get("state") in ("learned", "failed"):
+                break
+            time.sleep(0.1)
+        states[cam.id] = (st, time.time() - t0)
+
+    threads = [threading.Thread(target=wait, args=item, daemon=True) for item in alive_ones]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    unreached = 0
+    for cam, p, _, _ in alive_ones:
+        st, took = states[cam.id]
+        sb = (st or {}).get("standby") or {}
+        learning = sb.get("learning") or {}
+        head = f"{cam.id}: on standby (pid {p.pid}) -> logs/{cam.id}.log"
+        if learning.get("state") == "learned":
+            print(f"{head}\n    {facts_text(sb.get('facts'))}; learned in {learning.get('seconds', 0):.1f} s, "
+                  f"disconnected (back {took:.1f} s after its start)")
+        elif learning.get("state") == "failed":
+            unreached += 1
+            print(f"{head}\n    could not be reached at its start: {learning.get('message')} It waits, and is "
+                  f"connected to when a picture is asked of it.")
+        else:
+            print(f"{head}\n    its first connection has not ended in {STANDBY_LEARN_S:.0f} s: `sara cameras "
+                  f"{cam.id}` says when its facts are known")
+    if not launched and not failed:
+        print("nothing put on standby")
+    else:
+        print(f"{len(alive_ones)} on standby" + (f", {unreached} not reached" if unreached else "")
+              + (f", {failed} failed" if failed else ""))
+    return 1 if failed or unreached else 0
 
 
 def cmd_record(defaults, env, cams, args):
@@ -1231,7 +1300,15 @@ def cmd_restart(defaults, env, cams, args):
     if stuck:
         print(f"not restarted (still running): {', '.join(stuck)}; `sara restart {' '.join(stuck)}` once they exit")
     rc = 1 if stuck else 0
-    for (record, layout), group in restart_groups([i for i in ids if i not in stuck], targets, args.layout).items():
+    again = [i for i in ids if i not in stuck]
+    on_standby = [i for i in again if (targets.get(i) or {}).get("mode") == STANDBY]
+    if on_standby:                                          # as it was: on standby (it takes no camera options)
+        if args.extra:
+            print(f"on standby again without the options given ({' '.join(map(mask_url, args.extra))}): "
+                  f"{', '.join(on_standby)}")
+        rc = cmd_start(defaults, env, cams, Args(on_standby, [], config=args.config), standby=True) or rc
+    for (record, layout), group in restart_groups([i for i in again if i not in on_standby], targets,
+                                                  args.layout).items():
         rc = cmd_start(defaults, env, cams, Args(group, args.extra, layout, config=args.config), record=record) or rc
     if notes:
         print("\n".join(notes))
@@ -1276,6 +1353,19 @@ def live_state(st):
     """One line from a camera's status reply: what it is doing now, not how it was launched."""
     if not st or not st.get("ok"):
         return ""
+    sb = st.get("standby")
+    if sb:
+        from standby import facts_text
+        held = st.get("held") or {}
+        now = (f"connected, last {fmt_uptime(held['seconds'])} in memory, unused for {sb.get('unused_seconds', 0):.0f} s"
+               if sb.get("connected") and held.get("from") else "connecting" if sb.get("connected") else
+               "not connected")
+        learning = sb.get("learning") or {}
+        known = (facts_text(sb.get("facts")) if sb.get("facts") else
+                 f"not reached at its start: {str(learning.get('message')).rstrip('.')}"
+                 if learning.get("state") == "failed" else
+                 "learning its facts")
+        return f"standby, {now}; {known}; {sb.get('connections', 0)} connections since its start"
     parts = [f"video {st['video']}" if st.get("video") else "no video yet"]
     if st.get("video") and st.get("audio_codec"):
         parts.append(f"audio {st['audio_codec']}")
@@ -1617,12 +1707,14 @@ def camera_line(r, w):
                          + (f" {r['fps']:g} fps" if r.get("fps") else "")
                          + (f" + {r['audio_codec']}" if r.get("audio_codec") else ""))
         held = r.get("held") or {}
+        if r.get("standby"):
+            parts.append("standby" + ("" if held.get("from") else ", not connected"))
         if held.get("from"):
             size = (f"{held['bytes'] / 1048576:.0f} MB" if held["bytes"] >= 1048576 else
                     f"{max(1, round(held['bytes'] / 1024))} kB")
             parts.append(f"memory {held['from']['time'][11:]} to {held['to']['time'][11:]} "
                          f"({fmt_uptime(held['seconds'])}, {size})")
-        if r.get("playing") is False:
+        if r.get("playing") is False and not r.get("standby"):
             parts.append("no picture: " + (r.get("overlay") or "?"))
     rec = r.get("recorded")
     if rec:
@@ -1679,7 +1771,8 @@ def cmd_cameras(values, defaults, env, cams, as_json):
                  "events_since": moment(since),
                  "motion_area": (st or {}).get("motion_area"),
                  "motion_ignore": (st or {}).get("motion_ignore"),
-                 "overlay": overlay_text(st.get("status")) if st and not playing else None}
+                 "overlay": overlay_text(st.get("status")) if st and not playing else None,
+                 "standby": bool(st and st.get("standby"))}
         _put("cameras", reply, as_json, lambda r: camera_line(r, w))
     return 0
 
@@ -1767,7 +1860,8 @@ def cmd_look(values, defaults, env, cams, as_json):
             r = _from_camera("look", cid, control(targets[cid].get("control"), dict(req, path=path),
                                                   timeout=LOOK_ANSWER_S), values, LOOK_ANSWER_S)
             if r["ok"] or r["error"] != "not_held" or not rec:
-                replies[cid] = dict(r, source="memory") if r["ok"] else r
+                # (a camera on standby that connected for this still says so itself: source camera)
+                replies[cid] = dict(r, source=r.get("source") or "memory") if r["ok"] else r
                 return
         if rec and asked:
             replies[cid] = _from_files("look", cid, rec, values, path, st)
@@ -2619,6 +2713,12 @@ def cmd_note(values, defaults, env, cams, as_json, config=None):
     cam = next(c for c in cams if c.id == cid)
     entry = _running().get(cid)
     st = _statuses({cid: entry})[cid] if entry else None
+    if (entry or {}).get("mode") == STANDBY:
+        reply = api.failure("not_recorded", f"{cid} is on standby and writes no event files, and a note goes into "
+                                            f"them: a camera that runs with --events in its opts takes notes.", cid,
+                            hint="sara cameras")
+        _put("note", reply, as_json)
+        return api.exit_code([reply])
     folder = note_folder(cam, defaults, st)
     now = time.time()
     if not folder:
@@ -3100,7 +3200,7 @@ def layout_apply(layout, name):
 
 
 COMMANDS = {"list": cmd_list, "start": cmd_start, "record": cmd_record, "stop": cmd_stop, "restart": cmd_restart,
-            "status": cmd_status, "run": cmd_run, "layout": cmd_layout}
+            "status": cmd_status, "run": cmd_run, "layout": cmd_layout, "standby": cmd_standby}
 
 
 def take_option(extra, name):
@@ -3178,7 +3278,7 @@ def main(argv=None):
         return camfind.main(config, tokens, cams, EXAMPLE)
     if cmd not in COMMANDS:
         sys.exit(f"unknown command '{cmd}'\n\n{USAGE.rstrip()}")
-    if cmd in ("start", "record", "run", "restart", "layout") and util.cpu_message():
+    if cmd in ("start", "record", "run", "restart", "layout", "standby") and util.cpu_message():
         # the launcher reads window places through PySide6, and every camera would end as this would
         sys.exit("sara: " + util.cpu_message())
     head = tokens[:tokens.index("--")] if "--" in tokens else tokens
@@ -3203,9 +3303,17 @@ def main(argv=None):
         if len(args.ids) > 1:
             sys.exit("run takes one camera id")
         args.id = args.ids[0] if args.ids else None
+    if cmd == "standby":
+        if not args.ids:
+            sys.exit("standby needs the ids of the cameras to put on standby (sara standby ID [ID ...]): it never "
+                     "means every camera")
+        if args.extra:
+            sys.exit(f"standby takes camera ids and no camera options (not {' '.join(map(mask_url, args.extra))}): a camera on "
+                     f"standby shows, records, streams, encodes and decodes nothing, writes no events and uses no "
+                     f"GPU; its source and the input side of its --ffmpeg come from cameras.ini")
 
     defaults, env, cams = load(config)
-    if cmd in ("start", "record", "stop", "restart"):
+    if cmd in ("start", "record", "stop", "restart", "standby"):
         with pids_locked():
             return COMMANDS[cmd](defaults, env, cams, args)
     return COMMANDS[cmd](defaults, env, cams, args)
