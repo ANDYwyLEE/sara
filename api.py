@@ -672,8 +672,8 @@ COMMANDS = {
             F("ended", "string", "Why it ended: `changed` (the camera's video changed at a reconnect: open it "
                                  "again), `fell_behind` (the reader was more than 10 s behind: open it again, or "
                                  "again from `to`), `stopped` (the camera was stopped: its owner starts it), "
-                                 "`closed` (the reader ended it: SIGINT, SIGTERM, its end of the pipe closed, or "
-                                 "`sara serve` stopped).", when=LAST_LINE),
+                                 "`closed` (the reader ended it: SIGINT, SIGTERM, on Windows Ctrl-C or Ctrl-Break, "
+                                 "its end of the pipe closed, or `sara serve` stopped).", when=LAST_LINE),
             F("message", "string", "The same in a sentence.", when=LAST_LINE),
             F("to", "moment", "When its last picture came; null when it sent none.", when=LAST_LINE, null=True),
             F("pictures", "integer", "Pictures it sent.", when=LAST_LINE),
@@ -682,8 +682,8 @@ COMMANDS = {
         "notes": [
             "Whatever FFmpeg opens can read it (`sara stream gate | ffplay -`, PyAV, OpenCV): a program opens it in "
             "place of the camera's address and keeps its code, and the camera keeps one connection, Sara's. One "
-            "video track, nothing decoded or encoded: as many bits a second as the camera sends. Not yet on "
-            "Windows. \"Reading a stream\" below has a program.",
+            "video track, nothing decoded or encoded: as many bits a second as the camera sends. \"Reading "
+            "a stream\" below has a program.",
             "**Times**: a timestamp is milliseconds from the start (time base 1/1000). A picture's moment, when its "
             "packet came to Sara, is t = START_T + its timestamp: the moment `look --at t` shows. START_T is "
             "`start.t`, written in the stream as the Matroska tag `START_T` (seconds since 1970) and as its date "
@@ -699,7 +699,9 @@ COMMANDS = {
             "reader ended it, and `sara stream` ends quietly after a whole picture: SIGINT or SIGTERM (a SIGINT its "
             "caller ignores, as a script's background job does, stays ignored; a second signal changes nothing, as "
             "when Ctrl-C reaches a reader and its `sara stream` at once and the reader sends SIGTERM too), or the "
-            "reader closed its end of the pipe. Every end "
+            "reader closed its end of the pipe. On Windows Ctrl-C and Ctrl-Break do what SIGINT does (a program sends "
+            "`CTRL_BREAK_EVENT` to a `sara stream` it started with `CREATE_NEW_PROCESS_GROUP`); its SIGTERM ends a "
+            "process unseen, with no last line. Every end "
             "has its last line on standard error and exit 0 (`timeout -s INT 10 sara stream ...` reads ten "
             "seconds; its exit 124 is timeout's own); nothing else is written there, and the Matroska stream ends after a whole picture (a reader sees a clean end). Only a camera's process that is killed "
             "mid-stream leaves no reason of its own: then the last line says `stopped`. A `--from` before what "
@@ -1553,7 +1555,7 @@ while True:
 ```
 
 `bufsize=0`: a buffered pipe hands FFmpeg 32 kB at a time, 0.3 s late. Read on (a reader 10 s behind is dropped);
-end it with SIGTERM or SIGINT or by closing its standard output (last line `closed`, exit 0). Over HTTP, the lines
+end it with SIGTERM or SIGINT (on Windows Ctrl-Break) or by closing its standard output (last line `closed`, exit 0). Over HTTP, the lines
 are the header `X-Sara-Reply` and the trailer `X-Sara-End`, and PyAV opens the stream itself:
 `av.open(f"{SARA}/v1/cameras/gate/stream", options={"headers": f"Authorization: Bearer {TOKEN}\\r\\n"})`."""
 
