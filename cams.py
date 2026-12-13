@@ -787,8 +787,9 @@ class _Owned:
 
     def close(self):
         for c in (self.f, self.s):
-            with contextlib.suppress(OSError):
-                c.close()
+            if c is not None:
+                with contextlib.suppress(OSError):
+                    c.close()
 
 
 def survived(p, address, t0):

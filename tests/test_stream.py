@@ -635,6 +635,31 @@ def fake_sara(tmp_path):
     return fake
 
 
+def drain(p, quiet_s=1.0, limit_s=20.0):
+    """What `sara stream` has written to standard output until it writes nothing more for quiet_s, read without
+    waiting in a read (the made-up camera sends what memory holds, then nothing: the test then ends it).  Read as it
+    comes: a pipe holds 4 kB on Windows, and a stream that waits in its write sends no more pictures."""
+    got, quiet_until, end = b"", time.time() + quiet_s, time.time() + limit_s
+    fd = p.stdout.fileno()
+    while time.time() < min(quiet_until, end):
+        if os.name == "nt":
+            import _winapi
+            import msvcrt
+            n = _winapi.PeekNamedPipe(msvcrt.get_osfhandle(fd), 0)[0]
+        else:
+            import select
+            n = 65536 if select.select([fd], [], [], 0.05)[0] else 0
+        if n:
+            data = os.read(fd, n)
+            if not data:
+                break
+            got += data
+            quiet_until = time.time() + quiet_s
+        else:
+            time.sleep(0.05)
+    return got
+
+
 def reader_ends(p, how):
     """End a `sara stream` as its reader would: a signal (Windows: Ctrl-Break, CTRL_BREAK_EVENT, to the group of
     its own it was started in), or by closing its end of the pipe."""
@@ -677,9 +702,9 @@ def test_sara_stream_ended_by_its_reader_ends_quietly_with_its_last_line(tmp_pat
                          env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **GROUP)
     try:
         first = p.stderr.readline().decode()
-        time.sleep(0.5)                         # (what memory holds is sent: the stream waits for the camera)
+        video = drain(p)                        # (what memory holds is sent: the stream waits for the camera)
         reader_ends(p, how)
-        video = None if how == "close" else p.stdout.read()
+        video = None if how == "close" else video + p.stdout.read()
         rest = p.stderr.read().decode()
         code = p.wait(10)
     finally:
@@ -709,11 +734,11 @@ def test_a_second_signal_while_sara_stream_ends_changes_nothing(tmp_path, gap):
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, **GROUP)
     try:
         first = p.stderr.readline().decode()
-        time.sleep(0.5)
+        video = drain(p)
         reader_ends(p, ENDS[0])                 # (Windows: Ctrl-Break twice)
         time.sleep(gap)
         reader_ends(p, ENDS[1] if os.name != "nt" else ENDS[0])
-        video = p.stdout.read()
+        video += p.stdout.read()
         rest = p.stderr.read().decode()
         code = p.wait(10)
     finally:
@@ -804,6 +829,7 @@ def test_the_manual_s_program_for_reading_a_stream_runs_as_it_is_written(tmp_pat
     code = re.search(r"```python\n(.*?)```", api.STREAM_TEXT, re.S).group(1)
     fake = fake_sara(tmp_path)
     monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(tmp_path)                 # (Windows looks for a program in the folder it is in first: Sara's)
     monkeypatch.setenv("FAKE_SARA_DIR", str(tmp_path))
     monkeypatch.setenv("FAKE_SARA_ENDS", json.dumps(["fell_behind", "changed", "not_running"]))
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
