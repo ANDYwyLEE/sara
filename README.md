@@ -50,6 +50,7 @@ cp cameras.example.ini cameras.ini && chmod 600 cameras.ini   # or by hand: one 
 ./sara layout save work                 # remember the whole wall; ./sara start --layout work brings it back
 ./sara status                           # what every camera is doing now (recording, stream, picture)
 ./sara look gate --from -30s            # a JPEG of the last 30 s in six stills, from the camera's memory (for you, a script, an AI agent)
+./sara look porch                       # a snapshot of a camera that does not run: Sara connects to it for this one still
 ./sara clip gate --from -5m --as keys   # those five minutes as a small video, one picture per key picture (--as copy: as the camera sent them)
 ./sara events --from 02:00              # what moved, sounded or dropped out since 02:00, with its times (--wait: be woken by the next)
 ./sara keep --days 90                   # how long recordings stay: says what would go, deletes after --yes
