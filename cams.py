@@ -2232,7 +2232,7 @@ class _Stopper:
         if WINDOWS and f is not None:
             # a read that waits is not ended by a shutdown there: its I/O is cancelled, again until the stream has
             # ended (a cancel that comes between two reads finds none)
-            threading.Thread(target=self._cancel_reads, args=(f,), daemon=True).start()
+            start_apart(threading.Thread(target=self._cancel_reads, args=(f,), daemon=True))
 
     def _cancel_reads(self, f):
         while not self.done:
