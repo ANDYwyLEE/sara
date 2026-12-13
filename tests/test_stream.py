@@ -541,9 +541,15 @@ def which_t(r, t):
 FAKE_SARA = '''#!{python}
 """`sara` for the manual's program: the real launcher (cams.main) against the made-up cameras of api_world, in a
 process of its own as `sara stream` is.  Its streams end with the reasons the test gives, one per call."""
-import faulthandler, json, os, sys
+import faulthandler, json, os, signal, sys
 sys.path[:0] = [{root!r}, {tests!r}]
 here = os.environ["FAKE_SARA_DIR"]
+# The made-up cameras live in this process, and with them the threads their libraries start (numpy's, one per
+# core): they take none of the signals a test ends the stream with, as in the real program, where a camera is a
+# process of its own and the launcher has its main thread and the one it starts itself (cams.start_apart).
+signals = {{signal.SIGINT, signal.SIGTERM, signal.SIGALRM}} if hasattr(signal, "pthread_sigmask") else None
+if signals:
+    signal.pthread_sigmask(signal.SIG_BLOCK, signals)
 # One that is still there after a minute writes where each of its threads stands and ends (stuck() shows it):
 # a stream that does not end leaves its test reading for ever, without a word (GitHub's runners, December 2026).
 faulthandler.dump_traceback_later({hung_s}, exit=True, file=open(os.path.join(here, "stuck"), "a"))
@@ -563,6 +569,8 @@ said = []
 write = sys.stderr.write
 sys.stderr.write = lambda text: (said.append(text), write(text))[1]
 with w.patched():
+    if signals:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, signals)
     code = cams.main(["-c", w.ini] + sys.argv[1:])
 with open(calls, "a") as f:
     f.write(json.dumps({{"args": sys.argv[1:], "said": "".join(said), "exit": code}}) + "\\n")
@@ -666,6 +674,77 @@ def test_a_second_signal_while_sara_stream_ends_changes_nothing(tmp_path, gap):
     said = (first + rest).splitlines()
     assert code == 0 and len(said) == 2, first + rest + stuck(tmp_path)
     assert json.loads(said[1])["ended"] == "closed" and len(decoded(video)[1]) == 20
+
+
+def test_a_thread_started_apart_takes_none_of_the_stream_s_signals():
+    """cams.start_apart: the thread it starts blocks SIGINT, SIGTERM and SIGALRM, and its caller's mask is as it
+    was."""
+    import signal
+    if not hasattr(signal, "pthread_sigmask"):
+        pytest.skip("no signal masks here")
+    mine, theirs = signal.pthread_sigmask(signal.SIG_BLOCK, []), []
+    t = cams.start_apart(threading.Thread(target=lambda: theirs.append(signal.pthread_sigmask(signal.SIG_BLOCK, []))))
+    t.join(10)
+    assert theirs and {signal.SIGINT, signal.SIGTERM, signal.SIGALRM} <= theirs[0]
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, []) == mine
+    assert not {signal.SIGINT, signal.SIGTERM, signal.SIGALRM} & mine
+
+
+def test_the_launcher_of_a_stream_has_no_thread_but_its_own():
+    """What start_apart rests on: the modules `sara stream` loads start no thread (numpy would start one per core,
+    each free to take the stream's signals)."""
+    import subprocess
+    import sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys, threading; import cams, api, relay; "
+            "tasks = len(os.listdir('/proc/self/task')) if os.path.isdir('/proc/self/task') else 1; "
+            "print(threading.active_count(), tasks, 'numpy' in sys.modules, 'av' in sys.modules)")
+    out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=60)
+    assert out.stdout.split() == ["1", "1", "False", "False"], out.stdout + out.stderr
+
+
+def test_only_the_main_thread_of_sara_stream_takes_its_signals(tmp_path):
+    """Every thread of a `sara stream` but its main one blocks the signals that end it (Linux tells: /proc).  One
+    that did not would take a signal now and then, and the main thread, waiting for the camera's next picture,
+    would not be woken: with SIGINT and SIGTERM at once the stream stayed open in 4 of 17 Linux jobs on GitHub's
+    runners (2026-12-13), each time in the test above with no gap, never on the development machine."""
+    import glob
+    import signal
+    import subprocess
+    if not os.path.isdir("/proc/self/task"):
+        pytest.skip("the threads' signal masks are read from /proc")
+    env = dict(os.environ, FAKE_SARA_DIR=str(tmp_path), FAKE_SARA_OPEN="1", QT_QPA_PLATFORM="offscreen")
+    p = subprocess.Popen([str(fake_sara(tmp_path)), "stream", "gate", "--json"], env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def blocked():
+        """{thread id: the set of signals it blocks} of the launcher's threads."""
+        found = {}
+        for path in glob.glob(f"/proc/{p.pid}/task/*/status"):
+            try:
+                text = open(path).read()
+            except OSError:
+                continue                                    # (a thread that ended meanwhile)
+            mask = int(text.split("SigBlk:")[1].split()[0], 16)
+            found[int(path.split("/")[4])] = {sig for sig in signal.valid_signals() if mask >> (sig - 1) & 1}
+        return found
+    try:
+        first = p.stderr.readline().decode()
+        deadline = time.monotonic() + 10
+        while len(blocked()) < 3 and time.monotonic() < deadline:   # (its own helper and the stand-in camera)
+            time.sleep(0.02)
+        threads = blocked()
+        p.send_signal(signal.SIGTERM)
+        p.stdout.read()
+        rest = p.stderr.read().decode()
+        code = p.wait(10)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    ends = {signal.SIGINT, signal.SIGTERM, signal.SIGALRM}
+    assert len(threads) >= 3 and not ends & threads[p.pid], threads
+    assert all(ends <= mask for tid, mask in threads.items() if tid != p.pid), threads
+    assert code == 0 and len((first + rest).splitlines()) == 2, first + rest + stuck(tmp_path)
 
 
 def test_the_manual_s_program_for_reading_a_stream_runs_as_it_is_written(tmp_path, monkeypatch):

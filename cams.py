@@ -2144,6 +2144,25 @@ class _Closed(Exception):
     """The reader closed its end of sara stream's standard output."""
 
 
+def start_apart(thread):
+    """Start a thread that takes none of the signals `sara stream` is ended with -> the thread.  Python answers a
+    signal in the main thread, but the system hands one that was sent to the process to any thread that does not
+    block it, and a main thread that waits for the camera's next picture is not woken by a signal another thread
+    took: the stream went on until the camera sent something.  (Two signals at once: the main thread is given the
+    first, a second thread the other, and the one that runs first takes both.  4 of 17 Linux jobs on GitHub's
+    runners left a stream open that way, and 13 of 40 runs on a busy two-core machine, 2026-12-13.)  A thread
+    starts with the mask of the one that starts it."""
+    if not hasattr(signal, "pthread_sigmask"):
+        thread.start()
+        return thread
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM, signal.SIGALRM})
+    try:
+        thread.start()
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
+    return thread
+
+
 class _Stopper:
     """SIGINT and SIGTERM end `sara stream` as its reader means them: between two pictures, never inside one (a
     reader of the Matroska stream sees it end after a whole picture), with its last line.  A signal that comes
@@ -2304,9 +2323,10 @@ def cmd_stream(values, defaults, env, cams, as_json):
                  **{k: reply[k] for k in ("codec", "width", "height", "notes")}})
             stopping = getattr(DOOR, "stopping", None)
             if stopping is not None:            # sara serve: its stop ends the stream as a reader's signal does
-                threading.Thread(target=stop.when, args=(stopping, f, "sara serve was stopped"), daemon=True).start()
+                start_apart(threading.Thread(target=stop.when, args=(stopping, f, "sara serve was stopped"),
+                                             daemon=True))
             elif stdout and _fileno(out) is not None:
-                threading.Thread(target=stop.watch, args=(_fileno(out), f), daemon=True).start()
+                start_apart(threading.Thread(target=stop.watch, args=(_fileno(out), f), daemon=True))
             first = True
             for kind, body in relay.read_pieces(f):
                 if kind == "E":

@@ -306,9 +306,11 @@ class World:
                     return
                 time.sleep(0.01)
 
-        threading.Thread(target=run, daemon=True).start()
+        # (The camera is a process of its own: its stand-ins here, threads of the launcher's process, take none
+        # of the signals a test ends `sara stream` with.)
+        cams.start_apart(threading.Thread(target=run, daemon=True))
         if self.stop_streams:
-            threading.Thread(target=stop_when_sent, daemon=True).start()
+            cams.start_apart(threading.Thread(target=stop_when_sent, daemon=True))
         f = theirs.makefile("rb")
         line = f.readline()
         reply = json.loads(line.decode()) if line.strip() else None
