@@ -1415,7 +1415,8 @@ def _ordered(cmd, reply):
 
 
 # Where a reply goes instead of standard output: sara serve (serve.py) sets `emit(cmd, reply)` for the thread that
-# answers a request, and `sleep(seconds)` for the waits of --wait and --follow (it ends them when the caller left).
+# answers a request, and `sleep(seconds)` for the waits of --wait and --follow (it ends them when the caller left);
+# `sara mcp` (mcp.py) sets them too, and `local`: its caller is on this computer, as a command line's is.
 DOOR = threading.local()
 
 
@@ -1516,8 +1517,8 @@ def _not_running(cmd, cid, values, rec=None, http=False):
 
 def _over_http():
     """Is this command answering a request of sara serve (serve.py sets DOOR.emit for it, on the thread that runs
-    the command: ask there, not on a thread of the command's own)?"""
-    return getattr(DOOR, "emit", None) is not None
+    the command: ask there, not on a thread of the command's own)?  `sara mcp`'s requests are a command line's."""
+    return getattr(DOOR, "emit", None) is not None and not getattr(DOOR, "local", False)
 
 
 def _from_source(cid, cam, defaults, env, values, path):
@@ -3247,7 +3248,7 @@ def main(argv=None):
     # What an installation under the old name left is taken over before a camera starts; the notes about it go
     # to a person, never into the standard error of a command a program reads (sara stream's reply lines).
     global NOTES
-    NOTES = cmd not in API_COMMANDS and cmd not in ("serve", "api")
+    NOTES = cmd not in API_COMMANDS and cmd not in ("serve", "api", "mcp")
     util.config_dir(say=NOTES)
     if NOTES and util.OLD_ENV:
         print(util.old_names_note(util.OLD_ENV), file=sys.stderr)
@@ -3267,6 +3268,9 @@ def main(argv=None):
     if cmd == "serve":                               # the commands below over HTTP (serve.py)
         import serve
         return serve.main(tokens, config)
+    if cmd == "mcp":                                 # the commands below as MCP tools, on stdin and stdout (mcp.py)
+        import mcp
+        return mcp.main(tokens, config)
     if cmd == "api":                                 # the manual of the commands below: no cameras.ini needed
         import api
         return api.main(tokens)

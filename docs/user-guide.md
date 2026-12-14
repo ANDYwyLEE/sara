@@ -147,7 +147,8 @@ sara samples ID [options]            one line a second: pictures, their bytes, t
 sara look   [ID ...] [options]       a still (snapshot) of each running camera, or of a moment its memory or recordings hold, as a JPEG
 sara clip   ID --from WHEN [options] a video file of a stretch its memory or recordings hold: as it came, or made small
 sara api [PAGE] [--all]              the manual of those commands for programs and AI agents: its core, a command's page, all
-sara serve [--bind A] [--port P]     those five over HTTP, for a program or an agent on another machine
+sara serve [--bind A] [--port P]     those five over HTTP, for a program or an agent on another machine (also as MCP tools)
+sara mcp [--notes]                   those commands as MCP tools on standard input and output, for an AI app on this computer
 sara list                            cameras, enabled state and options (passwords masked)
 sara find [NETWORK | ADDRESS ...]    look for cameras on the network and add the ones you pick to cameras.ini
 sara doctor                          versions, drivers, the FFmpeg build, cameras.ini summary: paste it into a bug report

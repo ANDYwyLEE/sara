@@ -122,6 +122,7 @@ than for hours.
 request a command line (`GET /v1/cameras/gate/look?at=-10s&width=640`), the options' names as query
 parameters, the `--json` reply as the body, the owner's token in every request. Its page: `sara api http`. Over
 HTTP this core is `GET /v1/manual`, a page `GET /v1/manual/CMD`, everything `GET /v1/manual?all=1`.
+`sara mcp` gives an AI app these commands as MCP tools (`sara serve` at `/mcp` too); its page: `sara api mcp`.
 
 ## Limits
 
@@ -693,6 +694,7 @@ owner gave (`http://127.0.0.1:8600` on the computer itself) and `$TOKEN` the tok
 | `GET /v1` | `sara api --json`: the table the manual is made from |
 | `GET /v1/manual` | `sara api`: the core; `/manual/CMD` a page (`sara api CMD`), `/manual?all=1` all (`sara api --all`) |
 | `GET /v1/openapi.json` | `sara api --openapi`: an OpenAPI 3.1 document of these requests |
+| `POST /mcp` | these commands as MCP tools (page `mcp`) |
 
 - Every request has the header `Authorization: Bearer $TOKEN`. Every one is a GET but `note`, a POST, which the
   server takes only where its owner started it with `sara serve --notes` (otherwise `forbidden`, HTTP 403).
@@ -792,3 +794,48 @@ $ curl -s "$SARA/v1/cameras"
 {"ok": false, "camera": null, "error": "unauthorized", "message": "This server needs the header `Authorization: Bearer TOKEN` with its token; its owner has it.", "hint": null}
 (HTTP 401)
 ```
+
+## sara mcp: the same as MCP tools
+
+`sara mcp` is an MCP server (Model Context Protocol) on standard input and output: an AI app on Sara's computer (a
+desktop chat app, an editor's assistant, an agent in a terminal) starts it as a process of its own, and its model
+calls these commands as tools. `sara serve` answers the same at `POST /mcp`, beside its requests under `/v1`
+and with the same token, for an app elsewhere. A tool is a command of this manual:
+
+| tool | is | what it leaves out or changes |
+|---|---|---|
+| `sara_cameras` | `sara cameras` |  |
+| `sara_events` | `sara events` | `follow`; `wait` 60 at most |
+| `sara_samples` | `sara samples` |  |
+| `sara_look` | `sara look` | `o`; `dir`; `camera` one id a call; `width` 960 unless asked |
+| `sara_note` | `sara note` | only where the owner allows notes (`sara mcp --notes`, `sara serve --notes`) |
+| `sara_manual` | `sara api [PAGE]` | `page`: a page of this manual; without it the core |
+
+Not tools:
+
+- `sara clip`. No MCP client shows a model an MP4: a sheet (`sara_look` with `from`, `to` and `tiles`) is the clip a model can see.
+- `sara stream`. A continuous video, for a program with a decoder of its own: it reads `sara stream` or the stream over HTTP.
+- `sara keep`. Rules that delete are set by the owner at the computer (`sara keep`).
+
+- **Arguments** are the options' names without dashes, as over HTTP: `{"camera": "gate", "from": "-60s", "tiles":
+  4}`. `camera` is a list where the command takes several ids, a string where it takes one; a flag is `true`; a WHEN
+  a string, or a number (a reply's `t`); `kind` of `events` a list, `data` of `note` an object. There is no `json`:
+  every result is the `--json` reply. The table's rules hold as on the command line, and a wrong argument is the
+  command's `bad_parameter` reply.
+- **Results**: `structuredContent` is the reply, or `{"replies": [...]}` where the tool takes several cameras
+  (one line each); a `text` block carries the same JSON. `sara_look` puts the JPEG first, as an `image` block
+  (`image/jpeg`); one above 1000000 bytes is not sent, and a note says so. `isError` is true where the reply has
+  nothing (as its HTTP status would say).
+- **A hint is a tool call**: `sara_look {"camera": "gate", "at": "1797062280.0"}`, `sara_manual {"page":
+  "look"}`.
+- **Two doors.** Through `sara mcp` a command is a command line's on Sara's computer: a still has its `path`, and a
+  still of now of a camera that does not run connects to it. Through `/mcp` it is a request over HTTP: a still has
+  its `url` (GET it with the token) and such a camera answers `not_running`.
+- **Connecting an app.** Claude Code: `claude mcp add sara -- /path/to/sara mcp`. An app whose MCP settings are JSON:
+  `{"mcpServers": {"sara": {"command": "/path/to/sara", "args": ["mcp"]}}}`, the launcher's whole path (on Windows
+  `sara.bat`). An app elsewhere: `sara serve` behind its owner's own HTTPS, the address `https://HOST/mcp` and
+  the header `Authorization: Bearer TOKEN`.
+- **The protocol**: version 2026-07-28 (stateless: the version in every request's `_meta`, and
+  `server/discover`) and, after `initialize`, 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. Tools alone: no resources, prompts, sessions or
+  sampling. At `/mcp` each request is answered with one JSON object, a notification with 202, GET and DELETE with
+  405, and a request whose `Origin` header names another host with 403.

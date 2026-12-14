@@ -15,6 +15,8 @@ A note's fields come in the query or as a form in the body (read by the same api
 reaches the server's log (a POST's line names its path alone).  The server enforces the keep rules of the cameras
 that do not run, every hour (keep.py; each deleted file is a line of its log).
 
+The same commands are MCP tools at POST /mcp (mcp.py: the protocol, both its eras), behind the same token; a request whose Origin header names another host is refused (403), and GET and DELETE there are 405.
+
 Safe by default: bound to 127.0.0.1 unless --bind says otherwise; a bearer token always, made at the first start
 and kept in a file only this user can read (its path is printed, the token never), compared in constant time;
 files are served only by the names this server handed out in a reply (no path from the caller reaches the file
@@ -64,6 +66,8 @@ Answers sara cameras, events, samples, look, clip, stream, note and keep over HT
                    the network unencrypted
   --notes          take notes too (POST .../note: sara note), which whoever has the token then writes into the
                    event files of the cameras that write them; without it the server only reads
+MCP (Model Context Protocol) answers at POST {api.MCP_PATH}: the same commands as the tools of sara mcp, for an AI app
+elsewhere (sara_note only with --notes); the manual's page: sara api mcp.
 Every request needs the header "Authorization: Bearer TOKEN"; the token is made at the first start and kept in
 a file only you can read, whose path is printed at the start. Every hour it enforces the `sara keep` rules of the
 cameras that do not run (a running camera enforces its own); a rule itself is set with sara keep, not over HTTP.
@@ -194,6 +198,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def answer(self):
         t0, self._status = time.monotonic(), None
         try:
+            if self.is_mcp() and not self.origin_ok():
+                # a page in a browser that names this server by another host (DNS rebinding): the transport's rule
+                return self.send_body(403, "application/json", json.dumps({"jsonrpc": "2.0", "error": {
+                    "code": -32600, "message": "Forbidden: the Origin header names another host."}}))
             if not self.authorized():
                 return self.send_replies(None, [api.failure(
                     "unauthorized", "This server needs the header `Authorization: Bearer TOKEN` with its token; its "
@@ -221,6 +229,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                 f"  {self._status}  {(time.monotonic() - t0) * 1000:.0f} ms")
 
     def do_other(self):
+        if self.is_mcp():
+            return self.answer()                # (405 there, after the token)
         self._status = None
         self.send_replies(None, [api.failure("bad_parameter", f"sara serve answers GET (and POST for note), not "
                                                               f"{self.command}.", hint=f"GET {api.HTTP_PREFIX}/manual")])
@@ -232,8 +242,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
         scheme, _, token = given.partition(" ")
         return scheme.lower() == "bearer" and self.server.token_ok(token.strip())
 
+    def is_mcp(self):
+        return urlsplit(self.path).path.rstrip("/") == api.MCP_PATH
+
+    def origin_ok(self):
+        """No Origin header (an app, not a browser), or one of this computer or of the address the server listens
+        on, at its port."""
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True
+        try:
+            u = urlsplit(origin)
+            host, port = (u.hostname or "").lower(), u.port
+        except ValueError:
+            return False
+        if u.scheme not in ("http", "https") or not host:
+            return False
+        if is_loopback(host):
+            return True
+        bind, own_port = self.server.server_address[:2]
+        return host == str(bind).lower() and port == own_port
+
     def route(self):
         url = urlsplit(self.path)
+        if self.is_mcp():
+            if self.command != "POST":
+                return self.send_body(405, "application/json", json.dumps({"jsonrpc": "2.0", "error": {
+                    "code": -32600, "message": f"{api.MCP_PATH} takes POST alone."}}), {"Allow": "POST"})
+            return self.mcp_post()
         parts = [unquote(p) for p in url.path.split("/")[1:]]
         while len(parts) > 1 and parts[-1] == "":
             parts.pop()
@@ -289,6 +325,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     query = "&".join(q for q in (query, body) if q)
                 return self.run_command(cmd, camera, query)
         return self.not_found()
+
+    def mcp_post(self):
+        """POST /mcp: one JSON-RPC message, answered with one JSON object (mcp.http_answer); a notification 202."""
+        import mcp
+        kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        try:
+            size = int(self.headers.get("Content-Length") or -1)
+        except ValueError:
+            size = -1
+        if kind != "application/json" or not 0 <= size <= mcp.BODY_BYTES:
+            self.close_connection = True
+            return self.send_body(400, "application/json", json.dumps({"jsonrpc": "2.0", "error": {
+                "code": mcp.INVALID_REQUEST, "message": f"{api.MCP_PATH} takes a JSON body (application/json) of "
+                                                       f"{mcp.BODY_BYTES} bytes at most, with its Content-Length."}}))
+        body = self.rfile.read(size)
+
+        def wait(seconds):
+            if self.server.stopping.is_set():
+                raise Gone
+            if select.select([self.connection], [], [], seconds)[0] or self.server.stopping.is_set():
+                raise Gone                      # one request a connection: anything readable is its end
+
+        door = mcp.Door(self.server.config, notes=self.server.notes, local=False, sleep=wait,
+                        hand_out=self.server.hand_out)
+        status, text = mcp.http_answer(body, self.headers, door)
+        if text is None:
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_body(status, "application/json", text + "\n")
 
     def read_form(self):
         """A POST's body, a form (application/x-www-form-urlencoded, what curl --data-urlencode sends) as its
@@ -641,6 +708,8 @@ def main(tokens, config):
         print(f"  {note}", flush=True)
     print("  notes: " + ("taken (--notes): whoever has the token can write them into the cameras' event files" if notes
                          else "refused (it only reads; --notes takes them)"), flush=True)
+    print(f"  mcp: {base}{api.MCP_PATH} answers MCP (Model Context Protocol), with the same token; tools: "
+          + ", ".join(t["name"] for t in api.tools(notes)), flush=True)
     threading.Thread(target=keep_rules, args=(server, config), name="keep", daemon=True).start()
     print("  keep: the `sara keep` rules of cameras that do not run are enforced from here every hour", flush=True)
     if os.name != "nt":

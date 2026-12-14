@@ -479,7 +479,7 @@ def test_docs_agents_md_is_the_core_and_every_page():
     assert len(core.splitlines()) <= CORE_LINES and len(core) <= CORE_CHARS, (len(core.splitlines()), len(core))
     for p in api.PAGES:
         assert len(api.page(p)) <= PAGE_CHARS, (p, len(api.page(p)))
-    assert set(api.PAGES) == set(api.ORDER) | {"http"}
+    assert set(api.PAGES) == set(api.ORDER) | {"http", "mcp"}
 
 
 def _units(text):

@@ -17,6 +17,10 @@ HTTP_PREFIX = "/v1"
 HTTP_PORT = 8600                # sara serve's port unless --port says otherwise
 HTTP_AT_ONCE = 32               # requests sara serve answers at a time (a long poll counts); one more is told `busy`
 HTTP_FILES = HTTP_PREFIX + "/files/"    # + a name a reply's `url` gave: the JPEG or MP4 itself
+MCP_PATH = "/mcp"               # `sara serve`'s MCP endpoint (mcp.py); `sara mcp` is the same on stdio
+MCP_WAIT_S = 60                 # `events --wait` as a tool waits this long at most: a tool call has a time limit
+MCP_WIDTH = 960                 # `look` as a tool: the JPEG's width unless asked (a model reads every pixel)
+MCP_IMAGE_BYTES = 1_000_000     # a JPEG larger than this is not sent as an image block (the reply says so)
 
 
 # ---------------------------------------------------------------------- moments
@@ -47,11 +51,12 @@ class Values(dict):
 class P:
     """A parameter: the same name on the command line (--name) and in a query (name=)."""
     def __init__(self, name, type, meaning, default=None, low=None, high=None, choices=None, cli=None,
-                 http=True, required=False, many=False, suffixes=None):
+                 http=True, required=False, many=False, suffixes=None, mcp=True):
         self.name, self.type, self.meaning, self.default = name, type, meaning, default
         self.low, self.high, self.choices, self.required, self.many = low, high, choices, required, many
         self.cli = cli or (None if type == "camera" else f"--{name}")
         self.http, self.suffixes = http, suffixes
+        self.mcp = mcp      # False: the command's MCP tool leaves it out; {name: value}: how the tool takes it
 
     def but(self, **kw):
         p = P(self.name, self.type, self.meaning)
@@ -82,6 +87,8 @@ class P:
             d["required"] = True
         if self.type in ("camera", "kinds"):
             d["many"] = self.many
+        if self.mcp is not True:
+            d["mcp"] = self.mcp
         return d
 
 
@@ -210,7 +217,7 @@ ID_ONE = P("camera", "camera", "The camera's id.", required=True)
 FROM = P("from", "when", "Where the stretch begins.")
 TO = P("to", "when", "Where the stretch ends.", default="now")
 JSON = P("json", "flag", "One JSON object a line, as the reply tables say; without it short lines for a person.",
-         http=False)
+         http=False, mcp=False)
 
 OK, CAMERA = ENVELOPE
 OWN_KINDS = ("motion", "sound", "lost", "back", "note")     # (activity.KINDS and the word for every note)
@@ -420,11 +427,14 @@ OBJECTS = {"moment": MOMENT, "held": HELD_FIELDS, "recorded": RECORDED_FIELDS, "
 
 # ---------------------------------------------------------------------- the five commands
 
+# "mcp": True where the command is a tool of `sara mcp` and of `sara serve`'s /mcp (sara_ and its name; mcp.py), else
+# why it is not one (the manual's page `mcp` says it).  A parameter's `mcp` says what the tool leaves out or changes.
 COMMANDS = {
     "cameras": {
         "summary": "What cameras there are: whether each runs, its picture, what its memory and its event files "
                    "hold.",
         "http": ("GET", "/cameras"),
+        "mcp": True,
         "params": [ID_MANY, JSON],
         "rules": [],
         "reply": "One line per camera.",
@@ -469,6 +479,7 @@ COMMANDS = {
         "summary": "What happened: motion, sound and the connection, with their times. The cheapest question, "
                    "and the first.",
         "http": ("GET", "/events"),
+        "mcp": True,
         "params": [
             ID_MANY,
             FROM.but(default="-1h"),
@@ -478,12 +489,15 @@ COMMANDS = {
               choices=["motion", "sound", "lost", "back", "note"], many=True),
             P("wait", "float", "Print the first record written from now on and end (exit 0); end with `timeout` "
                                "(exit 1) after this many seconds without one. What an agent runs in the background "
-                               "to be woken. `--kind` chooses which records wake it.", low=1, high=86400),
+                               "to be woken. `--kind` chooses which records wake it.", low=1, high=86400,
+              mcp={"high": MCP_WAIT_S, "meaning": f"Wait for the first record written from now on, at most this "
+                                                  f"many seconds ({MCP_WAIT_S:g} at most: a tool call has a time limit; "
+                                                  f"the `timeout` reply's hint asks again). `kind` chooses which."}),
             P("limit", "int", "A search gives at most this many records per camera, the newest; `found` says how "
                               "many there were and `hint` asks for the ones before.", default=50, low=1,
               high=100000),
             P("follow", "flag", "Print every record from now on as it is written, until stopped (over HTTP: while "
-                                "the connection stays open)."),
+                                "the connection stays open).", mcp=False),
             JSON,
         ],
         "rules": [("one_of", "wait", "follow"), ("order", "from", "to")],
@@ -526,6 +540,7 @@ COMMANDS = {
         "summary": "The raw numbers of every second: pictures, their bytes, the sound level. For a rule of one's "
                    "own, or to see why an event was or was not found.",
         "http": ("GET", "/cameras/{camera}/samples"),
+        "mcp": True,
         "params": [ID_ONE, FROM.but(default="-1m"), TO, JSON],
         "rules": [("order", "from", "to")],
         "reply": "One line, the seconds in `samples`.",
@@ -549,8 +564,10 @@ COMMANDS = {
                    "sheet of several moments, or a region in the camera's own pixels; a camera that does not run is "
                    "connected to for a still of now.",
         "http": ("GET", "/cameras/{camera}/look"),
+        "mcp": True,
         "params": [
-            ID_MANY.but(meaning="Camera ids; without one, every running camera."),
+            ID_MANY.but(meaning="Camera ids; without one, every running camera.",
+                        mcp={"many": False, "required": True, "meaning": "The camera's id: one a call."}),
             P("at", "when", "The moment of one still.", default="now"),
             FROM.but(meaning="Makes a sheet: several stills from this moment on, each with its time in its corner."),
             TO.but(meaning="Where the sheet ends."),
@@ -559,9 +576,10 @@ COMMANDS = {
                               "made smaller: the way to read a number plate."),
             P("width", "int", "Of the JPEG (of a sheet: the whole sheet); never wider than the camera's pixels it "
                               "shows: a zoomed region 134 pixels wide gives a still 134 wide, the largest there is, "
-                              "whatever is asked.", default=1280, low=16, high=8192),
-            P("o", "path", "Write the JPEG to this file (one camera).", cli="-o", http=False, suffixes=[".jpg", ".jpeg"]),
-            P("dir", "path", "Write the JPEGs into this folder.", http=False),
+                              "whatever is asked.", default=1280, low=16, high=8192, mcp={"default": MCP_WIDTH}),
+            P("o", "path", "Write the JPEG to this file (one camera).", cli="-o", http=False, suffixes=[".jpg", ".jpeg"],
+              mcp=False),
+            P("dir", "path", "Write the JPEGs into this folder.", http=False, mcp=False),
             JSON,
         ],
         "rules": [("one_of", "at", "from"), ("needs", "to", "from"), ("needs", "tiles", "from"),
@@ -621,6 +639,8 @@ COMMANDS = {
     "clip": {
         "summary": "Video as MP4: a stretch of memory or of the recordings as it is, or made small to be read.",
         "http": ("GET", "/cameras/{camera}/clip"),
+        "mcp": "No MCP client shows a model an MP4: a sheet (`sara_look` with `from`, `to` and `tiles`) is the "
+               "clip a model can see.",
         "params": [
             ID_ONE,
             FROM.but(required=True),
@@ -684,6 +704,8 @@ COMMANDS = {
                    "a program with its own decoder that watches every picture. Not for an agent's questions "
                    "(`events`, `look`, `clip` answer those).",
         "http": ("GET", "/cameras/{camera}/stream"),
+        "mcp": "A continuous video, for a program with a decoder of its own: it reads `sara stream` or the stream "
+               "over HTTP.",
         "params": [
             ID_ONE,
             FROM.but(default="now", meaning="It begins with the key picture at or before this moment that memory "
@@ -755,6 +777,7 @@ COMMANDS = {
         "summary": "Writes a finding into a camera's event record: a plate a detector read, what an agent saw. "
                    "`events` gives it back beside Sara's own records, `look` and `clip` show its moment.",
         "http": ("POST", "/cameras/{camera}/note"),
+        "mcp": True,
         "params": [
             ID_ONE,
             P("kind", "kinds", "What it is, one word of your own (`plate`, `fox`, `person`); never one of Sara's "
@@ -806,6 +829,7 @@ COMMANDS = {
                    "its rule, which deletes older ones; it sets the rule. The one command that deletes, and only "
                    "after a confirmation.",
         "http": ("GET", "/keep"),
+        "mcp": "Rules that delete are set by the owner at the computer (`sara keep`).",
         "params": [
             ID_MANY.but(meaning="Camera ids; without one, every camera (a rule given is set for each)."),
             P("days", "int", "Keep this many days of recordings and event files; older ones are deleted, now and "
@@ -1003,43 +1027,46 @@ def region_text(z):
     return ",".join(f"{round(float(v), 4):g}" for v in z)
 
 
-def parse(cmd, pairs, now=None, door="cli"):
+def parse(cmd, pairs, now=None, door="cli", params=None):
     """The request of one of the five commands from (name, text) pairs, as the command line and a query string
     both give them -> (values, None) or (None, a bad_parameter failure).  values: {name: value} for what was
-    given and the defaults, "camera" a list of ids.  `door`: "cli" or "http" (options for one door alone are
-    refused at the other)."""
+    given and the defaults, "camera" a list of ids.  `door`: "cli", "http" or "mcp" (options for one door alone
+    are refused at the other); `params`: the parameters as that door takes them (a tool's: tool_params), else the
+    table's."""
     now = time.time() if now is None else now
     spec = COMMANDS[cmd]
+    params = spec["params"] if params is None else params
+    by_name = {p.name: p for p in params}
     given, ids, texts = {}, [], {}
     for name, text in pairs:
-        p = param(cmd, name)
+        p = by_name.get(name)
         if p is None:
-            if door == "http":
-                known = ", ".join(f"`{q.name}`" for q in spec["params"] if q.http) or "nothing"
+            if door != "cli":
+                known = ", ".join(f"`{q.name}`" for q in params if q.http) or "nothing"
             else:
-                ids = ["one ID (a plain word)" if q.required else "IDs (plain words)" for q in spec["params"]
+                ids = ["one ID (a plain word)" if q.required else "IDs (plain words)" for q in params
                        if q.type == "camera"]
-                known = ", ".join(ids + [f"`{flag_text(q)}`" for q in spec["params"] if q.type != "camera"])
-            what = f"`{name}`" if door == "http" else f"`{name if str(name).startswith('-') else '--' + name}`"
+                known = ", ".join(ids + [f"`{flag_text(q)}`" for q in params if q.type != "camera"])
+            what = f"`{name}`" if door != "cli" else f"`{name if str(name).startswith('-') else '--' + name}`"
             return None, _bad(cmd, f"sara {cmd} does not know {what}; it takes {known}.")
         if p.type == "camera":
-            if door == "http" and text is not None and str(text).startswith("-"):
+            if door != "cli" and text is not None and str(text).startswith("-"):
                 return None, _bad(cmd, f"{text!r} is not a camera id.")
             ids.append(str(text))
             continue
-        if door == "http" and not p.http:
+        if door != "cli" and not p.http:
             return None, _bad(cmd, f"`{flag_text(p)}` is for the command line alone.")
         v, bad = _value(cmd, p, text, now)
         if bad:
             return None, bad
         given[name] = v
         texts[name] = str(text).strip()
-    idp = param(cmd, "camera")
+    idp = by_name.get("camera")
     if idp is not None:
         if idp.required and len(ids) != 1:
             return None, _bad(cmd, f"sara {cmd} takes one camera id" + (f", not {len(ids)}." if ids else "."))
         given["camera"] = ids
-    for p in spec["params"]:
+    for p in params:
         if p.required and p.type != "camera" and given.get(p.name) is None:
             return None, _bad(cmd, f"sara {cmd} needs `{flag_text(p)}` ({p.range_text()}).")
     for rule in spec["rules"]:
@@ -1071,7 +1098,7 @@ def parse(cmd, pairs, now=None, door="cli"):
             return None, _bad(cmd, text)
     values = Values(given)
     values.given = frozenset(given) - {"camera"}
-    for p in spec["params"]:
+    for p in params:
         if p.name not in values and p.default is not None and p.type != "camera":
             if p.type == "when":
                 v = None if p.default == "now" else _value(cmd, p, p.default, now)[0]
@@ -1079,6 +1106,7 @@ def parse(cmd, pairs, now=None, door="cli"):
                     values[p.name] = v
             else:
                 values[p.name] = p.default
+    for p in spec["params"]:                    # (one a door leaves out is there too: not given)
         values.setdefault(p.name, False if p.type == "flag" else None)
     return values, None
 
@@ -1349,7 +1377,9 @@ def usage(indent=2, width=118):
     out.append(" " * indent + "sara api [PAGE] [--all | --json | --openapi]  these commands' manual, for programs "
                               "and AI agents: its core, a command's page, all (docs/agents.md)")
     out.append(" " * indent + "sara serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE] [--notes]  the same "
-                              "over HTTP, for an agent elsewhere")
+                              "over HTTP (REST and MCP), for an agent elsewhere")
+    out.append(" " * indent + "sara mcp [--notes]".ljust(41) + "the reading commands as MCP tools, for an AI app on "
+                              "this computer")
     return "\n".join(out)
 
 
@@ -1363,7 +1393,7 @@ def _md(text):
 # command's first use.  `sara api --all` (docs/agents.md) is the core and the pages one after the other, and each
 # sentence is in one of them alone (tests/test_api.py proves it): a thing said for every command is said once, in
 # the core, and a page lists what the core says only by name.
-PAGES = ORDER + ("http",)
+PAGES = ORDER + ("http", "mcp")
 CORE_RULES = (("order", "from", "to"), ("one_of", "o", "dir"), ("one_of", "at", "from"), ("needs", "to", "from"))
                                                 # rules of several commands: said in the core, once
 CORE_PARAMS = (ID_MANY, ID_ONE, TO, JSON)       # these very objects: the core's words say them (camera, from/to)
@@ -1475,8 +1505,10 @@ def command_text(cmd, level=2):
 
 
 def page(name):
-    """A page of the manual: a command's, or `http`."""
-    return http_text() + "\n" if name == "http" else command_text(name)
+    """A page of the manual: a command's, `http` or `mcp`."""
+    if name in ("http", "mcp"):
+        return (http_text() if name == "http" else mcp_text()) + "\n"
+    return command_text(name)
 
 
 INTRO = """\
@@ -1531,7 +1563,8 @@ HTTP_CORE = """\
 `sara serve`, started by the computer's owner, answers the same commands to an agent on another machine: one
 request a command line (`GET {prefix}/cameras/gate/look?at=-10s&width=640`), the options' names as query
 parameters, the `--json` reply as the body, the owner's token in every request. Its page: `sara api http`. Over
-HTTP this core is `GET {prefix}/manual`, a page `GET {prefix}/manual/CMD`, everything `GET {prefix}/manual?all=1`."""
+HTTP this core is `GET {prefix}/manual`, a page `GET {prefix}/manual/CMD`, everything `GET {prefix}/manual?all=1`.
+`sara mcp` gives an AI app these commands as MCP tools (`sara serve` at `/mcp` too); its page: `sara api mcp`."""
 
 LIMITS = """\
 ## Limits
@@ -1720,7 +1753,8 @@ def http_text():
              f"| `GET {HTTP_PREFIX}` | `sara api --json`: the table the manual is made from |",
              f"| `GET {HTTP_PREFIX}/manual` | `sara api`: the core; `/manual/CMD` a page (`sara api CMD`), "
              f"`/manual?all=1` all (`sara api --all`) |",
-             f"| `GET {HTTP_PREFIX}/openapi.json` | `sara api --openapi`: an OpenAPI 3.1 document of these requests |"]
+             f"| `GET {HTTP_PREFIX}/openapi.json` | `sara api --openapi`: an OpenAPI 3.1 document of these requests |",
+             f"| `POST {MCP_PATH}` | these commands as MCP tools (page `mcp`) |"]
     out = [HTTP_TEXT.format(port=HTTP_PORT, rows="\n".join(rows), files=HTTP_FILES), ""]
     for ex in HTTP_EXAMPLES:
         path, why, how = ex[:3]
@@ -1734,6 +1768,69 @@ def http_text():
                 out.append(f"(HTTP {o['status']})")
         out += ["```", ""]
     return "\n".join(out).rstrip("\n")
+
+
+MCP_TEXT = """\
+## sara mcp: the same as MCP tools
+
+`sara mcp` is an MCP server (Model Context Protocol) on standard input and output: an AI app on Sara's computer (a
+desktop chat app, an editor's assistant, an agent in a terminal) starts it as a process of its own, and its model
+calls these commands as tools. `sara serve` answers the same at `POST {path}`, beside its requests under `/v1`
+and with the same token, for an app elsewhere. A tool is a command of this manual:
+
+| tool | is | what it leaves out or changes |
+|---|---|---|
+{rows}
+
+Not tools:
+
+{nots}
+
+- **Arguments** are the options' names without dashes, as over HTTP: `{{"camera": "gate", "from": "-60s", "tiles":
+  4}}`. `camera` is a list where the command takes several ids, a string where it takes one; a flag is `true`; a WHEN
+  a string, or a number (a reply's `t`); `kind` of `events` a list, `data` of `note` an object. There is no `json`:
+  every result is the `--json` reply. The table's rules hold as on the command line, and a wrong argument is the
+  command's `bad_parameter` reply.
+- **Results**: `structuredContent` is the reply, or `{{"replies": [...]}}` where the tool takes several cameras
+  (one line each); a `text` block carries the same JSON. `sara_look` puts the JPEG first, as an `image` block
+  (`image/jpeg`); one above {image} bytes is not sent, and a note says so. `isError` is true where the reply has
+  nothing (as its HTTP status would say).
+- **A hint is a tool call**: `sara_look {{"camera": "gate", "at": "1797062280.0"}}`, `sara_manual {{"page":
+  "look"}}`.
+- **Two doors.** Through `sara mcp` a command is a command line's on Sara's computer: a still has its `path`, and a
+  still of now of a camera that does not run connects to it. Through `{path}` it is a request over HTTP: a still has
+  its `url` (GET it with the token) and such a camera answers `not_running`.
+- **Connecting an app.** Claude Code: `claude mcp add sara -- /path/to/sara mcp`. An app whose MCP settings are JSON:
+  `{{"mcpServers": {{"sara": {{"command": "/path/to/sara", "args": ["mcp"]}}}}}}`, the launcher's whole path (on Windows
+  `sara.bat`). An app elsewhere: `sara serve` behind its owner's own HTTPS, the address `https://HOST{path}` and
+  the header `Authorization: Bearer TOKEN`.
+- **The protocol**: version {modern} (stateless: the version in every request's `_meta`, and
+  `server/discover`) and, after `initialize`, {legacy}. Tools alone: no resources, prompts, sessions or
+  sampling. At `{path}` each request is answered with one JSON object, a notification with 202, GET and DELETE with
+  405, and a request whose `Origin` header names another host with 403."""
+
+
+def _tool_changes(cmd):
+    """What a command's tool leaves out or changes, in words (the page `mcp`)."""
+    out = [f"`{p.name}`" for p in COMMANDS[cmd]["params"] if p.mcp is False and p.name != "json"]
+    for p in COMMANDS[cmd]["params"]:
+        if isinstance(p.mcp, dict):
+            words = {"many": "one id a call", "high": f"{p.mcp.get('high', 0):g} at most",
+                     "default": f"{p.mcp.get('default')} unless asked"}
+            out.append(f"`{p.name}` " + ", ".join(words[k] for k in p.mcp if k in words))
+    if cmd == "note":
+        out.append("only where the owner allows notes (`sara mcp --notes`, `sara serve --notes`)")
+    return "; ".join(out)
+
+
+def mcp_text():
+    """The manual's page on `sara mcp` and `sara serve`'s /mcp."""
+    rows = [f"| `{tool_name(c)}` | `sara {c}` | {_md(_tool_changes(c))} |" for c in MCP_TOOLS]
+    rows.append(f"| `{MANUAL_TOOL}` | `sara api [PAGE]` | `page`: a page of this manual; without it the core |")
+    nots = "\n".join(f"- `sara {c}`. {COMMANDS[c]['mcp']}" for c in ORDER if COMMANDS[c]["mcp"] is not True)
+    import mcp
+    return MCP_TEXT.format(path=MCP_PATH, rows="\n".join(rows), nots=nots, image=MCP_IMAGE_BYTES,
+                           modern=", ".join(mcp.MODERN), legacy=", ".join(mcp.LEGACY[:-1]) + " and " + mcp.LEGACY[-1])
 
 
 # ---------------------------------------------------------------------- OpenAPI
@@ -1863,6 +1960,146 @@ def openapi():
             "security": [{"bearer": []}],
             "paths": paths,
             "components": {"schemas": comps, "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}}}
+
+
+# ---------------------------------------------------------------------- MCP tools
+
+MCP_TOOLS = tuple(c for c in ORDER if COMMANDS[c]["mcp"] is True)       # the commands that are tools, in order
+MANUAL_TOOL = "sara_manual"                                             # `sara api [PAGE]` as a tool
+WHEN_TEXT = ("A WHEN is `now`, a time ago (`-10s`, `-5m`, `-2h`), a time of day (`14:03`, `14:03:20.5`), "
+             "`2026-12-12 02:13:20`, or seconds since 1970 (a reply's `t`, also as a number).")
+
+
+def tool_name(cmd):
+    return f"sara_{cmd}"
+
+
+def tool_params(cmd):
+    """A command's parameters as its tool takes them: those it leaves out gone, those it changes changed."""
+    return [p.but(**p.mcp) if isinstance(p.mcp, dict) else p for p in COMMANDS[cmd]["params"] if p.mcp is not False]
+
+
+def _tool_schema(p):
+    """A parameter's JSON Schema in a tool's inputSchema."""
+    if p.type == "camera":
+        sch = {"type": "array", "items": {"type": "string"}} if p.many else {"type": "string"}
+    elif p.type in ("int", "float"):
+        sch = {"type": "integer" if p.type == "int" else "number", "minimum": p.low, "maximum": p.high}
+    elif p.type == "choice":
+        sch = {"type": "string", "enum": p.choices}
+    elif p.type == "flag":
+        sch = {"type": "boolean"}
+    elif p.type == "kinds" and p.many:
+        sch = {"type": "array", "items": {"type": "string"}}
+    elif p.type == "json":
+        sch = {"type": "object"}
+    else:
+        sch = {"type": "string"}
+        if p.type == "text":
+            sch["maxLength"] = int(p.high)
+    sch["description"] = (p.meaning.rstrip(".") + f" ({p.range_text()})." if p.type in ("kinds", "region")
+                          else p.meaning)
+    if p.default is not None:
+        sch["default"] = p.default
+    return sch
+
+
+def tool_title(cmd):
+    """A tool's title: its command's summary to the first colon or full stop."""
+    return re.split(r"[:.] ", COMMANDS[cmd]["summary"], maxsplit=1)[0].rstrip(".")
+
+
+def tools(notes=False):
+    """The tools of `sara mcp` and of `sara serve`'s /mcp, in the table's order and the manual last (`notes`: the
+    owner takes notes, and sara_note is one of them)."""
+    out = []
+    for cmd in MCP_TOOLS:
+        if cmd == "note" and not notes:
+            continue
+        params = tool_params(cmd)
+        desc = COMMANDS[cmd]["summary"]
+        if any(p.type == "when" for p in params):
+            desc += " " + WHEN_TEXT
+        desc += f" More: `{MANUAL_TOOL}` with page \"{cmd}\"."
+        schema = {"type": "object", "properties": {p.name: _tool_schema(p) for p in params},
+                  "additionalProperties": False}
+        required = [p.name for p in params if p.required]
+        if required:
+            schema["required"] = required
+        hints = {"title": tool_title(cmd), "readOnlyHint": cmd != "note", "openWorldHint": False}
+        if cmd == "note":                       # (the two hints that mean something where a tool writes)
+            hints.update(destructiveHint=False, idempotentHint=False)
+        out.append({"name": tool_name(cmd), "title": tool_title(cmd), "description": desc, "inputSchema": schema,
+                    "annotations": hints})
+    out.append({"name": MANUAL_TOOL, "title": "Sara's manual",
+                "description": "The manual of these tools, in Markdown. Without `page`, its core: what Sara is, the "
+                               "words, the replies and errors, a way of working. A page: one command's options, "
+                               "reply fields, errors and examples; page \"mcp\" says how the manual's commands are "
+                               "these tools.",
+                "inputSchema": {"type": "object", "properties": {"page": {
+                    "type": "string", "enum": list(PAGES), "description": "A page; without it, the core."}},
+                    "additionalProperties": False},
+                "annotations": {"title": "Sara's manual", "readOnlyHint": True, "openWorldHint": False}})
+    return out
+
+
+def tool_pairs(cmd, args):
+    """A tool's arguments -> the (name, text) pairs api.parse reads, as a command line's or a query's."""
+    pairs = []
+    for name, v in args.items():
+        if v is None or v is False:
+            continue
+        if isinstance(v, list) and name == "camera":
+            pairs += [("camera", x) for x in v]
+        elif isinstance(v, list):
+            pairs.append((name, ",".join(str(x) for x in v)))
+        elif v is True:
+            pairs.append((name, None))
+        elif isinstance(v, dict):
+            pairs.append((name, json.dumps(v)))
+        else:
+            pairs.append((name, str(v)))
+    return pairs
+
+
+def _tool_value(p, text):
+    if p.type == "flag":
+        return True
+    if p.type in ("int", "float"):
+        v = float(text)
+        return int(v) if v.is_integer() else v
+    if p.type == "kinds" and p.many:
+        return text.split(",")
+    if p.type == "json":
+        return json.loads(text)
+    return text
+
+
+def tool_hint(hint):
+    """A failure's hint (`sara look gate --at 1797062280.0`) as the tool call that would work, `sara_look
+    {"camera": "gate", "at": "1797062280.0"}`; None where no tool does it."""
+    words = str(hint or "").split()
+    if len(words) < 2 or words[0] != "sara" or "..." in words:
+        return None
+    if words[1] == "api":
+        page = words[2] if len(words) > 2 and words[2] in PAGES else None
+        return f"{MANUAL_TOOL} " + json.dumps({"page": page} if page else {})
+    if words[1] not in MCP_TOOLS:
+        return None
+    cmd, args = words[1], {}
+    params = {p.name: p for p in tool_params(cmd)}
+    try:
+        for name, text in cli_pairs(cmd, words[2:]):
+            p = params.get(name)
+            if p is None:
+                return None
+            if p.type == "camera" and p.many:
+                args.setdefault("camera", []).append(text)
+            else:
+                args[name] = _tool_value(p, text)
+    except ValueError:
+        return None
+    return f"{tool_name(cmd)} " + json.dumps(args)
 
 
 # ---------------------------------------------------------------------- examples
