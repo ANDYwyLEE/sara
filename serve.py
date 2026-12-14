@@ -55,6 +55,10 @@ FORM = "application/x-www-form-urlencoded"
 BODY_BYTES = 16384              # a POST's body at most: a note is 4000 bytes, which percent-encoding can triple
 CHUNK_LINE = 1024               # a body in chunks: a chunk's size line, or a trailer line, at most this long
 TRAILER_BYTES, TRAILER_LINES = 8192, 32     # its trailers (read to their end and left out) at most
+# A request answered without its body being read (a wrong token, type or size): a socket closed with bytes unread
+# sends a reset, and over TLS the client then loses the answer.  So after the answer the writing side is shut and
+# what the client still sends is read and dropped, this long and this much at most, before the connection closes.
+DRAIN_S, DRAIN_BYTES = 2.0, 1 << 20
 
 USAGE = f"""\
 sara serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE] [--notes]
@@ -193,6 +197,44 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.request.settimeout(READ_S)
             self.request = self.server.tls.wrap_socket(self.request, server_side=True)
         super().setup()
+        self.body_read = False                  # (one request a connection: its body, once read)
+
+    def finish(self):
+        try:
+            super().finish()                    # (the answer is written)
+        finally:
+            if self.body_unread():
+                self.drain()
+
+    def body_unread(self):
+        headers = getattr(self, "headers", None)
+        if headers is None or self.body_read:
+            return False
+        if "Transfer-Encoding" in headers:
+            return True
+        try:
+            return int(headers.get("Content-Length") or 0) > 0
+        except ValueError:
+            return True
+
+    def drain(self):
+        """After an answer to a request whose body was not read: the writing side shut, what still comes read and
+        dropped (DRAIN_S, DRAIN_BYTES at most) until the client closes.  Nothing of it is looked at."""
+        sock = self.connection
+        try:
+            sock.shutdown(socket.SHUT_WR)       # (a TLS socket reads its raw bytes from here on: dropped all the same)
+            deadline, dropped = time.monotonic() + DRAIN_S, 0
+            while dropped < DRAIN_BYTES:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                sock.settimeout(left)
+                data = sock.recv(min(65536, DRAIN_BYTES - dropped))
+                if not data:
+                    break
+                dropped += len(data)
+        except OSError:
+            pass
 
     # ------------------------------------------------------------------ the request
     def do_GET(self):
@@ -349,7 +391,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise BodyRefused(most) from None
             if not 0 <= size <= limit:
                 raise BodyRefused(most)
-            return self.rfile.read(size)
+            data = self.rfile.read(size)
+            self.body_read = True
+            return data
         if cl is not None:
             raise BodyRefused("a body with its Content-Length or in chunks, not both (both were given)")
         if te.strip().lower() != "chunked":
@@ -383,6 +427,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         for _ in range(TRAILER_LINES + 1):              # trailers, to the empty line: read and left out
             text = line()
             if text in (b"\r\n", b"\n"):
+                self.body_read = True
                 return bytes(data)
             read += len(text)
             if read > TRAILER_BYTES:
