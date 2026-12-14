@@ -53,6 +53,8 @@ NDJSON = "application/x-ndjson"
 STREAMS_END_S = 2.0             # a server that stops waits this long for its `stream` replies to end with their trailer
 FORM = "application/x-www-form-urlencoded"
 BODY_BYTES = 16384              # a POST's body at most: a note is 4000 bytes, which percent-encoding can triple
+CHUNK_LINE = 1024               # a body in chunks: a chunk's size line, or a trailer line, at most this long
+TRAILER_BYTES, TRAILER_LINES = 8192, 32     # its trailers (read to their end and left out) at most
 
 USAGE = f"""\
 sara serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE] [--notes]
@@ -112,6 +114,10 @@ def is_loopback(host):
         return ipaddress.ip_address(host.strip("[]")).is_loopback
     except ValueError:
         return False
+
+
+class BodyRefused(Exception):
+    """A request body that is not read, and why: the end of a sentence "... takes WHY." (the connection closes)."""
 
 
 class Gone(Exception):
@@ -326,20 +332,79 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.run_command(cmd, camera, query)
         return self.not_found()
 
+    def read_body(self, limit, need):
+        """The request's body: by its Content-Length, or in chunks (Transfer-Encoding: chunked), read to the end of
+        its trailers so that nothing of it is left on the connection (mcp_post's wait takes anything readable for the
+        caller's end).  b"" where neither header came, unless `need`.  BodyRefused(why) for any other body."""
+        te, cl = self.headers.get("Transfer-Encoding"), self.headers.get("Content-Length")
+        most = f"a body of {limit} bytes at most, with its Content-Length or in chunks"
+        if te is None:
+            if cl is None:
+                if need:
+                    raise BodyRefused(most)
+                return b""
+            try:
+                size = int(cl)
+            except ValueError:
+                raise BodyRefused(most) from None
+            if not 0 <= size <= limit:
+                raise BodyRefused(most)
+            return self.rfile.read(size)
+        if cl is not None:
+            raise BodyRefused("a body with its Content-Length or in chunks, not both (both were given)")
+        if te.strip().lower() != "chunked":
+            raise BodyRefused(f"a body in chunks (Transfer-Encoding: chunked) and no other coding, not "
+                              f"{printable(te, 60)!r}")
+
+        def line():
+            text = self.rfile.readline(CHUNK_LINE + 1)
+            if not text.endswith(b"\n"):
+                raise BodyRefused(f"lines of {CHUNK_LINE} bytes at most in a body in chunks" if len(text) > CHUNK_LINE
+                                  else "a body in chunks to its end (it ended before)")
+            return text
+
+        data = bytearray()
+        while True:
+            size_text = line().split(b";", 1)[0].strip()
+            if not size_text or size_text.strip(b"0123456789abcdefABCDEF"):
+                raise BodyRefused("a body in chunks, each with its size in hex")
+            size = int(size_text, 16)
+            if len(data) + size > limit:
+                raise BodyRefused(most)                 # (the rest is not read)
+            if size == 0:
+                break
+            chunk = self.rfile.read(size)
+            if len(chunk) < size:
+                raise BodyRefused("a body in chunks to its end (it ended before)")
+            if self.rfile.read(2) != b"\r\n":
+                raise BodyRefused("a body in chunks, each chunk's data followed by CRLF")
+            data += chunk
+        read = 0
+        for _ in range(TRAILER_LINES + 1):              # trailers, to the empty line: read and left out
+            text = line()
+            if text in (b"\r\n", b"\n"):
+                return bytes(data)
+            read += len(text)
+            if read > TRAILER_BYTES:
+                break
+        raise BodyRefused(f"a body in chunks with {TRAILER_LINES} trailer lines ({TRAILER_BYTES} bytes) at most")
+
     def mcp_post(self):
         """POST /mcp: one JSON-RPC message, answered with one JSON object (mcp.http_answer); a notification 202."""
         import mcp
         kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        general = (f"{api.MCP_PATH} takes a JSON body (application/json) of {mcp.BODY_BYTES} bytes at most, with its "
+                   f"Content-Length or in chunks.")
         try:
-            size = int(self.headers.get("Content-Length") or -1)
-        except ValueError:
-            size = -1
-        if kind != "application/json" or not 0 <= size <= mcp.BODY_BYTES:
+            if kind != "application/json":
+                raise BodyRefused(general)
+            body = self.read_body(mcp.BODY_BYTES, need=True)
+        except BodyRefused as e:
+            why = str(e)
             self.close_connection = True
             return self.send_body(400, "application/json", json.dumps({"jsonrpc": "2.0", "error": {
-                "code": mcp.INVALID_REQUEST, "message": f"{api.MCP_PATH} takes a JSON body (application/json) of "
-                                                       f"{mcp.BODY_BYTES} bytes at most, with its Content-Length."}}))
-        body = self.rfile.read(size)
+                "code": mcp.INVALID_REQUEST, "message": why if why == general else general
+                if why.startswith("a body of ") else f"{api.MCP_PATH} takes {why}."}}))
 
         def wait(seconds):
             if self.server.stopping.is_set():
@@ -362,20 +427,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         text; None when it cannot be read (the reply is sent)."""
         kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         try:
-            size = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            size = -1
-        why = None
-        if size < 0 or size > BODY_BYTES:
-            why = f"a body of {BODY_BYTES} bytes at most, with its Content-Length"
-        elif size and kind != FORM:
-            why = f"a form ({FORM}: curl --data-urlencode) or the query, not {printable(kind, 60) or 'no type'}"
-        if why is None:
-            data = self.rfile.read(size) if size else b""
+            data = self.read_body(BODY_BYTES, need=False)     # (read first: nothing of it is left unread)
+            if data and kind != FORM:
+                raise BodyRefused(f"a form ({FORM}: curl --data-urlencode) or the query, not "
+                                  f"{printable(kind, 60) or 'no type'}")
             try:
                 return data.decode("utf-8")
             except UnicodeDecodeError:
                 why = "a form in UTF-8"
+        except BodyRefused as e:
+            why = str(e)
         self.close_connection = True
         self.send_replies(None, [api.failure("bad_parameter", f"sara serve takes {why}.",
                                              hint=f"GET {api.HTTP_PREFIX}/manual")])

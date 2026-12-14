@@ -701,7 +701,8 @@ owner gave (`http://127.0.0.1:8600` on the computer itself) and `$TOKEN` the tok
   `keep` only reads over HTTP: a rule is set on the computer itself.
 - A query parameter is the option's name without its dashes (`from=-10m&width=640`), a flag `follow=1`, several
   cameras `camera=gate&camera=yard`; options marked (command line alone) are refused. Quote the URL for the shell;
-  a space in a WHEN is `%20`. A POST takes the same names as form fields (`curl --data-urlencode "text=..."`).
+  a space in a WHEN is `%20`. A POST takes the same names as form fields (`curl --data-urlencode "text=..."`), its
+  body with its Content-Length or in chunks.
 - The body is the `--json` reply, every line one JSON object (`application/x-ndjson`; `samples`, `look` and `clip`
   give one line). `look` and `clip` add `url`: GET it with the same token for the JPEG or the MP4. A `hint` is the
   request that would work.
@@ -851,8 +852,8 @@ Not tools:
   the header `Authorization: Bearer TOKEN`.
 - **The protocol**: version 2026-07-28 (stateless: the version in every request's `_meta`, and
   `server/discover`) and, after `initialize`, 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. Tools alone: no resources, prompts, sessions or
-  sampling. At `/mcp` each request is answered with one JSON object, a notification with 202, GET and DELETE with
-  405. A request that names an `Origin` (a browser does; an app as a rule does not) is answered only where that
-  origin is this computer (`localhost`, a loopback address, any port) or the address and port `sara serve` listens
-  on, else with 403: a web page elsewhere cannot use `/mcp`, behind the owner's reverse proxy too, and this
-  version has no option for it.
+  sampling. At `/mcp` each request (its body with its Content-Length or in chunks) is answered with one JSON
+  object, a notification with 202, GET and DELETE with 405. A request that names an `Origin` (a browser does; an
+  app as a rule does not) is answered only where that origin is this computer (`localhost`, a loopback address,
+  any port) or the address and port `sara serve` listens on, else with 403: a web page elsewhere cannot use
+  `/mcp`, behind the owner's reverse proxy too, and this version has no option for it.
