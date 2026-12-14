@@ -382,13 +382,32 @@ def main(tokens, config):
             print(f"sara mcp: unknown option {t!r}\n\n{USAGE}", end="", file=sys.stderr)
             return 2
         notes = True
+    if sys.stdin is None or sys.stdout is None:
+        print("sara mcp: needs standard input and output (the AI app starts it with both as pipes)", file=sys.stderr)
+        return 2
+    try:
+        stdin_fd, stdout_fd = sys.stdin.fileno(), sys.stdout.fileno()
+    except (AttributeError, OSError, ValueError):
+        print("sara mcp: standard input or output is not a file it can read or write", file=sys.stderr)
+        return 2
     import cams
     cams.load(config, quiet=True)               # cameras.ini missing or broken: said now, on standard error
+    # The messages are read from a private copy of the real standard input (os.dup: not inherited), and descriptor 0
+    # becomes the null device.  Two reasons.  On Windows, while a read waits on a pipe, GetFileType() of that pipe
+    # waits too, and the C runtime of a DLL being loaded (numpy's, FFmpeg's) asks it of the standard input: the
+    # load of a call's thread then hangs for good under the loader lock (seen with `sara_look` of a camera that does
+    # not run).  And on every platform a child process (the launcher runs tasklist, ps, python -c) or a library
+    # must not be able to read the client's messages from an inherited standard input.
+    infile = os.fdopen(os.dup(stdin_fd), "rb")
+    nul = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nul, stdin_fd)
+    os.close(nul)
+    sys.stdin = open(os.devnull, "r")
     # Standard output carries MCP messages alone: whatever else would be written there (a print, a library's line)
     # goes to standard error, and the messages to a copy of the real standard output.
     sys.stdout.flush()
-    out = os.fdopen(os.dup(sys.stdout.fileno()), "wb", buffering=0)
-    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    out = os.fdopen(os.dup(stdout_fd), "wb", buffering=0)
+    os.dup2(sys.stderr.fileno(), stdout_fd)
     sys.stdout = sys.stderr
 
     def log(text):
@@ -396,7 +415,7 @@ def main(tokens, config):
     log(f"the tools of {os.path.abspath(config)} on standard input and output; notes: "
         + ("taken (--notes)" if notes else "refused (--notes takes them)"))
     try:
-        stdio_loop(sys.stdin.buffer, out, Door(config, notes=notes, local=True), log)
+        stdio_loop(infile, out, Door(config, notes=notes, local=True), log)
     except KeyboardInterrupt:
         pass
     return 0

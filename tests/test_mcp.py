@@ -422,3 +422,98 @@ def test_sara_mcp_writes_messages_alone_to_standard_output_and_ends_with_its_inp
     assert got[4]["result"]["content"][0]["text"] == api.page("mcp")
     assert b"sara mcp:" in err and b"tools/call sara_cameras" in err and b"192.0.2" not in out + err
     assert not os.path.exists(os.path.join(str(tmp_path), "config", "sara", "serve-token"))
+
+
+# The runner of the next test: the launcher's `sara mcp`, with one look at the start, just before the loop reads its
+# first message: a child process started now, with standard input inherited, must read nothing (end of file at once).
+MCP_RUNNER = """import os, subprocess, sys
+sys.path.insert(0, {root!r})
+import cams, mcp
+loop = mcp.stdio_loop
+def first_a_child(*args, **kw):
+    try:
+        r = subprocess.run([sys.executable, "-c", "import sys; print(len(sys.stdin.buffer.read()))"],
+                           stdout=subprocess.PIPE, timeout=10)
+        said = r.stdout.decode().strip()
+    except subprocess.TimeoutExpired:
+        said = "waited"
+    print("a child read: " + said, file=sys.stderr, flush=True)
+    return loop(*args, **kw)
+mcp.stdio_loop = first_a_child
+sys.exit(cams.main(sys.argv[1:]) or 0)
+"""
+
+
+def test_sara_mcp_loads_numpy_and_pyav_on_a_call_s_thread_while_it_waits_on_its_input(tmp_path):
+    """A real `sara mcp` whose input stays open: `sara_look` of a camera that does not run imports numpy and PyAV
+    on the call's thread while the main thread waits in its read of standard input.  On Windows the load of their
+    DLLs hung for good while that read was pending on the pipe, until the messages were read from a copy and
+    descriptor 0 became the null device; on every platform a child process of the server reads nothing."""
+    import queue
+    from api_world import own_runtime
+    from test_look_source import _video
+    src = _video(tmp_path / "cam.mp4")
+    ini = tmp_path / "cameras.ini"
+    ini.write_text(f"[cam]\nurl = {src}\nopts = --headless\n")
+    os.chmod(ini, 0o600)
+    runner = tmp_path / "runner.py"
+    runner.write_text(MCP_RUNNER.format(root=ROOT))
+    env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path / "config"), APPDATA=str(tmp_path / "config"),
+               XDG_CACHE_HOME=str(tmp_path / "cache"), LOCALAPPDATA=str(tmp_path / "cache"), HOME=str(tmp_path),
+               **own_runtime(tmp_path))
+    with open(tmp_path / "err.txt", "wb") as err:
+        p = subprocess.Popen([sys.executable, str(runner), "-c", str(ini), "mcp"], cwd=str(tmp_path),
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env)
+    lines = queue.Queue()
+
+    def read():
+        for raw in p.stdout:
+            lines.put(raw)
+        lines.put(None)
+    threading.Thread(target=read, daemon=True).start()
+
+    def fail(why):
+        p.kill()
+        p.wait()
+        pytest.fail(f"{why}; standard error of sara mcp:\n{(tmp_path / 'err.txt').read_text(errors='replace')}")
+    try:
+        t0 = time.monotonic()                   # the child's look first (so that it cannot take the request)
+        while "a child read:" not in (tmp_path / "err.txt").read_text(errors="replace"):
+            if p.poll() is not None or time.monotonic() - t0 > 30:
+                fail("sara mcp did not come to its loop in 30 s")
+            time.sleep(0.05)
+        t0 = time.monotonic()
+        p.stdin.write(json.dumps(call("sara_look", {"camera": "cam"}, rid=7)).encode() + b"\n")
+        p.stdin.flush()
+        try:
+            raw = lines.get(timeout=60)
+        except queue.Empty:
+            fail("no answer to sara_look in 60 s")
+        if raw is None:
+            fail("standard output ended without an answer")
+        took = time.monotonic() - t0
+        got = json.loads(raw)
+        assert got["jsonrpc"] == "2.0" and got["id"] == 7, got
+        r = got["result"]
+        assert not r["isError"] and r["structuredContent"]["source"] == "camera", r["structuredContent"]
+        image = r["content"][0]
+        assert image["type"] == "image" and image["mimeType"] == "image/jpeg"
+        assert jpeg_size(base64.b64decode(image["data"])) == (320, 240)
+        p.stdin.close()
+        try:
+            p.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            fail("sara mcp did not end within 30 s of its input closing")
+        rest = []
+        while (raw := lines.get(timeout=10)) is not None:
+            rest.append(raw)
+        assert all(json.loads(x)["jsonrpc"] == "2.0" for x in rest)        # (every line a message)
+        assert p.returncode == 0, (tmp_path / "err.txt").read_text(errors="replace")
+        text = (tmp_path / "err.txt").read_text(errors="replace")
+        assert "a child read: 0" in text, text
+        assert took < 60
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    assert not os.path.exists(os.path.join(str(tmp_path), "config", "sara", "serve-token"))
