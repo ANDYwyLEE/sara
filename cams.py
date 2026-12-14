@@ -2363,6 +2363,16 @@ class _Stopper:
     def __init__(self):
         self.asked, self.message, self.writing, self.old, self.done = None, "", False, {}, False
         self.f, self.thread, self._console = None, threading.get_native_id(), None
+        # Windows: deciding to cancel the main thread's I/O and the cancel are one step against the main thread's
+        # changes of `done` and `writing` (CancelSynchronousIo hits whatever I/O that thread is in at the moment:
+        # after restore() its next write or open, in a picture's write a part of it).  Never held across an I/O or
+        # a sleep: a cancel must reach the read it is meant for.
+        self.lock = threading.Lock()
+
+    def set_writing(self, value):
+        """(The main thread) a picture's write begins (True) or has ended (False)."""
+        with self.lock:
+            self.writing = value
 
     def leave(self, f, message):
         """End the stream after the picture being written: no more is read from the camera (`f`, the stream's
@@ -2380,9 +2390,12 @@ class _Stopper:
             start_apart(threading.Thread(target=self._cancel_reads, args=(f,), daemon=True))
 
     def _cancel_reads(self, f):
-        while not self.done:
-            if not self.writing:                # (a picture being written is written whole)
-                _win_cancel(self.thread, f.s.fileno() if f.s is not None else _handle_of(f.f))
+        while True:
+            with self.lock:
+                if self.done:
+                    return
+                if not self.writing:            # (a picture being written is written whole)
+                    _win_cancel(self.thread, f.s.fileno() if f.s is not None else _handle_of(f.f))
             time.sleep(0.25)
 
     def when(self, event, f, message):
@@ -2494,15 +2507,17 @@ class _Stopper:
     def _cut_write(self):
         """Windows, LEAVE_S after a Ctrl-C that came while a picture was being written: the reader took nothing
         since, and the write is cancelled."""
-        if self.writing and not self.done:
-            _win_cancel(self.thread)
+        with self.lock:
+            if self.writing and not self.done:
+                _win_cancel(self.thread)
 
     def check(self):
         if self.asked:
             raise _Leave(self.message)
 
     def restore(self):
-        self.done = True
+        with self.lock:                         # (a cancel in flight ends first; none begins after this)
+            self.done = True
         if getattr(signal, "SIGALRM", None) in self.old:
             signal.setitimer(signal.ITIMER_REAL, 0)
         for sig, old in self.old.items():
@@ -2638,7 +2653,7 @@ def cmd_stream(values, defaults, env, cams, as_json):
                 if kind == "E":
                     end = body
                     break
-                stop.writing = True
+                stop.set_writing(True)
                 try:
                     out.write(body)
                     out.flush()
@@ -2646,7 +2661,7 @@ def cmd_stream(values, defaults, env, cams, as_json):
                     if stop.asked:              # (Windows: a write cut off LEAVE_S after a Ctrl-C)
                         raise _Leave(stop.message)
                     raise _Closed()
-                stop.writing = False
+                stop.set_writing(False)
                 if first:
                     first = False                       # (the first piece is the header)
                 else:
@@ -2658,10 +2673,10 @@ def cmd_stream(values, defaults, env, cams, as_json):
             if end is None:
                 end = _cut_off(cid)
         except _Leave as e:
-            stop.writing = False
+            stop.set_writing(False)
             end = {"ended": "closed", "message": str(e) or stop.message}
         except _Closed:
-            stop.writing = False
+            stop.set_writing(False)
             end = {"ended": "closed", "message": CLOSED}
         except KeyboardInterrupt:               # (Windows: Ctrl-C, where _Stopper has no signals to take)
             end = {"ended": "closed", "message": "the reader ended the stream (SIGINT)"}
@@ -2675,7 +2690,10 @@ def cmd_stream(values, defaults, env, cams, as_json):
         with contextlib.suppress(OSError, ValueError):
             # the pipe is closed here (the reader sees the stream's end at once), and Python's own flush at exit
             # finds nothing to say "Broken pipe" about
-            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, sys.stdout.fileno())
+            if null != sys.stdout.fileno():
+                os.close(null)
     if end.get("to") is None and last_ms is not None and start is not None:
         end["to"] = start + last_ms / 1000.0
     if end["ended"] != "closed" and "pictures" in end:
