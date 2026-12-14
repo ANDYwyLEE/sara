@@ -6,6 +6,8 @@
 
 **One window per camera.** Sara is a lightweight, GPU-accelerated viewer for RTSP/ONVIF cameras that also records, live-streams and plays audio. It is built for people who keep IP cameras open on an ordinary desktop all day, next to their work: every camera is an independent, frameless, always-sharp window you can drag, snap to a grid, zoom into the part that matters, record and push to YouTube with one keystroke, and a layout brings the whole wall back tomorrow.
 
+**And an MCP server for your IP cameras.** An AI assistant that speaks MCP (Model Context Protocol: Claude and other MCP clients) can ask Sara which RTSP/ONVIF cameras run, what happened and when (motion, sound, a lost connection), and take snapshots it can look at: `sara mcp` for an app on this computer, `sara serve` at `/mcp` for one elsewhere, a phone's chat app included. See [Connect an AI app (MCP)](#connect-an-ai-app-mcp).
+
 ![Sara camera windows spread over a desktop next to a browser and terminals](docs/images/wall.jpg)
 *Part of a 14-camera wall on one PC: every camera is its own frameless window, placed where you want it between your other windows.*
 
@@ -117,6 +119,7 @@ For an app on another machine, `sara serve` listens on 127.0.0.1 unless `--bind`
 | Streaming | RTMP (YouTube, Twitch), HLS (YouTube HLS ingest incl. HEVC), SRT*, MPEG-TS; silent-audio synthesis |
 | Audio | PortAudio playback with device selection and resampling fallback |
 | Discovery | ONVIF (port probing, vendor-agnostic SOAP), Hikvision ISAPI, Dahua CGI, XMeye DVRIP, Reolink HTTP API, Axis VAPIX; Tapo and Uniview paths; recorder channels |
+| AI agents | an MCP server for your IP cameras (`sara mcp`, and `sara serve` at `/mcp`): which cameras run, events (motion, sound, a lost connection) and how many of each, snapshots the model looks at; the same commands with `--json` and over HTTP |
 | Operations | `sara` launcher (`start`, `record`, `run`, `stop`, `restart`, `status`, `layout`) with a git-ignored camera list and a control channel per camera, layouts (save / apply to running windows / export to Wayland window rules), auto-reconnect, bounded I/O timeouts, clean SIGINT/SIGTERM shutdown, masked passwords, private files, pre-commit secret guard |
 
 \* SRT and VAAPI need a [custom FFmpeg build](docs/custom-ffmpeg.md); everything else works with the PyPI wheel.

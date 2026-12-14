@@ -239,7 +239,8 @@ class World:
         self.ini = os.path.join(self.folder, "cameras.ini")
         events = os.path.join(self.folder, "events")
         videos = os.path.join(self.folder, "videos")
-        lines = ["[gate]", f"name = Front gate", f"url = rtsp://admin:{SECRET}@192.0.2.10:554/stream1",
+        lines = ["[gate]", f"name = Front gate", "description = The drive's gate, seen from the house: who comes in",
+                 f"url = rtsp://admin:{SECRET}@192.0.2.10:554/stream1",
                  f"opts = --recent 2m --events-dir {events} -r -e copy --recording-dir {videos} "
                  f"--motion-ignore {GATE_CLOCK}", "",
                  "[yard]", f"url = rtsp://admin:{SECRET}@192.0.2.11/live", "opts = --recent 2m", "",

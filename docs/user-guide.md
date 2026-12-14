@@ -38,6 +38,7 @@ SARA_TIMEOUT = 10000000
 ; one section per camera; the section name is the id you type on the command line
 [frontdoor]
 name = Front door
+description = Front door, from above: who rings and what is left on the step
 url = rtsp://admin:password@192.168.1.10:554/stream_0
 
 [yard]
@@ -54,6 +55,7 @@ enabled = no
 | `name` | window title, the folder under `videos/` and the start of snapshot file names (default: the section name; characters other than letters, digits, `.`, `_`, `-` become `_`) |
 | `opts` | any `sara.py` options; appended to `[defaults] opts` |
 | `enabled` | `no` keeps the camera out of `start` (it can still be started by id) |
+| `description` | your one line on where the camera is and what it is for (`Drive gate, seen from the house: who comes in`); `sara cameras` shows it, and an AI agent reads it before it picks a camera. Blanks are tidied, control characters dropped, 300 characters at most |
 
 A section name is the camera id: it names the log file and the control socket, so it may not contain `/`, `\` or control characters, start with `.`, or exceed 64 bytes (such a section is skipped with a warning; the display name goes in `name =`). Terminal escape sequences and control characters in a `name` are dropped before it reaches a window title or a terminal.
 
@@ -334,11 +336,12 @@ What cameras send is decoded by the FFmpeg inside PyAV: G.711 µ-law and A-law, 
 
 Five commands read what the running cameras hold and never change a camera: `sara cameras` (what there is), `sara events` (what happened), `sara samples` (the raw numbers of every second), `sara look` (stills) and `sara clip` (video); a sixth, `sara stream`, hands a program the camera's video live; and `sara note` writes: a program or an agent leaves what it found (a plate it read, "a fox in the back yard") in the camera's event record ([below](#notes-from-programs-and-agents-sara-note)); `sara keep` says how long each camera's recordings and event files stay, and is the one command that deletes, after you confirmed ([below](#how-long-footage-stays-sara-keep)). They answer a person in short lines and a program, with `--json`, in one JSON object a line, every one with `ok` and `camera`, and a failure with an error code, a sentence and the call that would work. The exit code is 0 when all went well, 2 when the request itself is wrong, 1 when a camera gave nothing. They use the same words everywhere (a moment is `t` and `time`, a region of the picture `rx,ry,rw,rh`), and they import neither Qt nor PyAV, so the launcher answers in tens of milliseconds (PyAV is loaded where a command reads files or connects to a camera itself: `sara look` of the recordings, or of a camera that does not run).
 
-**[docs/agents.md](agents.md) is their exact contract**: every option with its values and default, every field of every reply, every error, and examples that are Sara's real output. It is written for an AI model that has never seen Sara, and it comes in two tiers, because a model pays for every line it reads at every start. **To brief an agent, give it what `sara api` prints**: the core (about 130 lines, 3,300 tokens), which has every command's whole synopsis, the words, the replies and errors and a way of working, and tells the agent to read a command's page before it first uses it: `sara api look` (the same as `sara look --help`), which has that command's options, reply fields, notes and examples. An agent elsewhere gets the same from `sara serve`: `GET /v1/manual` (the core), `/v1/manual/look` (a page). `sara api --all` (`/v1/manual?all=1`) prints everything as one document, which docs/agents.md is; `sara api --json` the table it is all made from, and `sara api --openapi` the same as an OpenAPI 3.1 document of `sara serve`'s requests. The sections below describe the commands for people.
+**[docs/agents.md](agents.md) is their exact contract**: every option with its values and default, every field of every reply, every error, and examples that are Sara's real output. It is written for an AI model that has never seen Sara, and it comes in two tiers, because a model pays for every line it reads at every start. **To brief an agent, give it what `sara api` prints**: the core (about 130 lines, 3,300 tokens), which has every command's whole synopsis, the words, the replies and errors and a way of working, and tells the agent to read a command's page before it first uses it: `sara api look` (the same as `sara look --help`), which has that command's options, reply fields, notes and examples. An agent elsewhere gets the same from `sara serve`: `GET /v1/manual` (the core), `/v1/manual/look` (a page). `sara api --all` (`/v1/manual?all=1`) prints everything as one document, which docs/agents.md is; `sara api --json` the table it is all made from, and `sara api --openapi` the same as an OpenAPI 3.1 document of `sara serve`'s requests. The sections below describe the commands for people. `sara cameras --json` also says since when each camera's process runs (`started`) and the line of its `description`.
 
 ```
 $ sara cameras
 gate   running  1920x1080 h264 10 fps + pcm_mulaw  memory 02:03:20.4 to 02:13:20.4 (0:10:00, 23 MB)  recordings 2026-11-28 00:00 to 2026-12-12 02:13 (687 files, 412.3 GB)  events on disk since 2026-12-01 00:00
+       Drive gate, seen from the house: who comes in
 yard   running  2560x1440 hevc 15 fps  memory 02:13:18.1 to 02:13:20.3 (0:00:02, 1 MB)
 porch  not running
 ```
@@ -492,6 +495,7 @@ sara events gate --from 02:00 --to 03:00
 sara events --kind motion,lost          only these kinds (sound is the third; back comes with lost)
 sara events --follow                    every new record as it is written (Ctrl-C ends it)
 sara events gate --wait 600             the first new record, then exit 0; exit 1 after ten minutes without one
+sara events --count --from -24h         how many of each kind, a line a camera: the first question for many cameras or a long stretch
 sara samples gate --from -5m            one line a second
 sara events --json                      one JSON object a line, for a program (as does sara samples --json)
 ```
@@ -503,6 +507,8 @@ yard   02:20:02.1  sound 1.9 s, up to -27.1 dBFS (usual -52.4)
 porch  02:41:07.9  lost: no picture for 10 s; reconnecting
 porch  02:41:19.0  back after 11 s
 ```
+
+`--count` answers how many, not what: a line a camera (`gate  motion 5, sound 45  (last 21:06:12)`, or `nothing`), and with `--json` each camera's `counts` by kind and the moment of its `last` record in place of the records themselves. Ask it first when the question is about many cameras or many hours (twelve cameras for an hour were 62 kB of records), then ask for the records of the camera that matters. It answers once, so it does not go with `--follow` or `--wait`.
 
 - **Samples**, one a second: the pictures that came, the bytes of the key pictures and of the others, the loudest sound in that second in dBFS (the RMS level of a sound frame; none without sound), and in a second with a key picture the number of cells that changed in it. A second in which nothing came has 0 pictures. They are the raw numbers: Sara's rule below can be redone from them, and whatever it misses, a program can find in them by a rule of its own. Without `--from`, `sara samples` gives the last minute.
 - **Motion** is found two ways, and something that moved is one `motion` event whichever found it; its `found_by` says which: `sizes`, `pictures`, or `both` when they found it at the same time.

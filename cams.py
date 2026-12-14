@@ -67,7 +67,8 @@ CLIPS_MAX_MB = 2048         # ... and the oldest of them while together they are
 CLIP_FREE_MB = 1024         # no clip into that folder while its disk has less than this free
 EVENTS_POLL_S = 0.5         # --follow and --wait look at the event files this often
 EVENTS_BACK_S = 3600.0      # sara events without --from: this far back
-CAMERA_KEYS = ("name", "url", "opts", "enabled")
+CAMERA_KEYS = ("name", "url", "opts", "enabled", "description")
+DESCRIPTION_CHARS = 300     # a camera's `description` (the owner's line on where it is and what it is for) at most
 DEFAULT_KEYS = ("opts", "python", "stagger", "camera")
 
 USAGE = """\
@@ -132,6 +133,8 @@ class Camera:
         self.name = printable(sec.get("name", cid)) or cid      # shown in terminals and window titles
         self.url = (sec.get("url") or "").strip()
         self.opts = sec.get("opts", "").strip()
+        # the owner's one line on where the camera is and what it is for (`sara cameras`, an agent's first look)
+        self.description = printable(" ".join(str(sec.get("description") or "").split()), DESCRIPTION_CHARS) or None
         v = str(sec.get("enabled", "yes")).strip().lower()
         if v not in configparser.ConfigParser.BOOLEAN_STATES:
             sys.exit(f"[{cid}] enabled = {v!r}: use yes or no")
@@ -1727,7 +1730,8 @@ def camera_line(r, w):
     if r.get("events_on_disk"):
         since = r.get("events_since")
         parts.append("events on disk" + (f" since {stamp(since['t'])[:16]}" if since else ""))
-    return "  ".join(parts) + (f"  ({r['name']})" if r.get("name") and r["name"] != r["camera"] else "")
+    line = "  ".join(parts) + (f"  ({r['name']})" if r.get("name") and r["name"] != r["camera"] else "")
+    return line + (f"\n{'':<{w}}  {r['description']}" if r.get("description") else "")
 
 
 def _recorded(cam, defaults, st):
@@ -1737,6 +1741,19 @@ def _recorded(cam, defaults, st):
         return None
     import recordings
     return recordings.summary(recordings.index(folder))
+
+
+def _started(entry, st):
+    """When a camera's process began: the launcher wrote it into the pid file when it started the process (every
+    version since 2026-10, also of a camera on standby); else what the process says of its uptime; None where it
+    does not run or neither says."""
+    if not entry:
+        return None
+    if isinstance(entry.get("started"), (int, float)) and entry["started"] > 0:
+        return float(entry["started"])
+    if st and isinstance(st.get("uptime"), (int, float)):
+        return time.time() - st["uptime"]
+    return None
 
 
 def overlay_text(status):
@@ -1760,7 +1777,8 @@ def cmd_cameras(values, defaults, env, cams, as_json):
         size = str((st or {}).get("video") or "")
         wh = [int(v) for v in size.split("x")] if re.fullmatch(r"\d+x\d+", size) else [None, None]
         playing = st.get("playing") if st else None
-        reply = {"ok": True, "camera": cam.id, "name": cam.name, "running": cam.id in running,
+        reply = {"ok": True, "camera": cam.id, "name": cam.name, "description": cam.description,
+                 "running": cam.id in running, "started": moment(_started(running.get(cam.id), st)),
                  "playing": playing, "width": wh[0], "height": wh[1], "fps": (st or {}).get("fps"),
                  "video_codec": (st or {}).get("video_codec"),
                  "audio_codec": (str(st["audio_codec"]).split()[0] if st and st.get("audio_codec") else None),
@@ -2144,6 +2162,11 @@ def cmd_events(values, defaults, env, cams, as_json):
         if as_json:
             for r in replies:
                 _put("events", r, True)
+        elif values.get("count"):
+            for r in replies:
+                print(count_line(r, w) if r["ok"] else failure_line(r, w))
+                for note in (r.get("notes") or []) if r["ok"] else []:
+                    print(f"{r['camera']:<{w}}  ! {note}")
         else:
             found = sorted(((rec["t"], r["camera"], rec) for r in replies if r["ok"] for rec in r["events"]),
                            key=lambda x: (x[0], x[1]))
@@ -2182,6 +2205,8 @@ def _limited(reply, values):
     of the same moment are kept together, so nothing falls between the two calls)."""
     recs, limit = reply["events"], values.get("limit") or len(reply["events"]) or 1
     reply = dict(reply, found=len(recs), hint=None)
+    if values.get("count"):
+        return _counted(reply)
     if len(recs) > limit:
         cut = recs[-limit]["t"]
         kept = [r for r in recs if r["t"] >= cut]
@@ -2193,6 +2218,27 @@ def _limited(reply, values):
             words.append(f"--limit {values['limit']}")
         reply["hint"] = " ".join(words)
     return reply
+
+
+def _counted(reply):
+    """`--count`: how many, not what: `counts` by kind (Sara's four first, then notes' kinds by name; only kinds
+    that came) and `last`, the newest counted record's moment, in place of `events`."""
+    import api
+    import activity
+    recs = reply.pop("events")
+    counts = {}
+    for r in recs:
+        counts[r.get("kind")] = counts.get(r.get("kind"), 0) + 1
+    order = list(activity.KINDS) + sorted(k for k in counts if k not in activity.KINDS)
+    reply["counts"] = {k: counts[k] for k in order if k in counts}
+    reply["last"] = api.moment(max(r["t"] for r in recs)) if recs else None
+    return reply
+
+
+def count_line(r, w):
+    """What `sara events --count` prints for one camera."""
+    counts = ", ".join(f"{k} {n}" for k, n in r["counts"].items()) or "nothing"
+    return f"{r['camera']:<{w}}  {counts}" + (f"  (last {r['last']['time'][11:19]})" if r.get("last") else "")
 
 
 def tail_events(folders, kinds, wait, show, clock=time.time, sleep=time.sleep):

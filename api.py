@@ -331,6 +331,8 @@ SOURCE_W = F("source_width", "integer", "The camera's picture: its width.")
 SOURCE_H = F("source_height", "integer", "The camera's picture: its height.")
 DECODED = F("decoded", "integer", "Pictures decoded to make it (the cost; 0 for a copy).")
 SEARCHED = "a search (not the lines of --follow and --wait)"
+LISTED = "a search without `--count`, and the lines of --follow and --wait"
+COUNTED = "a search with `--count`"
 FIRST_LINE, LAST_LINE = "the line when it begins", "the line when it ends"     # a stream's two lines
 
 MOMENT = [F("t", "number", "Seconds since 1970."), F("time", "string", "The same moment as local text, "
@@ -441,8 +443,11 @@ COMMANDS = {
         "fields": [
             OK, CAMERA,
             F("name", "string", "Its name as people know it."),
+            F("description", "string", "The owner's line on where the camera is and what it is for (`description` "
+                                       "in cameras.ini); null where none.", null=True),
             F("running", "boolean", "Its process runs. Only a running camera has memory; `look --at` and `clip` "
                                     "reach its recordings also while it does not run."),
+            F("started", "moment", "Since when this camera's process runs; null when it does not run.", null=True),
             F("playing", "boolean", "Pictures are coming now; false while it reconnects.", null=True),
             F("standby", "boolean", "It is on standby (`sara standby ID`): its process runs and holds no connection "
                                     "to the camera until a still of now, a clip or a stream is asked of it, stays "
@@ -498,11 +503,17 @@ COMMANDS = {
               high=100000),
             P("follow", "flag", "Print every record from now on as it is written, until stopped (over HTTP: while "
                                 "the connection stays open).", mcp=False),
+            P("count", "flag", "How many, not what: each camera's `counts` by kind and its `last`, in place of "
+                               "`events`. For several cameras or a long stretch, ask this first."),
             JSON,
         ],
-        "rules": [("one_of", "wait", "follow"), ("order", "from", "to")],
-        "reply": "A search: one line per camera, its records in `events`. `--follow` and `--wait`: one line per "
-                 "new record, in `events` alone.",
+        "rules": [("one_of", "wait", "follow"), ("order", "from", "to"),
+                  ("apart", "count", "follow", "it answers once, how many; `--follow` goes on with every record"),
+                  ("apart", "count", "wait", "`--wait` answers with the record that comes, which is not counted")],
+        "reply": "A search: one line per camera, its records in `events` (with `--count`: their number by kind in "
+                 "`counts`). `--follow` and `--wait`: one line per new record, in `events` alone.",
+        "mcp_note": "For several cameras or a long stretch ask with `count` first, then ask for the camera that "
+                    "matters.",
         "fields": [
             OK, CAMERA,
             F("from", "moment", "Where the search began: as asked, or where the camera's memory begins.",
@@ -511,7 +522,12 @@ COMMANDS = {
             F("source", "string", "files (the camera writes them with `--events`) or memory (the last hour of a "
                                   "running camera).", when=SEARCHED),
             F("events", "list of event", "The records, oldest first. A search gives an event once: by its end "
-                                         "record, or its begin record while it goes on."),
+                                         "record, or its begin record while it goes on.", when=LISTED),
+            F("counts", "object", "With `--count`: how many records by kind (motion, sound, lost, back, then notes' "
+                                  "kinds by name), only kinds that came; empty when nothing happened.",
+              when=COUNTED),
+            F("last", "moment", "With `--count`: the newest counted record's moment; null when none.",
+              when=COUNTED, null=True),
             F("found", "integer", "How many records the search found: more than `events` holds when `--limit` "
                                   "left out the oldest.", when=SEARCHED),
             F("notes", "list of string", "A stretch cut to what memory holds; usually empty.", when=SEARCHED),
@@ -533,7 +549,10 @@ COMMANDS = {
             "whose stretch meets its own, also one written later about the past, and `--follow` and `--wait` wake "
             "for one when it is written, whatever day it is about.",
         ],
-        "examples": [("gate --from 02:00 --to 03:00 --json", "What happened at the gate between 2 and 3 at night."),
+        "examples": [("--count --from -6h", "How many events each camera had in the last six hours (for a person; "
+                                            "`--json` for a program): the first question about several cameras or "
+                                            "a long stretch."),
+                     ("gate --from 02:00 --to 03:00 --json", "What happened at the gate between 2 and 3 at night."),
                      ("yard --json", "The last hour of a camera that writes no files: from its memory.")],
     },
     "samples": {
@@ -565,6 +584,8 @@ COMMANDS = {
                    "connected to for a still of now.",
         "http": ("GET", "/cameras/{camera}/look"),
         "mcp": True,
+        "mcp_note": "The picture is given to you, the model: the person you talk with may not see it, so say what "
+                    "you see, and show it by your app's own means when they ask to see it.",
         "params": [
             ID_MANY.but(meaning="Camera ids; without one, every running camera.",
                         mcp={"many": False, "required": True, "meaning": "The camera's id: one a call."}),
@@ -936,6 +957,8 @@ def rule_text(cmd, rule):
         return f"{f(names[0])} is for " + " and ".join(f"`--as {v}`" for v in names[1:]) + "."
     if kind == "needs_any":
         return f"{f(names[0])} needs " + " or ".join(f(n) for n in names[1:]) + "."
+    if kind == "apart":                         # (names: the two, and why)
+        return f"{f(names[0])} does not go with {f(names[1])}: {names[2]}."
     raise ValueError(kind)
 
 
@@ -1073,7 +1096,7 @@ def parse(cmd, pairs, now=None, door="cli", params=None):
         kind, *names = rule
         a = given.get(names[0])
         broken = False
-        if kind == "one_of":
+        if kind in ("one_of", "apart"):
             broken = a is not None and given.get(names[1]) is not None
         elif kind == "needs":
             broken = a is not None and given.get(names[1]) is None
@@ -1266,9 +1289,9 @@ def _event_has(field, rec):
     return False
 
 
-def check_fields(obj, fields, where="reply", event=False, searched=True, http=False, line=None):
+def check_fields(obj, fields, where="reply", event=False, searched=True, http=False, line=None, counted=False):
     """What is wrong with an object by its fields: one that is not in the table, one that is missing, a type.
-    `line`: FIRST_LINE or LAST_LINE of a stream."""
+    `line`: FIRST_LINE or LAST_LINE of a stream; `counted`: a search with --count."""
     problems = [f"{where}.{k} is not in the table" for k in obj if k not in {f.name for f in fields}]
     for f in fields:
         if event:
@@ -1277,6 +1300,10 @@ def check_fields(obj, fields, where="reply", event=False, searched=True, http=Fa
             expected = http == (f.door == "http")
         elif f.when == SEARCHED:
             expected = searched
+        elif f.when == LISTED:
+            expected = not counted
+        elif f.when == COUNTED:
+            expected = counted
         elif f.when in (FIRST_LINE, LAST_LINE):
             expected = line == f.when
         else:
@@ -1302,7 +1329,8 @@ def check_reply(cmd, reply, searched=True, http=False):
             problems.append(f"error {reply.get('error')!r} is not one of sara {cmd}'s errors")
         return problems
     line = (LAST_LINE if "ended" in reply else FIRST_LINE) if cmd == "stream" else None
-    return check_fields(reply, COMMANDS[cmd]["fields"], searched=searched, http=http, line=line)
+    return check_fields(reply, COMMANDS[cmd]["fields"], searched=searched, http=http, line=line,
+                        counted=cmd == "events" and "counts" in reply)
 
 
 # ---------------------------------------------------------------------- the table as JSON
@@ -2040,6 +2068,8 @@ def tools(notes=False):
             continue
         params = tool_params(cmd)
         desc = COMMANDS[cmd]["summary"]
+        if COMMANDS[cmd].get("mcp_note"):       # (what a model is to know that a person at a terminal is not told)
+            desc += " " + COMMANDS[cmd]["mcp_note"]
         if any(p.type == "when" for p in params):
             desc += " " + WHEN_TEXT
         desc += f" More: `{MANUAL_TOOL}` with page \"{cmd}\"."
@@ -2147,7 +2177,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                      '"2026-12-12 07:59:58.0"}], "columns": 2, '
                                                                      '"source_width": 640, "source_height": 360, '
                                                                      '"region": "0,0,1,1", "age_seconds": 2.0, '
-                                                                     '"decoded": 4, "ms": 9, "notes": []}\n',
+                                                                     '"decoded": 4, "ms": 13, "notes": []}\n',
                                                            'type': 'application/x-ndjson'},
  'GET /v1/cameras/gate/samples?from=02:13:20&to=02:13:21': {'status': 200,
                                                             'stdout': '{"ok": true, "camera": "gate", "from": '
@@ -2219,39 +2249,44 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
              'stdout': 'gate   running  640x360 h264 10 fps  memory 07:58:00.0 to 07:59:59.9 (0:01:59, 240 kB)  '
                        'recordings 2026-12-12 02:12 to 02:15 (1 files, 1 MB)  events on disk since 2026-12-12 '
                        '02:12  (Front gate)\n'
+                       "       The drive's gate, seen from the house: who comes in\n"
                        'yard   running  640x360 h264 10 fps + aac  memory 07:58:00.0 to 07:59:59.9 (0:01:59, 240 '
                        'kB)\n'
                        'porch  not running\n'
                        'drive  not running  recordings 2026-06-15 00:00 to 2026-12-12 00:00 (180 files, 318.5 '
                        'GB)\n'},
  'cameras --json': {'exit': 0,
-                    'stdout': '{"ok": true, "camera": "gate", "name": "Front gate", "running": true, "playing": '
+                    'stdout': '{"ok": true, "camera": "gate", "name": "Front gate", "description": "The drive\'s '
+                              'gate, seen from the house: who comes in", "running": true, "started": {"t": '
+                              '1797055200.0, "time": "2026-12-12 06:00:00.0"}, "playing": true, "standby": false, '
+                              '"width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", "audio_codec": '
+                              'null, "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 07:58:00.0"}, "to": '
+                              '{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, "seconds": 119.9, "bytes": '
+                              '245340}, "recorded": {"from": {"t": 1797041520.04, "time": "2026-12-12 '
+                              '02:12:00.0"}, "to": {"t": 1797041700.04, "time": "2026-12-12 02:15:00.0"}, '
+                              '"seconds": 180.0, "bytes": 388762, "files": 1}, "events_on_disk": true, '
+                              '"events_since": {"t": 1797041520.0, "time": "2026-12-12 02:12:00.0"}, '
+                              '"motion_area": [], "motion_ignore": ["0.75,0,0.25,0.1111"], "overlay": null}\n'
+                              '{"ok": true, "camera": "yard", "name": "yard", "description": null, "running": '
+                              'true, "started": {"t": 1797055200.0, "time": "2026-12-12 06:00:00.0"}, "playing": '
                               'true, "standby": false, "width": 640, "height": 360, "fps": 10.0, "video_codec": '
-                              '"h264", "audio_codec": null, "held": {"from": {"t": 1797062280.04, "time": '
+                              '"h264", "audio_codec": "aac", "held": {"from": {"t": 1797062280.04, "time": '
                               '"2026-12-12 07:58:00.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 '
-                              '07:59:59.9"}, "seconds": 119.9, "bytes": 245340}, "recorded": {"from": {"t": '
-                              '1797041520.04, "time": "2026-12-12 02:12:00.0"}, "to": {"t": 1797041700.04, "time": '
-                              '"2026-12-12 02:15:00.0"}, "seconds": 180.0, "bytes": 388762, "files": 1}, '
-                              '"events_on_disk": true, "events_since": {"t": 1797041520.0, "time": "2026-12-12 '
-                              '02:12:00.0"}, "motion_area": [], "motion_ignore": ["0.75,0,0.25,0.1111"], '
-                              '"overlay": null}\n'
-                              '{"ok": true, "camera": "yard", "name": "yard", "running": true, "playing": true, '
-                              '"standby": false, "width": 640, "height": 360, "fps": 10.0, "video_codec": "h264", '
-                              '"audio_codec": "aac", "held": {"from": {"t": 1797062280.04, "time": "2026-12-12 '
-                              '07:58:00.0"}, "to": {"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}, '
-                              '"seconds": 119.9, "bytes": 245340}, "recorded": null, "events_on_disk": false, '
-                              '"events_since": null, "motion_area": [], "motion_ignore": [], "overlay": null}\n'
-                              '{"ok": true, "camera": "porch", "name": "porch", "running": false, "playing": null, '
-                              '"standby": false, "width": null, "height": null, "fps": null, "video_codec": null, '
-                              '"audio_codec": null, "held": null, "recorded": null, "events_on_disk": false, '
-                              '"events_since": null, "motion_area": null, "motion_ignore": null, "overlay": null}\n'
-                              '{"ok": true, "camera": "drive", "name": "drive", "running": false, "playing": null, '
-                              '"standby": false, "width": null, "height": null, "fps": null, "video_codec": null, '
-                              '"audio_codec": null, "held": null, "recorded": {"from": {"t": 1781481600.0, "time": '
-                              '"2026-06-15 00:00:00.0"}, "to": {"t": 1797033600.0, "time": "2026-12-12 '
-                              '00:00:00.0"}, "seconds": 15552000.0, "bytes": 342000000000, "files": 180}, '
-                              '"events_on_disk": false, "events_since": null, "motion_area": null, '
-                              '"motion_ignore": null, "overlay": null}\n'},
+                              '07:59:59.9"}, "seconds": 119.9, "bytes": 245340}, "recorded": null, '
+                              '"events_on_disk": false, "events_since": null, "motion_area": [], "motion_ignore": '
+                              '[], "overlay": null}\n'
+                              '{"ok": true, "camera": "porch", "name": "porch", "description": null, "running": '
+                              'false, "started": null, "playing": null, "standby": false, "width": null, "height": '
+                              'null, "fps": null, "video_codec": null, "audio_codec": null, "held": null, '
+                              '"recorded": null, "events_on_disk": false, "events_since": null, "motion_area": '
+                              'null, "motion_ignore": null, "overlay": null}\n'
+                              '{"ok": true, "camera": "drive", "name": "drive", "description": null, "running": '
+                              'false, "started": null, "playing": null, "standby": false, "width": null, "height": '
+                              'null, "fps": null, "video_codec": null, "audio_codec": null, "held": null, '
+                              '"recorded": {"from": {"t": 1781481600.0, "time": "2026-06-15 00:00:00.0"}, "to": '
+                              '{"t": 1797033600.0, "time": "2026-12-12 00:00:00.0"}, "seconds": 15552000.0, '
+                              '"bytes": 342000000000, "files": 180}, "events_on_disk": false, "events_since": '
+                              'null, "motion_area": null, "motion_ignore": null, "overlay": null}\n'},
  'clip gate --from -60s --as keys --json': {'exit': 0,
                                             'stdout': '{"ok": true, "camera": "gate", "path": '
                                                       '"/home/me/.cache/sara/clips/gate-20261212-080000-000-keys.mp4", '
@@ -2261,7 +2296,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                       '07:59:59.9"}, "seconds": 62.0, "pictures": 32, "decoded": '
                                                       '31, "codec": "h264", "encoder": "libx264", "width": 640, '
                                                       '"height": 360, "source_width": 640, "source_height": 360, '
-                                                      '"ms": 17, "notes": ["video only: a clip of memory has no '
+                                                      '"ms": 18, "notes": ["video only: a clip of memory has no '
                                                       'sound"], "hint": null}\n'},
  'clip gate --from 1797041600.04 --to 1797041605.94 --json': {'exit': 0,
                                                               'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -2276,6 +2311,12 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                         '360, "source_width": 640, '
                                                                         '"source_height": 360, "ms": 2, "notes": '
                                                                         '[], "hint": null}\n'},
+ 'events --count --from -6h': {'exit': 0,
+                               'stdout': 'gate   motion 2, lost 1, back 1, animal 1  (last 07:59:14)\n'
+                                         'yard   sound 1  (last 07:19:41)\n'
+                                         'yard   ! yard writes no event files (--events): its memory holds events '
+                                         'since 2026-12-12 07:00:00.0 (an hour at most); nothing before that can '
+                                         'be searched\n'},
  'events gate --from 02:00 --to 03:00 --json': {'exit': 0,
                                                 'stdout': '{"ok": true, "camera": "gate", "from": {"t": '
                                                           '1797040800.0, "time": "2026-12-12 02:00:00.0"}, "to": '
@@ -2340,7 +2381,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                   '1797062398.04, "time": "2026-12-12 '
                                                                   '07:59:58.0"}], "columns": 2, "source_width": '
                                                                   '640, "source_height": 360, "region": "0,0,1,1", '
-                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 10, '
+                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 7, '
                                                                   '"notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -2348,7 +2389,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                 '"bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, '
                                 '"time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, '
                                 '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, '
-                                '"ms": 11, "notes": []}\n'},
+                                '"ms": 8, "notes": []}\n'},
  'look porch --json': {'exit': 0,
                        'stdout': '{"ok": true, "camera": "porch", "path": '
                                  '"/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", '

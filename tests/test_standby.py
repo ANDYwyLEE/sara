@@ -540,6 +540,7 @@ def test_standby_starts_the_camera_in_its_mode_and_says_what_it_learned(home, ca
     assert run(home, "cameras", "a", "--json") == 0
     r = json.loads(capsys.readouterr().out)
     assert (r["running"], r["playing"], r["standby"], r["held"]) == (True, False, True, None)
+    assert r["started"]["t"] == entry["started"] and time.time() - 60 < entry["started"] <= time.time()  # (a process)
     assert (r["width"], r["height"], r["video_codec"], r["fps"]) == (640, 360, "h264", 10)
     assert run(home, "cameras", "a") == 0
     line = capsys.readouterr().out
