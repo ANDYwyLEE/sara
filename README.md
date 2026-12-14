@@ -65,7 +65,16 @@ venv/bin/python examples/detector/detector.py gate   # a detector beside Sara: r
 
 ## Connect an AI app (MCP)
 
-`sara mcp` gives an AI app that speaks MCP (Model Context Protocol) Sara's reading commands as tools: which cameras run, what happened and when, stills and sheets of stills (the JPEG itself, which the model sees), and the manual. The app starts it as its own process on Sara's computer; no token is needed there. With Claude Code:
+Sara gives an AI app that speaks MCP (Model Context Protocol) its reading commands as tools: which cameras run, what happened and when, stills and sheets of stills (the JPEG itself, which the model sees), and the manual.
+
+| the AI app is | it uses | who starts it | token |
+|---|---|---|---|
+| on this computer (an agent in a terminal, a desktop chat app, an editor's assistant) | `sara mcp` | the app, as its own process, whenever it needs it: nothing to keep running, no port | none |
+| on another machine, or in its maker's cloud | `sara serve`, at `http://HOST:PORT/mcp` | you, and it keeps running | the header `Authorization: Bearer TOKEN` |
+
+The two do not need each other: `sara serve` answers MCP without `sara mcp`, and `sara mcp` works without `sara serve`. Both speak the same protocol and give the same tools; they differ in how the messages travel (in MCP's words, the stdio transport and the HTTP transport). `sara mcp` is not a service you start and leave running, and it needs no token because nothing listens: only the app that started it can talk to it, with the rights of the user who runs that app.
+
+On this computer, with Claude Code:
 
 ```bash
 claude mcp add sara -- /path/to/sara mcp
@@ -77,7 +86,7 @@ An app whose MCP settings are JSON takes the launcher's whole path as the comman
 {"mcpServers": {"sara": {"command": "/path/to/sara", "args": ["mcp"]}}}
 ```
 
-For an app on another machine, `sara serve` answers the same tools at `/mcp`, with its token as the header `Authorization: Bearer TOKEN`. It listens on 127.0.0.1 unless `--bind` says otherwise: an app that calls from its maker's cloud needs a public HTTPS address (`https://HOST/mcp`), and putting the server behind your own HTTPS (a reverse proxy or a tunnel) is your decision and your work. `sara mcp --notes` and `sara serve --notes` also let the model write notes into the cameras' event records. [docs/agents.md](docs/agents.md#sara-mcp-the-same-as-mcp-tools) says how each tool maps to its command.
+For an app on another machine, `sara serve` listens on 127.0.0.1 unless `--bind` says otherwise: an app that calls from its maker's cloud needs a public HTTPS address (`https://HOST/mcp`), and putting the server behind your own HTTPS (a reverse proxy or a tunnel) is your decision and your work. `sara mcp --notes` and `sara serve --notes` also let the model write notes into the cameras' event records. [docs/agents.md](docs/agents.md#sara-mcp-the-same-as-mcp-tools) says how each tool maps to its command.
 
 ## Why Sara
 

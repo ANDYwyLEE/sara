@@ -517,3 +517,39 @@ def test_sara_mcp_loads_numpy_and_pyav_on_a_call_s_thread_while_it_waits_on_its_
             p.kill()
             p.wait()
     assert not os.path.exists(os.path.join(str(tmp_path), "config", "sara", "serve-token"))
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+def test_at_a_terminal_sara_mcp_says_what_it_is_and_to_an_app_nothing(tmp_path, monkeypatch, terminal):
+    """`sara mcp` typed at a terminal says on standard error what it is, how an app is given it and how it ends,
+    then serves as always; with a pipe (an app) not a word of it.  Standard output is messages alone either way."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "config"))
+    ini = tmp_path / "cameras.ini"
+    ini.write_text("[gate]\nurl = rtsp://192.0.2.1/x\n")
+    os.chmod(ini, 0o600)
+    (tmp_path / "in").write_bytes(json.dumps(request("tools/list")).encode() + b"\n")
+    fin, fout = open(tmp_path / "in", "rb"), open(tmp_path / "out", "wb")
+    ferr = open(tmp_path / "err", "w", encoding="utf-8")
+    real_isatty = os.isatty
+    monkeypatch.setattr(os, "isatty", lambda fd: terminal if fd == fin.fileno() else real_isatty(fd))
+    monkeypatch.setattr(sys, "stdin", fin)
+    monkeypatch.setattr(sys, "stdout", fout)
+    monkeypatch.setattr(sys, "stderr", ferr)
+    try:
+        code = mcp.main([], str(ini))
+    finally:
+        for f in (fin, fout, ferr):
+            f.close()
+    assert code == 0
+    err = (tmp_path / "err").read_text(encoding="utf-8")
+    lines = (tmp_path / "out").read_bytes().decode().splitlines()
+    assert len(lines) == 1 and json.loads(lines[0])["id"] == 1                  # the answer, nothing else
+    notice = mcp.terminal_notice(mcp.launcher_path())
+    if terminal:
+        assert err.startswith(notice) and "sara mcp: the tools of" in err[len(notice):]
+        assert 4 <= len(notice.splitlines()) <= 6 and "Ctrl-C" in notice and "sara serve" in notice
+        assert "claude mcp add sara -- " in notice and json.dumps(mcp.launcher_path()) in notice
+        assert os.path.isfile(mcp.launcher_path())                              # (the launcher of this checkout)
+    else:
+        assert "Ctrl-C" not in err and "claude mcp add" not in err and err.startswith(time.strftime("%Y-"))

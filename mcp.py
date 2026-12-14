@@ -45,9 +45,11 @@ HEADER_MISMATCH, UNSUPPORTED_VERSION = -32020, -32022
 USAGE = """\
 sara mcp [--notes]
 
+An AI app starts this, you do not: give the app this launcher's whole path and the argument mcp in its MCP settings,
+and it runs it as its own process whenever it needs it.
+
 Sara's reading commands as the tools of an MCP server (Model Context Protocol) on standard input and output, for
-an AI app on this computer that starts it as its own process (its MCP settings: the command is this launcher's
-whole path, the argument mcp). Tools: sara_cameras, sara_events, sara_samples, sara_look (the JPEG itself) and
+an AI app on this computer. Tools: sara_cameras, sara_events, sara_samples, sara_look (the JPEG itself) and
 sara_manual. Nothing but MCP messages goes to standard output; log lines go to standard error; it ends when its
 standard input ends.
 
@@ -371,6 +373,25 @@ def stdio_loop(infile, outfile, door, log=None):
         th.join(max(0.0, deadline - time.monotonic()))
 
 
+def launcher_path():
+    """The launcher's whole path where this runs (./sara, sara.bat on Windows), or a stand-in where it is not there."""
+    import cams
+    path = os.path.join(cams.HERE, "sara.bat" if sys.platform == "win32" else "sara")
+    return path if os.path.isfile(path) else "/path/to/sara"
+
+
+def terminal_notice(launcher):
+    """What a person who typed `sara mcp` at a terminal is told before it waits (standard error)."""
+    shown = f'"{launcher}"' if " " in launcher else launcher
+    settings = json.dumps({"mcpServers": {"sara": {"command": launcher, "args": ["mcp"]}}})
+    return (f"sara mcp: an MCP server that an AI app starts as its own process; it now waits for MCP messages on "
+            f"standard input.\n"
+            f"  Give it to an app: claude mcp add sara -- {shown} mcp\n"
+            f"  or in the app's JSON settings: {settings}\n"
+            f"  An app on another machine uses sara serve instead (sara serve --help).\n"
+            f"  Ctrl-C ends it.\n")
+
+
 def main(tokens, config):
     """`sara mcp [--notes]` -> exit code."""
     notes = False
@@ -392,6 +413,8 @@ def main(tokens, config):
         return 2
     import cams
     cams.load(config, quiet=True)               # cameras.ini missing or broken: said now, on standard error
+    if os.isatty(stdin_fd):                     # a person typed it (an app gives a pipe): say what it is
+        print(terminal_notice(launcher_path()), end="", file=sys.stderr, flush=True)
     # The messages are read from a private copy of the real standard input (os.dup: not inherited), and descriptor 0
     # becomes the null device.  Two reasons.  On Windows, while a read waits on a pipe, GetFileType() of that pipe
     # waits too, and the C runtime of a DLL being loaded (numpy's, FFmpeg's) asks it of the standard input: the

@@ -797,10 +797,19 @@ $ curl -s "$SARA/v1/cameras"
 
 ## sara mcp: the same as MCP tools
 
-`sara mcp` is an MCP server (Model Context Protocol) on standard input and output: an AI app on Sara's computer (a
-desktop chat app, an editor's assistant, an agent in a terminal) starts it as a process of its own, and its model
-calls these commands as tools. `sara serve` answers the same at `POST /mcp`, beside its requests under `/v1`
-and with the same token, for an app elsewhere. A tool is a command of this manual:
+`sara mcp` is an MCP server (Model Context Protocol) on standard input and output: an AI app on Sara's computer
+starts it as a process of its own, and its model calls these commands as tools.
+
+| the AI app is | it uses | who starts it | token |
+|---|---|---|---|
+| on this computer (an agent in a terminal, a desktop chat app, an editor's assistant) | `sara mcp` | the app, as its own process, whenever it needs it: nothing to keep running, no port | none |
+| on another machine, or in its maker's cloud | `sara serve`, at `http://HOST:PORT/mcp` | you, and it keeps running | the header `Authorization: Bearer TOKEN` |
+
+The two do not need each other: `sara serve` answers MCP without `sara mcp` (at `POST /mcp`, beside `/v1`, behind
+the same token), and `sara mcp` works without `sara serve`. Both speak the same protocol and give the same tools;
+they differ in how the messages travel (in MCP's words, the stdio transport and the HTTP transport). `sara mcp` is
+not a service you start and leave running, and it needs no token because nothing listens: only the app that
+started it can talk to it, with the rights of the user who runs that app. A tool is a command of this manual:
 
 | tool | is | what it leaves out or changes |
 |---|---|---|
