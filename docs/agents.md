@@ -838,4 +838,7 @@ Not tools:
 - **The protocol**: version 2026-07-28 (stateless: the version in every request's `_meta`, and
   `server/discover`) and, after `initialize`, 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. Tools alone: no resources, prompts, sessions or
   sampling. At `/mcp` each request is answered with one JSON object, a notification with 202, GET and DELETE with
-  405, and a request whose `Origin` header names another host with 403.
+  405. A request that names an `Origin` (a browser does; an app as a rule does not) is answered only where that
+  origin is this computer (`localhost`, a loopback address, any port) or the address and port `sara serve` listens
+  on, else with 403: a web page elsewhere cannot use `/mcp`, behind the owner's reverse proxy too, and this
+  version has no option for it.
