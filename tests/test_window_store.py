@@ -37,6 +37,10 @@ def test_settings_dir_is_qts_user_settings_folder():
 # "ready" and waits for a line): thirteen interpreters loading Qt at the same moment take a second each on a small
 # CI runner (macOS, 3 cores), and a writer that was ready early wrote for 1.3 to 2.8 s on a Windows runner while
 # the others still loaded it. Neither says anything about the writers waiting for each other.
+# What is compared is the first writer's time with the last one's: writers that wait for each other finish one
+# after another (the shared file: the first at once, the last seconds later), while a machine with fewer cores
+# than writers makes every one of them slow by the same amount (a Windows runner of GitHub, 4 cores: all thirteen
+# between 1.34 and 1.42 s), which is no waiting. A minute is the limit for a single writer.
 WRITER = """
 import sys, time
 from PySide6.QtCore import QSettings
@@ -66,5 +70,5 @@ def test_thirteen_windows_closing_at_once_do_not_wait_for_each_other(tmp_path):
             if p.poll() is None:
                 p.kill()
     assert all(p.returncode == 0 for p in procs)
-    assert max(times) < 1.0, times
+    assert max(times) - min(times) < 1.0 and max(times) < 60, times
     assert len(WindowStore(str(tmp_path)).hashes()) == 13
