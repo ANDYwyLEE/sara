@@ -63,6 +63,22 @@ venv/bin/python examples/detector/detector.py gate   # a detector beside Sara: r
 ./sara doctor                           # versions, drivers, FFmpeg build, masked config: what a bug report needs
 ```
 
+## Connect an AI app (MCP)
+
+`sara mcp` gives an AI app that speaks MCP (Model Context Protocol) Sara's reading commands as tools: which cameras run, what happened and when, stills and sheets of stills (the JPEG itself, which the model sees), and the manual. The app starts it as its own process on Sara's computer; no token is needed there. With Claude Code:
+
+```bash
+claude mcp add sara -- /path/to/sara mcp
+```
+
+An app whose MCP settings are JSON takes the launcher's whole path as the command (`sara.bat` on Windows):
+
+```json
+{"mcpServers": {"sara": {"command": "/path/to/sara", "args": ["mcp"]}}}
+```
+
+For an app on another machine, `sara serve` answers the same tools at `/mcp`, with its token as the header `Authorization: Bearer TOKEN`. It listens on 127.0.0.1 unless `--bind` says otherwise: an app that calls from its maker's cloud needs a public HTTPS address (`https://HOST/mcp`), and putting the server behind your own HTTPS (a reverse proxy or a tunnel) is your decision and your work. `sara mcp --notes` and `sara serve --notes` also let the model write notes into the cameras' event records. [docs/agents.md](docs/agents.md#sara-mcp-the-same-as-mcp-tools) says how each tool maps to its command.
+
 ## Why Sara
 
 - **Cameras that live beside your work.** Each camera is a plain frameless window on your normal desktop: drag it between the browser and the terminal, snap it to the grid, move and resize it from the keyboard, park it on the second monitor, go full-screen for a moment and come back to the exact same place. The fixed grid of whole frames that NVR clients give you is the one layout Sara does not impose.

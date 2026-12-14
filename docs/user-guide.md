@@ -361,6 +361,12 @@ sara serve: http://127.0.0.1:8600/v1  (the cameras of /home/me/sara/cameras.ini)
 - **It is light and does not hold the cameras up.** It loads neither Qt nor PyAV and asks the camera processes as `sara look` does: 31 MB idle, 35 MB after 125 requests on the Linux machine. Each request has a thread of its own: a clip that takes seconds holds only itself. It answers 32 requests at a time (a held `wait` counts); one more is told `busy`.
 - `--port PORT` (8600). It reads cameras.ini at every request: cameras added or started later are there.
 
+
+## An AI app on this computer: sara mcp
+
+`sara mcp` is an MCP server (Model Context Protocol) for an AI app on this computer: the app starts it as a process of its own and talks to it on its standard input and output, and its model gets the reading commands as tools: `sara_cameras`, `sara_events`, `sara_samples`, `sara_look` (the JPEG itself, which the model sees) and `sara_manual` (this manual's agent part, a page at a time). `sara mcp --notes` adds `sara_note`. With Claude Code, `claude mcp add sara -- /path/to/sara mcp`; an app whose settings are JSON takes the launcher's whole path as its `command` and `["mcp"]` as its `args` (on Windows `sara.bat`). It needs no token: it is your own program on your own computer, and it does what the command line does (a still of a camera that does not run connects to it). Nothing but the protocol's messages goes to its standard output; its log lines go to standard error, and it ends when the app closes its input.
+
+An app elsewhere uses `sara serve`, which answers the same tools at `/mcp` with its token, as over HTTP (a camera that does not run answers `not_running`). [docs/agents.md](agents.md#sara-mcp-the-same-as-mcp-tools) has the tools, what each leaves out and why.
 ## Stills: sara look
 
 Every running camera keeps the video it was sent last in memory, as it came, and a camera that records has its files on disk; `sara look` makes stills of either: for a person at a terminal, a script, or an AI agent that watches the cameras with you and should not be sent video. A moment memory holds is asked of the camera's process over its control channel, so it takes no second connection to the camera, and it works for a camera in a window, one that records, and one that does neither. An older moment comes from the recordings (below).
