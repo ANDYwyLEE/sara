@@ -803,13 +803,18 @@ starts it as a process of its own, and its model calls these commands as tools.
 | the AI app is | it uses | who starts it | token |
 |---|---|---|---|
 | on this computer (an agent in a terminal, a desktop chat app, an editor's assistant) | `sara mcp` | the app, as its own process, whenever it needs it: nothing to keep running, no port | none |
+| on another machine that can sign in to this computer with ssh | `sara mcp`, through ssh: the app's command is `ssh HOST /path/to/sara mcp` | the app, through ssh, whenever it needs it: nothing to keep running, no port of Sara's | none: ssh's own sign-in (it must work without a question, i.e. with a key) |
 | on another machine, or in its maker's cloud | `sara serve`, at `http://HOST:PORT/mcp` | you, and it keeps running | the header `Authorization: Bearer TOKEN` |
 
 The two do not need each other: `sara serve` answers MCP without `sara mcp` (at `POST /mcp`, beside `/v1`, behind
 the same token), and `sara mcp` works without `sara serve`. Both speak the same protocol and give the same tools;
 they differ in how the messages travel (in MCP's words, the stdio transport and the HTTP transport). `sara mcp` is
 not a service you start and leave running, and it needs no token because nothing listens: only the app that
-started it can talk to it, with the rights of the user who runs that app. A tool is a command of this manual:
+started it can talk to it, with the rights of the user it runs as (through ssh, the user ssh signs in as). Through
+ssh a reply's `path` is a file on Sara's computer; the picture itself comes as the image block. Where Sara's
+computer is a Windows PC whose ssh login shell is PowerShell, the command is
+`ssh HOST "cmd /c C:\path\to\sara.bat mcp"` (tried with a batch file started this way).
+A tool is a command of this manual:
 
 | tool | is | what it leaves out or changes |
 |---|---|---|

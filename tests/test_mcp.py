@@ -548,7 +548,7 @@ def test_at_a_terminal_sara_mcp_says_what_it_is_and_to_an_app_nothing(tmp_path, 
     notice = mcp.terminal_notice(mcp.launcher_path())
     if terminal:
         assert err.startswith(notice) and "sara mcp: the tools of" in err[len(notice):]
-        assert 4 <= len(notice.splitlines()) <= 6 and "Ctrl-C" in notice and "sara serve" in notice
+        assert 4 <= len(notice.splitlines()) <= 7 and "ssh HOST " in notice and "Ctrl-C" in notice and "sara serve" in notice
         assert "claude mcp add sara -- " in notice and json.dumps(mcp.launcher_path()) in notice
         assert os.path.isfile(mcp.launcher_path())                              # (the launcher of this checkout)
     else:

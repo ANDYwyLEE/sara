@@ -55,7 +55,8 @@ standard input ends.
 
   --notes          sara_note too: the app's model can then write notes into the cameras' event files
 
-For an app on this computer: this command. For an app elsewhere: sara serve, which answers the same at
+For an app on this computer: this command. From a machine that signs in here with ssh and a key: the app's
+command is ssh HOST /path/to/sara mcp. For an app elsewhere: sara serve, which answers the same at
 http://HOST:PORT/mcp with its token (sara serve --help). The manual's page: sara api mcp.
 """
 
@@ -388,7 +389,8 @@ def terminal_notice(launcher):
             f"standard input.\n"
             f"  Give it to an app: claude mcp add sara -- {shown} mcp\n"
             f"  or in the app's JSON settings: {settings}\n"
-            f"  An app on another machine uses sara serve instead (sara serve --help).\n"
+            f"  From another machine that signs in here with ssh: ssh HOST {shown} mcp as the app's command.\n"
+            f"  An app elsewhere uses sara serve instead (sara serve --help).\n"
             f"  Ctrl-C ends it.\n")
 
 

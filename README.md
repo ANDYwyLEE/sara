@@ -70,14 +70,16 @@ Sara gives an AI app that speaks MCP (Model Context Protocol) its reading comman
 | the AI app is | it uses | who starts it | token |
 |---|---|---|---|
 | on this computer (an agent in a terminal, a desktop chat app, an editor's assistant) | `sara mcp` | the app, as its own process, whenever it needs it: nothing to keep running, no port | none |
+| on another machine that can sign in to this computer with ssh | `sara mcp`, through ssh: the app's command is `ssh HOST /path/to/sara mcp` | the app, through ssh, whenever it needs it: nothing to keep running, no port of Sara's | none: ssh's own sign-in (it must work without a question, i.e. with a key) |
 | on another machine, or in its maker's cloud | `sara serve`, at `http://HOST:PORT/mcp` | you, and it keeps running | the header `Authorization: Bearer TOKEN` |
 
-The two do not need each other: `sara serve` answers MCP without `sara mcp`, and `sara mcp` works without `sara serve`. Both speak the same protocol and give the same tools; they differ in how the messages travel (in MCP's words, the stdio transport and the HTTP transport). `sara mcp` is not a service you start and leave running, and it needs no token because nothing listens: only the app that started it can talk to it, with the rights of the user who runs that app.
+The two do not need each other: `sara serve` answers MCP without `sara mcp`, and `sara mcp` works without `sara serve`. Both speak the same protocol and give the same tools; they differ in how the messages travel (in MCP's words, the stdio transport and the HTTP transport). `sara mcp` is not a service you start and leave running, and it needs no token because nothing listens: only the app that started it can talk to it, with the rights of the user it runs as (through ssh, the user ssh signs in as). Through ssh a reply's `path` is a file on Sara's computer; the picture itself comes as the image block.
 
 On this computer, with Claude Code:
 
 ```bash
-claude mcp add sara -- /path/to/sara mcp
+claude mcp add sara -- /path/to/sara mcp              # the app on Sara's computer
+claude mcp add sara -- ssh HOST /path/to/sara mcp     # the app on another machine, through ssh
 ```
 
 An app whose MCP settings are JSON takes the launcher's whole path as the command (`sara.bat` on Windows):
