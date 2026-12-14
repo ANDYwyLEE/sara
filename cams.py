@@ -2193,8 +2193,10 @@ def cmd_events(values, defaults, env, cams, as_json):
         return 0
     if rc:
         cid = named[0] if len(named) == 1 else None
-        _put("events", api.failure("timeout", f"no new record in {values['wait']:g} s.", cid,
-                                   hint=f"sara events {' '.join(named) + ' ' if named else ''}--wait {values['wait']:g}"),
+        # the hint is the same question again: the cameras and the kinds as asked (as given: `lost` still means
+        # `back` too), and the wait
+        again = ["sara events", *named] + ([f"--kind {','.join(kinds)}"] if kinds else []) + [f"--wait {values['wait']:g}"]
+        _put("events", api.failure("timeout", f"no new record in {values['wait']:g} s.", cid, hint=" ".join(again)),
              as_json)
     return rc
 

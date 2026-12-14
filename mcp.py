@@ -13,7 +13,9 @@ Nothing about a command is written here: the tools are api.tools() (the table), 
 api.parse (the table's rules, as a command line's and a query's are), the command is run by cams.answer, and a
 tool's result is the command's --json reply.  On standard input the commands behave as on the command line (a file
 is a `path`; a still of now of a camera that does not run connects to it), at /mcp as over HTTP (a `url`;
-`not_running`).  A failure of a command is a tool result with isError, its hint the tool call that would work."""
+`not_running`).  A failure of a command is a tool result with isError, its hint the tool call that would work;
+but a wait in which nothing came (`sara_events` with `wait`, its `timeout` reply) is an answer, not a failure: no
+isError."""
 import base64
 import json
 import os
@@ -123,10 +125,19 @@ def _jpeg(path):
     return {"type": "image", "data": base64.b64encode(data).decode("ascii"), "mimeType": "image/jpeg"}, None
 
 
-def tool_result(cmd, replies, door):
+def waited(cmd, values, reply):
+    """Is this the end of a wait in which nothing came (`events --wait`, its `timeout` that asks the same again)?
+    Half of all waits end so: an answer, not a failed call (a camera that does not answer is a `timeout` too, and
+    its hint is no wait)."""
+    return (cmd == "events" and (values or {}).get("wait") is not None and reply.get("error") == "timeout"
+            and str(reply.get("hint") or "").startswith("sara events ") and "--wait" in str(reply.get("hint")))
+
+
+def tool_result(cmd, replies, door, values=None):
     """A command's replies as a tool's result: the reply (or {"replies": [...]} where the tool takes several
     cameras) as structuredContent and as text, a still's JPEG first as an image block, isError where it gave
-    nothing (as its HTTP status would say)."""
+    nothing (as its HTTP status would say), but for a wait that ended with nothing (`waited`)."""
+    failed = [r for r in replies if not waited(cmd, values, r)]
     import cams
     content, out = [], []
     for reply in replies:
@@ -144,7 +155,8 @@ def tool_result(cmd, replies, door):
     many = any(p.type == "camera" and p.many for p in api.tool_params(cmd))
     structured = {"replies": out} if many else out[0]
     content.append({"type": "text", "text": json.dumps(structured)})
-    return {"content": content, "structuredContent": structured, "isError": api.http_status(out) != 200}
+    return {"content": content, "structuredContent": structured,
+            "isError": bool(failed) and api.http_status(failed) != 200}
 
 
 def manual_result(args):
@@ -173,7 +185,7 @@ def call_tool(params, door):
         return manual_result(args)
     cmd = name[len("sara_"):]
     values, bad = api.parse(cmd, api.tool_pairs(cmd, args), door="mcp", params=api.tool_params(cmd))
-    return tool_result(cmd, [bad] if bad else door.run(cmd, values), door)
+    return tool_result(cmd, [bad] if bad else door.run(cmd, values), door, values)
 
 
 # ---------------------------------------------------------------------- the protocol

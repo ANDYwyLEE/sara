@@ -398,7 +398,7 @@ Every running camera keeps the video it was sent last in memory, as it came, and
 sara look                               a still of every running camera, as it is now
 sara look gate yard                     of these cameras
 sara look porch                         a camera that does not run: Sara connects to it for this one still
-sara look gate --at -10s                as it was ten seconds ago (-2m, 14:03:20, "2026-12-12 02:13:20")
+sara look gate --at -10s                as it was ten seconds ago (-2m, -3d, 14:03:20, "2026-12-12 02:13:20")
 sara look gate --from -30s --tiles 6    one JPEG with six stills from then to now, each with its time
 sara look gate --from 02:13:10 --to 02:13:40 --tiles 9
 sara look gate --at "2026-12-11 23:40"  from the recordings, where memory does not reach back that far

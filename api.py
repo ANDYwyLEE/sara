@@ -122,7 +122,7 @@ VOCABULARY = [
     ("camera, ID", "The id of a camera: the name of its section in Sara's cameras.ini, as `sara cameras` lists "
                    "them. Ids are plain words beside the options (`sara look gate --json`, never `--camera`); a "
                    "command that takes several (`[ID ...]`) means every camera when given none."),
-    ("WHEN", "A moment in a request (`--at`, `--from`, `--to`): `now`; a time ago, `-10s`, `-5m`, `-2h` (days in hours: `-48h`); a time "
+    ("WHEN", "A moment in a request (`--at`, `--from`, `--to`): `now`; a time ago, `-10s`, `-5m`, `-2h`, `-3d` (a day is 24 hours); a time "
              "of day on this computer's clock, `14:03` or `14:03:20.5` (the last time the clock showed it: today, "
              "or yesterday when today's is still to come); a day and a time, `\"2026-12-12 02:13:20\"`; seconds "
              "since 1970, `1797038000.5`. Quote a WHEN that has a space."),
@@ -497,7 +497,7 @@ COMMANDS = {
                                "to be woken. `--kind` chooses which records wake it.", low=1, high=86400,
               mcp={"high": MCP_WAIT_S, "meaning": f"Wait for the first record written from now on, at most this "
                                                   f"many seconds ({MCP_WAIT_S:g} at most: a tool call has a time limit; "
-                                                  f"the `timeout` reply's hint asks again). `kind` chooses which."}),
+                                                  f"`timeout` means nothing came, no failure: its hint asks again). `kind` chooses which."}),
             P("limit", "int", "A search gives at most this many records per camera, the newest; `found` says how "
                               "many there were and `hint` asks for the ones before.", default=50, low=1,
               high=100000),
@@ -1616,7 +1616,8 @@ movement began, its `end` record 5 s after it stopped: the first record can be t
 before you waited; to see one begin, wait again until a record has `"state": "begin"`. `--kind motion` wakes for
 motion alone, `--kind note` for notes alone. `--wait` and `--follow` read the event files: they need a
 camera that writes them (`events_on_disk` in `sara cameras`); for others, ask `sara events ID --from -1m` now and
-then. Over HTTP the same is `GET /v1/events?wait=S`: the request is held until the record comes."""
+then. Over HTTP the same is `GET /v1/events?wait=S`: the request is held until the record comes. Over MCP the
+`timeout` is an answer, not a failed call."""
 
 STREAM_TEXT = """\
 ## Reading a stream
@@ -2016,7 +2017,7 @@ def openapi():
 
 MCP_TOOLS = tuple(c for c in ORDER if COMMANDS[c]["mcp"] is True)       # the commands that are tools, in order
 MANUAL_TOOL = "sara_manual"                                             # `sara api [PAGE]` as a tool
-WHEN_TEXT = ("A WHEN is `now`, a time ago (`-10s`, `-5m`, `-2h`), a time of day (`14:03`, `14:03:20.5`), "
+WHEN_TEXT = ("A WHEN is `now`, a time ago (`-10s`, `-5m`, `-2h`, `-3d`), a time of day (`14:03`, `14:03:20.5`), "
              "`2026-12-12 02:13:20`, or seconds since 1970 (a reply's `t`, also as a number).")
 
 

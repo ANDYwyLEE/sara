@@ -346,7 +346,7 @@ def test_a_wait_over_mcp_is_a_minute_at_most_and_its_timeout_hint_asks_again(wor
     r = got[1]["result"]["structuredContent"]["replies"][0]
     assert r["error"] == "bad_parameter" and "60" in r["message"]
     r = got[2]["result"]
-    assert r["isError"] and r["structuredContent"]["replies"][0]["error"] == "timeout"
+    assert not r["isError"] and r["structuredContent"]["replies"][0]["error"] == "timeout"     # nothing came: an answer
     assert r["structuredContent"]["replies"][0]["hint"] == 'sara_events {"camera": ["gate"], "wait": 1}'
 
 

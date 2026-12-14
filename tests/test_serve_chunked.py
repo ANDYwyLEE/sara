@@ -116,7 +116,7 @@ def test_a_call_that_waits_is_not_ended_by_the_rest_of_its_chunked_body(world):
                                          [data[:cut], 0.3, data[cut:]])
     assert status == 200 and took >= 1.2, (body, took)
     r = json.loads(body)["result"]
-    assert r["isError"] and r["structuredContent"]["replies"][0]["error"] == "timeout"
+    assert not r["isError"] and r["structuredContent"]["replies"][0]["error"] == "timeout"
 
 
 def test_a_body_in_chunks_that_cannot_be_taken_is_refused_at_once(world):

@@ -167,13 +167,13 @@ def parse_time(value):
     raise ValueError(f"unsupported interval unit: {unit}")
 
 
-_AGO = re.compile(r"-(\d+(?:\.\d+)?)\s*([smh]?)")
+_AGO = re.compile(r"-(\d+(?:\.\d+)?)\s*([smhd]?)")
 _CLOCK = re.compile(r"(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d+)?))?")
-_AGO_UNIT = {"": 1.0, "s": 1.0, "m": 60.0, "h": 3600.0}
+_AGO_UNIT = {"": 1.0, "s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0}     # (a day: 24 hours)
 
 def parse_when(text, now=None):
     """A moment, as `sara look --at` takes it -> seconds as time.time() counts them; None for "now".
-      -10, -10s, -2m, -1h      that long ago
+      -10, -10s, -2m, -1h, -3d that long ago (a day is 24 hours)
       14:03, 14:03:20.5        the last time the clock here showed that (today's, or yesterday's)
       2026-12-12 02:13:20      a day and a time, with a space or a T between them
       1797038000.5             seconds since 1970, as a program has them
@@ -205,7 +205,7 @@ def parse_when(text, now=None):
         t = 0.0
     if t >= 1e9:
         return t
-    raise ValueError(f"not a moment: {text} (-10s, -2m, 14:03:20, 2026-12-12 02:13:20)")
+    raise ValueError(f"not a moment: {text} (-10s, -2m, -3d, 14:03:20, 2026-12-12 02:13:20)")
 
 
 _ERR_HEAD = re.compile(r'^\[[^\]]+\]\s*([^:]+)')

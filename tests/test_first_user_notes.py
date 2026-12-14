@@ -111,3 +111,72 @@ def test_count_through_mcp_and_http(world):
         body = world.get("/v1/events?camera=gate&from=-6h&count=1")
         line = json.loads(body["stdout"].splitlines()[0])
     assert body["status"] == 200 and line["counts"]["motion"] == 2 and api.check_reply("events", line, http=True) == []
+
+
+# ---------------------------------------------------------------- the second look: a wait's end, days
+
+def _two_cameras(tmp_path, monkeypatch):
+    """Two cameras that do not run and write event files (empty ones of today) -> cameras.ini's path."""
+    import time
+    import activity
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(cams, "read_pids", lambda: {})
+    ini = tmp_path / "cameras.ini"
+    ini.write_text("".join(f"[{c}]\nurl = rtsp://192.0.2.1/{c}\nopts = --events-dir {tmp_path / 'ev'}\n" for c in "ab"))
+    for c in "ab":
+        (tmp_path / "ev" / c).mkdir(parents=True)
+        (tmp_path / "ev" / c / f"{activity.day_of(time.time())}.{activity.EVENTS}").write_text("")
+    return str(ini)
+
+
+def test_a_wait_s_timeout_asks_the_same_question_again(tmp_path, monkeypatch, capsys):
+    ini = _two_cameras(tmp_path, monkeypatch)
+    for words, hint in ((["a", "--kind", "motion"], "sara events a --kind motion --wait 1"),
+                        (["a", "--kind", "motion,sound"], "sara events a --kind motion,sound --wait 1"),
+                        (["a", "--kind", "lost"], "sara events a --kind lost --wait 1"),     # (lost: back too)
+                        (["a"], "sara events a --wait 1"),
+                        (["a", "b", "--kind", "plate"], "sara events a b --kind plate --wait 1")):
+        assert cams.main(["-c", ini, "events", *words, "--wait", "1", "--json"]) == 1
+        r = json.loads(capsys.readouterr().out)
+        assert r["error"] == "timeout" and r["hint"] == hint, (words, r)
+    assert api.tool_hint("sara events a b --kind lost,motion --wait 1") == \
+        'sara_events {"camera": ["a", "b"], "kind": ["lost", "motion"], "wait": 1}'
+    assert api.http_hint("sara events a b --kind lost,motion --wait 1") == \
+        f"GET {api.HTTP_PREFIX}/events?camera=a&camera=b&kind=lost,motion&wait=1"
+
+
+def test_over_mcp_a_wait_that_ends_with_nothing_is_no_error_and_other_failures_are(world):
+    from test_mcp import call, stdio
+    got, _ = stdio(world, [call("sara_events", {"camera": ["gate"], "kind": ["motion"], "wait": 1}),
+                           call("sara_events", {"camera": ["gate"], "from": "noon"}, 2)], hold=2)
+    r = got[1]["result"]
+    reply = r["structuredContent"]["replies"][0]
+    assert r["isError"] is False and (reply["ok"], reply["error"]) == (False, "timeout")
+    assert reply["hint"] == 'sara_events {"camera": ["gate"], "kind": ["motion"], "wait": 1}'
+    assert got[2]["result"]["isError"] is True                           # a wrong argument stays a failure
+    with world.serving():                                                # over HTTP: as before, its hint a request
+        got = world.get("/v1/events?camera=gate&kind=motion&wait=1")
+    line = json.loads(got["stdout"].splitlines()[0])
+    assert got["status"] == api.ERRORS["timeout"][1] and line["hint"] == "GET /v1/events?camera=gate&kind=motion&wait=1"
+
+
+def test_a_timeout_that_is_no_wait_stays_an_error_over_mcp(tmp_path_factory):
+    import api_world
+    import mcp
+    from test_mcp import call, stdio
+    world = api_world.World(tmp_path_factory.mktemp("world"), extra=True)    # `lane` runs and does not answer
+    got, _ = stdio(world, [call("sara_events", {"camera": ["lane"]})])
+    reply = got[1]["result"]["structuredContent"]["replies"][0]
+    assert reply["error"] == "timeout" and got[1]["result"]["isError"] is True
+    assert not mcp.waited("events", {"wait": None}, {"error": "timeout", "hint": "sara events gate --wait 1"})
+
+
+def test_a_when_takes_days():
+    from util import parse_when
+    now = 1_797_000_000.0
+    assert parse_when("-3d", now) == now - 3 * 86400 and parse_when("-0.5d", now) == now - 43200
+    with pytest.raises(ValueError):
+        parse_when("-3x", now)
+    values, bad = api.parse_cli("events", ["--from", "-30d"], now)
+    assert bad is None and values["from"] == now - 30 * 86400
+    assert "`-3d`" in api.WHEN_TEXT and "-3d" in api.core() and "days in hours" not in api.core()
