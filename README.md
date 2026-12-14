@@ -88,7 +88,7 @@ An app whose MCP settings are JSON takes the launcher's whole path as the comman
 {"mcpServers": {"sara": {"command": "/path/to/sara", "args": ["mcp"]}}}
 ```
 
-For an app on another machine, `sara serve` listens on 127.0.0.1 unless `--bind` says otherwise: an app that calls from its maker's cloud needs a public HTTPS address (`https://HOST/mcp`), and putting the server behind your own HTTPS (a reverse proxy or a tunnel) is your decision and your work. `sara mcp --notes` and `sara serve --notes` also let the model write notes into the cameras' event records. [docs/agents.md](docs/agents.md#sara-mcp-the-same-as-mcp-tools) says how each tool maps to its command.
+For an app on another machine, `sara serve` listens on 127.0.0.1 unless `--bind` says otherwise: an app that calls from its maker's cloud (a chat app's connector, on a phone too) needs a public HTTPS address on the standard port (`https://HOST/mcp`), and putting the server behind your own HTTPS (a reverse proxy that passes `/mcp` alone, or a tunnel) is your decision and your work; the connector takes no sign-in and one request header, `authorization` with the value `Bearer TOKEN` ([the user guide](docs/user-guide.md#a-chat-app-on-a-phone-or-the-web) has what a try with a phone showed). `sara mcp --notes` and `sara serve --notes` also let the model write notes into the cameras' event records. [docs/agents.md](docs/agents.md#sara-mcp-the-same-as-mcp-tools) says how each tool maps to its command.
 
 ## Why Sara
 

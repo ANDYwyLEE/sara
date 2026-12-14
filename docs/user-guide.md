@@ -376,6 +376,17 @@ The two do not need each other: `sara serve` answers MCP without `sara mcp`, and
 
 At `sara serve`'s `/mcp` a tool call is a request over HTTP (a camera that does not run answers `not_running`). [docs/agents.md](agents.md#sara-mcp-the-same-as-mcp-tools) has the tools, what each leaves out and why.
 
+### A chat app on a phone or the web
+
+Such an app reaches Sara through its connector for a remote MCP server, and the calls come from the app maker's cloud, not from your phone. Tried with Claude's phone app and a wall of real cameras:
+
+- **The address is public HTTPS on the standard port**, `https://NAME/mcp`, with a certificate the public trusts. An address with another port (`https://NAME:8600/mcp`) was never called: the app said it could not reach it, and no request arrived.
+- **A reverse proxy of yours in front of `sara serve`** does that: it holds the certificate and passes `/mcp` alone to `http://SARA-MACHINE:8600/mcp`, so nothing else of the server (videos, streams, notes) is reachable from outside. It leaves the `Authorization` header as it came, adds no `Origin`, waits more than 60 s for an answer and opens a new connection for each request (Sara answers and closes). The path between the proxy and Sara is plain HTTP: keep it inside your own network, or give `sara serve` its own `--cert` and `--key`.
+- **In the connector: no sign-in, and one request header**, its name `authorization`, its value `Bearer TOKEN` (the word, a blank, the token). The app's check asks without the token, gets Sara's 401 and proposes a sign-in: Sara has none, the token is its key. While a sign-in is chosen the app does not take `authorization` as a header's name.
+- **What the model gets, you may not see.** A still goes to the model as a picture; the app showed it to its user only when the model was asked to share it. The events of twelve cameras for one hour were 62 kB of text: ask for one camera or a shorter time.
+
+Whoever has the address and the token sees what your cameras see. To end it, take the proxy's path away; to change the token, delete its file and start the server again, then remove the connector and add it with the new token.
+
 ## Stills: sara look
 
 Every running camera keeps the video it was sent last in memory, as it came, and a camera that records has its files on disk; `sara look` makes stills of either: for a person at a terminal, a script, or an AI agent that watches the cameras with you and should not be sent video. A moment memory holds is asked of the camera's process over its control channel, so it takes no second connection to the camera, and it works for a camera in a window, one that records, and one that does neither. An older moment comes from the recordings (below).
