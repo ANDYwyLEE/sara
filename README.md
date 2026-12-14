@@ -6,7 +6,7 @@
 
 **One window per camera.** Sara is a lightweight, GPU-accelerated viewer for RTSP/ONVIF cameras that also records, live-streams and plays audio. It is built for people who keep IP cameras open on an ordinary desktop all day, next to their work: every camera is an independent, frameless, always-sharp window you can drag, snap to a grid, zoom into the part that matters, record and push to YouTube with one keystroke, and a layout brings the whole wall back tomorrow.
 
-**And an MCP server for your IP cameras.** An AI assistant that speaks MCP (Model Context Protocol: Claude and other MCP clients) can ask Sara which RTSP/ONVIF cameras run, what happened and when (motion, sound, a lost connection), and take snapshots it can look at: `sara mcp` for an app on this computer, `sara serve` at `/mcp` for one elsewhere, a phone's chat app included. See [Connect an AI app (MCP)](#connect-an-ai-app-mcp).
+**And an MCP server for your IP cameras.** Your own AI agent (Claude or any other MCP client: an agent in a terminal, a desktop chat app, an editor's assistant) can ask Sara which RTSP/ONVIF cameras run, what happened and when (motion, sound, a lost connection), and take snapshots it can look at, while the cameras stay on your network: `sara mcp` for an app on this computer, `sara serve` at `/mcp` for one elsewhere on your network. A chat app that calls from its maker's cloud (a phone's) works too, at the price of a public address. See [Connect an AI app (MCP)](#connect-an-ai-app-mcp).
 
 ![Sara camera windows spread over a desktop next to a browser and terminals](docs/images/wall.jpg)
 *Part of a 14-camera wall on one PC: every camera is its own frameless window, placed where you want it between your other windows.*
