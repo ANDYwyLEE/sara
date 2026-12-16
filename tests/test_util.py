@@ -547,3 +547,17 @@ def test_a_moment_as_a_person_or_a_program_names_it():
     for bad in ("", "noon", "25:00", "12:61", "10", "10s", "--5", "2026-13-40 00:00"):
         with pytest.raises(ValueError):
             parse_when(bad, now)
+
+
+def test_the_window_settings_are_in_the_configuration_folder_the_environment_names(tmp_path):
+    """settings_dir() (Qt's folder for user settings, where the window places go) and config_dir() name one
+    folder, the one APPDATA (Windows) or XDG_CONFIG_HOME names: on Windows Qt would ask the system for it and a
+    test run would write into the user's own settings. A child process: this one's Qt has the suite's paths."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, APPDATA=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path))
+    code = "import util; print(util.settings_dir()); print(util.config_dir(False))"
+    out = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True, timeout=60)
+    lines = out.stdout.split("\n")[:2]
+    assert out.returncode == 0 and len(lines) == 2, out.stderr[-1000:]
+    settings, config = (os.path.normcase(os.path.realpath(x)) for x in lines)
+    assert settings == config == os.path.normcase(os.path.realpath(os.path.join(str(tmp_path), "sara")))

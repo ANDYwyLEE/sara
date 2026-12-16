@@ -1293,12 +1293,15 @@ def config_dir(say=True):
 
 def settings_dir():
     """Where Sara keeps its per-window files: the folder Qt gives user settings (~/.config/sara on Linux
-    and macOS, %APPDATA%\\sara on Windows); None without PySide6."""
+    and macOS, %APPDATA%\\sara on Windows), always config_dir()'s (on Windows Qt is told to follow the APPDATA
+    variable, where it would ask the system); None without PySide6."""
     try:
         from PySide6.QtCore import QSettings
     except ImportError:
         return None
     config_dir()                                # a folder left under the old name is taken over before Qt reads
+    if os.name == "nt" and os.environ.get("APPDATA"):
+        QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, os.environ["APPDATA"])
     return os.path.dirname(QSettings(QSettings.IniFormat, QSettings.UserScope, "sara", "sara").fileName())
 
 
