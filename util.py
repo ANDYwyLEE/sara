@@ -1081,10 +1081,11 @@ def pick_workareas(wholes, gtk=None, net=None, desktop=0):
     return out
 
 
-def x11_root_cardinals(names, window=None):
-    """CARDINAL properties of the X display's root window ($DISPLAY), or of `window` (an X window id), through
-    libxcb with ctypes (Qt's xcb platform loads it anyway) -> {name: [int, ...]} for those that are there; {} on
-    any failure."""
+def x11_properties(names, window=None, atoms=()):
+    """32-bit properties (CARDINAL, ATOM, WM_STATE, ...) of the X display's root window ($DISPLAY), or of `window`
+    (an X window id), through libxcb with ctypes (Qt's xcb platform loads it anyway) -> {name: [int, ...]} for
+    those that are there (the work areas' values signed, the others as they are), and {"atom:NAME": number} for
+    each name of `atoms` the server knows; {} on any failure."""
     import ctypes
     import ctypes.util
 
@@ -1128,8 +1129,8 @@ def x11_root_cardinals(names, window=None):
         if not it.data:
             return {}
         root = int(window) if window else it.data[0]       # (xcb_screen_t begins with its root window)
-        for name in names:
-            raw = name.encode()
+        for name in list(names) + [f"atom:{a}" for a in atoms]:
+            raw = name.split(":", 1)[-1].encode()
             atom_reply = xcb.xcb_intern_atom_reply(conn, xcb.xcb_intern_atom(conn, 1, len(raw), raw), None)
             if not atom_reply:
                 continue
@@ -1137,15 +1138,19 @@ def x11_root_cardinals(names, window=None):
             libc.free(atom_reply)
             if not atom:
                 continue
-            reply = xcb.xcb_get_property_reply(conn, xcb.xcb_get_property(conn, 0, root, atom, 6, 0, 4096), None)
+            if name.startswith("atom:"):
+                out[name] = atom
+                continue
+            reply = xcb.xcb_get_property_reply(conn, xcb.xcb_get_property(conn, 0, root, atom, 0, 0, 4096), None)
             if not reply:
                 continue
             try:
-                n = xcb.xcb_get_property_value_length(reply) // 4
-                if n > 0:
+                fmt = ctypes.cast(reply, ctypes.POINTER(ctypes.c_uint8))[1]     # (response type, format, ...)
+                n = xcb.xcb_get_property_value_length(reply) // 4           # (bytes)
+                if fmt == 32 and n > 0:
                     values = ctypes.cast(xcb.xcb_get_property_value(reply), ctypes.POINTER(ctypes.c_uint32))
-                    out[name] = [values[i] if name == "_NET_WM_DESKTOP" else ctypes.c_int32(values[i]).value
-                                 for i in range(n)]
+                    signed = name.startswith(("_NET_WORKAREA", "_GTK_WORKAREAS"))
+                    out[name] = [ctypes.c_int32(values[i]).value if signed else values[i] for i in range(n)]
             finally:
                 libc.free(reply)
         return out
@@ -1160,18 +1165,33 @@ def x11_workareas(wholes):
     """The usable part of each screen on X11 with several monitors, where Qt's xcb platform gives the whole
     screen (the desktop's one _NET_WORKAREA cannot say it per monitor): pick_workareas from the root window ->
     [(x, y, w, h) or None]."""
-    desktop = (x11_root_cardinals(["_NET_CURRENT_DESKTOP"]).get("_NET_CURRENT_DESKTOP") or [0])[0]
+    desktop = (x11_properties(["_NET_CURRENT_DESKTOP"]).get("_NET_CURRENT_DESKTOP") or [0])[0]
     gtk = f"_GTK_WORKAREAS_D{max(0, desktop)}"
-    props = x11_root_cardinals([gtk, "_NET_WORKAREA"])
+    props = x11_properties([gtk, "_NET_WORKAREA"])
     return pick_workareas(wholes, props.get(gtk), props.get("_NET_WORKAREA"), max(0, desktop))
 
 
+def other_workspace(mine=None, now=None, wm_state=None, net_state=None, supported=None, hidden=None):
+    """Whether a window is on another workspace than the one in view, from its X properties (lists of numbers, None
+    where absent): where the root names the current desktop (`now`, _NET_CURRENT_DESKTOP), the window's
+    _NET_WM_DESKTOP (`mine`) differs from it and is not every desktop's (0xFFFFFFFF), as Muffin and Xfwm4 have it;
+    where it names none (GNOME's XWayland), the window is iconic (WM_STATE 3) without _NET_WM_STATE_HIDDEN
+    (atom `hidden`) in its _NET_WM_STATE, which a window manager sets on a minimized window alone, provided the
+    root's _NET_SUPPORTED lists that atom; else False."""
+    if now:
+        return bool(mine) and mine[0] != 0xFFFFFFFF and mine[0] != now[0]
+    if not hidden or hidden not in (supported or []):
+        return False
+    return bool(wm_state) and wm_state[0] == 3 and hidden not in (net_state or [])
+
+
 def x11_other_workspace(window):
-    """Whether the X window `window` is on another workspace than the one in view (_NET_WM_DESKTOP against the
-    root's _NET_CURRENT_DESKTOP; a window on all of them is not); False where that is not known."""
-    mine = x11_root_cardinals(["_NET_WM_DESKTOP"], window).get("_NET_WM_DESKTOP")
-    now = x11_root_cardinals(["_NET_CURRENT_DESKTOP"]).get("_NET_CURRENT_DESKTOP")
-    return bool(mine and now) and mine[0] != 0xFFFFFFFF and mine[0] != now[0]
+    """Whether the X window `window` is on another workspace than the one in view (other_workspace, from the
+    window's and the root's properties); False where that is not known."""
+    win = x11_properties(["_NET_WM_DESKTOP", "WM_STATE", "_NET_WM_STATE"], window, atoms=["_NET_WM_STATE_HIDDEN"])
+    root = x11_properties(["_NET_CURRENT_DESKTOP", "_NET_SUPPORTED"])
+    return other_workspace(win.get("_NET_WM_DESKTOP"), root.get("_NET_CURRENT_DESKTOP"), win.get("WM_STATE"),
+                           win.get("_NET_WM_STATE"), root.get("_NET_SUPPORTED"), win.get("atom:_NET_WM_STATE_HIDDEN"))
 
 
 def qt_screens():

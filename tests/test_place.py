@@ -338,7 +338,28 @@ def test_the_usable_part_of_each_monitor_from_the_root_window(monkeypatch):
     assert util.pick_workareas([left, right]) == [None, None]
     assert util.pick_workareas([left], net=[0, 0, 100, 100], desktop=3) == [None]       # (no such desktop)
     monkeypatch.delenv("DISPLAY", raising=False)                      # (no display reached: nothing, no error)
-    assert util.x11_root_cardinals(["_NET_WORKAREA"]) == {}
+    assert util.x11_properties(["_NET_WORKAREA"]) == {}
+
+
+def test_a_window_on_another_workspace_told_from_a_minimized_one_by_its_x_properties():
+    """Muffin and Xfwm4 name the current desktop on the root: the window's desktop decides. GNOME's XWayland names
+    none: a window on another workspace is iconic without _NET_WM_STATE_HIDDEN, a minimized one iconic with it,
+    and a window manager that does not list that atom as supported is never taken to hide windows that way."""
+    HIDDEN, FOCUSED, OTHER = 301, 302, 303
+    sup = [OTHER, HIDDEN]
+    ow = util.other_workspace
+    assert ow(mine=[1], now=[0]) and not ow(mine=[0], now=[0]) and not ow(mine=[0xFFFFFFFF], now=[2])
+    assert not ow(mine=None, now=[0])
+    # rule 1 wins where the current desktop is known, whatever the states say
+    assert not ow(mine=[0], now=[0], wm_state=[3, 0], net_state=[FOCUSED], supported=sup, hidden=HIDDEN)
+    assert ow(mine=[1], now=[0], wm_state=[3, 0], net_state=[HIDDEN], supported=sup, hidden=HIDDEN)
+    # no current desktop on the root (GNOME on Wayland, XWayland)
+    assert ow(mine=[1], wm_state=[3, 0], net_state=[FOCUSED], supported=sup, hidden=HIDDEN)        # on another one
+    assert not ow(mine=[0], wm_state=[3, 0], net_state=[HIDDEN], supported=sup, hidden=HIDDEN)     # minimized
+    assert not ow(mine=[0], wm_state=[1, 0], net_state=None, supported=sup, hidden=HIDDEN)         # shown
+    assert not ow(mine=[1], wm_state=[3, 0], net_state=None, supported=[OTHER], hidden=HIDDEN)     # not supported
+    assert not ow(mine=[1], wm_state=[3, 0], net_state=None, supported=sup, hidden=None)           # atom unknown
+    assert not ow()
 
 
 def test_a_window_on_another_workspace_is_hidden_and_covers_nothing(windows):
