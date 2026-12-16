@@ -70,6 +70,51 @@ def test_a_grid_of_pictures_keeps_their_shape_and_is_centred():
     assert big[0] == (0, 0, 1280, 720) and big[1] == (1280, 0, 640, 360)
 
 
+@pytest.mark.parametrize("area", [(0, 0, 3440, 1440), (0, 25, 2048, 1042), (0, 0, 1920, 1080), (-1917, 7, 1913, 1031),
+                                  (1920, 0, 2560, 1400)])
+@pytest.mark.parametrize("cols,rows,span,gap", [(3, 2, (1, 1), 0), (3, 3, (2, 2), 8), (4, 3, (2, 2), 5),
+                                                (2, 2, (1, 1), 13), (4, 4, (3, 2), 0), (5, 2, (1, 1), 7)])
+def test_a_grid_s_windows_of_one_shape_have_one_size_and_line_up(area, cols, rows, span, gap):
+    """Without `--fill`: one cell size in whole pixels for the grid, so that windows of the cells' shape are one
+    size, lefts are equal in a column and tops in a row, neighbours are `gap` apart, a span's block ends where
+    its cells end, and nothing leaves the area; a picture of another shape is fitted and centred in its cell."""
+    n = cols * rows - span[0] * span[1] + 1
+    blocks = util.grid_cells(cols, rows, n, span=span)
+    ratios = [16 / 9] * n
+    ratios[-1] = 4 / 3                                       # (one camera of another shape, in the last cell)
+    rects = util.grid_rects(area, cols, rows, blocks, ratios, gap=gap)
+    ax, ay, aw, ah = area
+    for x, y, w, h in rects:
+        assert ax <= x and ay <= y and x + w <= ax + aw and y + h <= ay + ah
+    singles = {b[0]: r for b, r, q in zip(blocks, rects, ratios) if len(b) == 1 and q == 16 / 9}
+    assert len({(r[2], r[3]) for r in singles.values()}) == 1                 # one size
+    cw, ch = next(iter(singles.values()))[2:]
+    lefts, tops = {}, {}
+    for k, (x, y, w, h) in singles.items():
+        lefts.setdefault((k - 1) % cols, set()).add(x)
+        tops.setdefault((k - 1) // cols, set()).add(y)
+    assert all(len(v) == 1 for v in lefts.values()) and all(len(v) == 1 for v in tops.values())
+    for k, (x, y, w, h) in singles.items():                  # the neighbour to the right and below: gap apart
+        if k % cols and k + 1 in singles:
+            assert singles[k + 1][0] - (x + w) == gap
+        if k + cols in singles:
+            assert singles[k + cols][1] - (y + h) == gap
+    big = rects[0]                                           # the span's block: its cells' edges
+    c0, r0 = (blocks[0][0] - 1) % cols, (blocks[0][0] - 1) // cols
+    x0, y0 = min(v for c, s_ in lefts.items() for v in s_), min(v for r, s_ in tops.items() for v in s_)
+    block = (x0 + c0 * (cw + gap), y0 + r0 * (ch + gap), span[0] * cw + (span[0] - 1) * gap,
+             span[1] * ch + (span[1] - 1) * gap)
+    if span[0] == span[1]:                                   # (a block of the cells' shape: the whole block)
+        assert big == block
+    else:                                                    # (another shape: fitted in it, centred)
+        assert block[0] <= big[0] and block[1] <= big[1] and big[0] + big[2] <= block[0] + block[2] and \
+            big[1] + big[3] <= block[1] + block[3] and (big[2] == block[2] or big[3] == block[3])
+    odd, cell = rects[-1], blocks[-1][0]                     # the 4:3 one: inside its cell, centred, its shape
+    cx, cy = x0 + (cell - 1) % cols * (cw + gap), y0 + (cell - 1) // cols * (ch + gap)
+    assert cx <= odd[0] and cy <= odd[1] and odd[0] + odd[2] <= cx + cw and odd[1] + odd[3] <= cy + ch
+    assert abs(odd[2] / odd[3] - 4 / 3) < 0.01 and (odd[2] == cw or odd[3] == ch)
+
+
 def test_the_grid_chosen_for_a_number_of_cameras_gives_the_largest_pictures():
     hd = 16 / 9
     assert util.choose_grid((0, 0, 1920, 1080), 1, hd) == (1, 1)

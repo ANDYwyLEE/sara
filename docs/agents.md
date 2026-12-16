@@ -820,10 +820,10 @@ The kitchen large and three beside and under it on the right monitor, 8 pixels a
 
 ```
 $ sara place kitchen hall garden garage --screen 2 --grid 3x3 --span 2x2 --gap 8 --dry
-kitchen  screen 2  cells 1,2,4,5 of 3x3  1976,10,1629,916  (dry: not moved)
-hall     screen 2  cell 3 of 3x3  3613,8,811,456  (dry: not moved)
-garden   screen 2  cell 6 of 3x3  3613,472,811,456  (dry: not moved)
-garage   screen 2  cell 7 of 3x3  1976,936,811,456  (dry: not moved)
+kitchen  screen 2  cells 1,2,4,5 of 3x3  1977,8,1628,920  (dry: not moved)
+hall     screen 2  cell 3 of 3x3  3613,8,810,456  (dry: not moved)
+garden   screen 2  cell 6 of 3x3  3613,472,810,456  (dry: not moved)
+garage   screen 2  cell 7 of 3x3  1977,936,810,456  (dry: not moved)
 ```
 
 The lower right part of the garage's picture, its window in front.

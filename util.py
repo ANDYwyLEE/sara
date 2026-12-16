@@ -1019,9 +1019,10 @@ def choose_grid(area, n, ratio, fill=False, gap=0, span=(1, 1)):
 def grid_rects(area, cols, rows, cells, ratios, fill=False, gap=0, ratio=None):
     """The window of each camera on a grid of cols x rows over area = (x, y, w, h): cells as grid_cells gives them,
     ratios the shape (width / height) of what each shows -> [(x, y, w, h)].  With `fill` each takes its whole cell
-    (block); else the cells have the shape `ratio` (default: the one most of them have), the block of cells is
-    centred on the area, and each window is as large as its picture fits its cell, centred in it.  `gap` pixels
-    stay free between neighbours and to the area's edges."""
+    (block); else the cells have the shape `ratio` (default: the one most of them have) and one size in whole
+    pixels, the block of cells is centred on the area, and each window takes its block where its shape is the
+    block's within 1 %, else is as large as its picture fits its block, centred in it.  `gap` pixels stay free
+    between neighbours and to the area's edges."""
     ax, ay, aw, ah = area
     if ratio is None:
         counts = {}
@@ -1030,6 +1031,9 @@ def grid_rects(area, cols, rows, cells, ratios, fill=False, gap=0, ratio=None):
         best = max(counts.values())
         ratio = next(r for r in ratios if counts[round(r, 2)] == best)
     cw, ch, ox, oy = _cell_size(aw, ah, cols, rows, ratio, fill, gap)
+    if not fill:            # one whole-pixel cell for the grid, the block of cells centred with what is left over:
+        cw, ch = max(1, int(cw)), max(1, int(ch))       # windows of one shape one size, edges in line
+        ox, oy = (aw - cols * cw - (cols - 1) * gap) // 2, (ah - rows * ch - (rows - 1) * gap) // 2
     out = []
     for block, r in zip(cells, ratios):
         rs = [(k - 1) // cols for k in block]
@@ -1041,6 +1045,9 @@ def grid_rects(area, cols, rows, cells, ratios, fill=False, gap=0, ratio=None):
         bw, bh = max(1, right - left), max(1, bottom - top)
         if fill:
             out.append((left, top, bw, bh))
+            continue
+        if abs(r - bw / bh) < 0.01 * bw / bh:          # (its block's shape within 1 %: the whole block, on the
+            out.append((left, top, bw, bh))             # grid's lines)
             continue
         if bw / bh > r:
             w, h = max(1, round(bh * r)), bh
