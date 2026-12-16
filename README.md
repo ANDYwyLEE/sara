@@ -110,7 +110,7 @@ For an app on another machine, `sara serve` listens on 127.0.0.1 unless `--bind`
 - **Real FFmpeg option pass-through.** `--ffmpeg "-rtsp_transport udp -i -b:v 4M -vf transpose=1 -r 10"` is routed by FFmpeg's own option tables: every option goes to the demuxer, decoder, encoder or muxer that defines it, `-i` splits input from output options as on an `ffmpeg` command line, and options that only the `ffmpeg` program has are reported with what to use instead.
 - **Camera discovery.** `onvif://`, `hik://`, `dahua://`, `xmeye://`, `reolink://` and `axis://` ask the device for its RTSP port and stream URL, `tapo://` and `unv://` know the maker's path, and `/CHANNEL/STREAM` picks a recorder channel (`hik://admin:pw@nvr/3/sub`); results are cached without the password.
 - **Your secrets stay yours.** `cameras.ini` is git-ignored and read by each camera process itself, so a password or stream key never appears on a command line (`ps`), in a log (masked) or in a file others can read: recordings, snapshots, logs, layouts and settings are created private. A pre-commit guard refuses to commit credentials.
-- **Small and transparent.** Under 10k lines of Python in 28 files; no ffmpeg binary, no GStreamer, no database, no daemon. The PyPI `av` wheel already bundles FFmpeg with NVENC/NVDEC, Quick Sync and AMF.
+- **Few moving parts.** Plain Python; no ffmpeg binary, no GStreamer, no database, no daemon. The PyPI `av` wheel already bundles FFmpeg with NVENC/NVDEC, Quick Sync and AMF.
 
 ## Feature overview
 
@@ -172,15 +172,17 @@ One `sara.py` process is one camera. The decoder thread hands frames to the GUI 
 
 ## Built with Claude
 
-Sara's design and its original code are Andy (Wonyoung) Lee's: it began in June 2023 as an OpenCV + PySide2 viewer (the first `sara.py` is dated 2023-07-10), moved to PySide6 in 2024, and the PyAV-based sources of 2026-01-30 are what this repository started from. Since 2026-10-11 the work on this repository has been done together with Claude, Anthropic's AI model (Claude Opus 5.5, then Claude Fable 5.1), in Claude Code sessions on the author's machine: as of 2026-10-14, 93 of the 97 commits carry a `Co-Authored-By: Claude` line. The author set the goals and made the design decisions; Claude read the code, proposed, measured and implemented; everything went through the test suite, CI on three platforms and, where it mattered, the author's own camera wall.
+Sara's design and its original code are Andy (Wonyoung) Lee's: it began in June 2023, as Nova, an OpenCV + PySide2 viewer (the first `nova.py` is dated 2023-07-10), moved to PySide6 in 2024, and the PyAV-based sources of 2026-01-30 are what this repository started from. Since 2026-10-11 the work has been done together with Claude, Anthropic's AI model (Claude Fable 5.1 and 5.2, Claude Opus 5.5), in Claude Code sessions on the author's machines, and nearly every commit carries a `Co-Authored-By: Claude` line. The author sets the goals and makes the design decisions; Claude reads the code, proposes, measures and implements; every change goes through the test suite, CI on three platforms and, where it matters, the author's own camera wall.
 
-What Claude did in that time:
+What Claude did, in broad strokes:
 
-- Three full reviews of the code and the fixes that followed: crashes and silent stops, secrets kept out of command lines, logs and files, the launcher's control channel, the recorder's recovery and retries.
-- `--ffmpeg` option routing rebuilt from FFmpeg's own option tables; the brand URL shortcuts checked against the makers' documentation and real devices; FFmpeg's log levels matched to Sara's; a pass over every input Sara parses.
-- The test suite, `sara doctor`, the issue templates, the manual in `docs/`, the changelog, and the measurements quoted in this README.
+- **Reviews and hardening.** Full reviews of the code and the fixes that followed: crashes and silent stops, secrets kept out of command lines, logs and files, the recorder's recovery, and the timestamps of real cameras whose clocks do not fit (recordings too long, sound seconds apart from the picture).
+- **Hardware and platforms.** Decoding and encoding on NVIDIA, Intel Quick Sync, AMD, Apple's VideoToolbox and the Raspberry Pi's own blocks, recording without an encoder (`-e copy`), and Sara run for real on Windows PCs, Macs from macOS 10.15 to an Apple M6, Linux desktops on X11 and Wayland, Raspberry Pis and an Atom PC of 2010.
+- **Cameras.** `sara find` for the cameras of the network, brand URL shortcuts checked against real devices, `--ffmpeg` routing built from FFmpeg's own option tables, motion and sound events with per-camera areas, `sara doctor`.
+- **The interface for AI agents.** `sara events`, `look`, `clip`, `stream`, `note`, `keep`, `screens` and `place`, `sara serve` and `sara mcp`, and `sara api`, a manual written for agents and tried on small models.
+- **Tests and documents.** The test suite and CI, the manual in `docs/`, the changelog with every round on real machines, and the measurements quoted in this README.
 
-What Claude could not verify is said so in the documentation: Windows was run on two real machines (an AMD PC, with and without an NVIDIA card in it, and an Intel laptop with Quick Sync) and macOS on two (an Intel iMac and a MacBook Pro with an Apple M6; the changelog has the rounds), other GPUs there only as far as CI's tests reach, and camera brands other than the ones on the author's network.
+What Claude could not verify is said so in the documentation: the changelog names the machines each change ran on; other GPUs are covered only as far as CI's tests reach, and camera brands other than the ones on the author's network only as far as their makers' documentation.
 
 ## License
 
