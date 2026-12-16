@@ -202,7 +202,8 @@ def test_env_numbers_fall_back(monkeypatch, capsys):
 def test_control_requests_are_checked():
     from types import SimpleNamespace
     import control
-    fake = SimpleNamespace(status=lambda: {"pid": 1}, quit_fn=lambda: None, place=lambda g, z: {"ok": True, "g": g, "z": z})
+    fake = SimpleNamespace(status=lambda: {"pid": 1}, quit_fn=lambda: None,
+                           place=lambda g, z, f, s, front: {"ok": True, "g": g, "z": z})
     handle = control.ControlServer.handle
     assert handle(fake, "not a dict") == {"ok": False, "error": "unknown_command", "message": "unknown command None"}
     assert handle(fake, {"cmd": "format"}) == {"ok": False, "error": "unknown_command",

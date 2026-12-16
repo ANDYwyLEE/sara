@@ -86,7 +86,9 @@ def no_display(env):
 
 NO_DISPLAY = ("no display in this session (DISPLAY and WAYLAND_DISPLAY are not set): a camera window cannot open. "
               "`sara record` (sara.py --headless) runs cameras without windows; a window on the machine's own "
-              "screen is started from its desktop session, or with that session's DISPLAY")
+              "screen is started from its desktop session, or with that session's display named: "
+              "`DISPLAY=:0 sara start ID` on X11 (`echo $DISPLAY` in a terminal of the desktop says its name). "
+              "Windows that run are reached from any shell (`sara place`, `sara screens`).")
 
 
 def is_msys():
@@ -911,6 +913,165 @@ def tile_rect(i, n, area, grid=20, ratio=16 / 9):
     y0 = ay + max(0, (ah - (rows * h + (rows - 1) * gap)) // 2)
     r, c = divmod(i - 1, cols)
     return x0 + c * (w + gap), y0 + r * (h + gap), w, h
+
+
+# ---- screens and grids for `sara screens` and `sara place` (no Qt here but in qt_screens) ----------------------
+
+def geom_text(r):
+    """(x, y, w, h) -> "x,y,w,h"."""
+    return ",".join(str(int(v)) for v in r)
+
+
+def number_screens(screens):
+    """Screens as dicts with x, y, width, height -> the same, sorted left to right, then top to bottom (by x, then y),
+    each with its number from 1 in "screen": "the left monitor" is 1.  The one numbering of the window and the
+    launcher."""
+    out = sorted((dict(s) for s in screens), key=lambda s: (s["x"], s["y"]))
+    for n, s in enumerate(out, 1):
+        s["screen"] = n
+    return out
+
+
+def screen_at(rect, screens):
+    """The number of the screen the centre of rect = (x, y, w, h) is on (numbered screens), else None."""
+    if not rect:
+        return None
+    cx, cy = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+    for s in screens:
+        if s["x"] <= cx < s["x"] + s["width"] and s["y"] <= cy < s["y"] + s["height"]:
+            return s["screen"]
+    return None
+
+
+def overlap(a, b):
+    """Do two rectangles (x, y, w, h) cover a common area (not only an edge)?"""
+    return (a and b and min(a[0] + a[2], b[0] + b[2]) > max(a[0], b[0])
+            and min(a[1] + a[3], b[1] + b[3]) > max(a[1], b[1]))
+
+
+def parse_cells(text):
+    """'3x2' (columns x rows) -> (3, 2); None for anything else."""
+    m = re.fullmatch(r"\s*(\d{1,3})\s*[xX×]\s*(\d{1,3})\s*", str(text))
+    if not m:
+        return None
+    c, r = int(m.group(1)), int(m.group(2))
+    return (c, r) if 1 <= c <= 100 and 1 <= r <= 100 else None
+
+
+def grid_cells(cols, rows, n, first=1, span=(1, 1)):
+    """The cells of n cameras on a grid of cols x rows, counted from 1 in reading order: the first camera takes
+    cell `first` (with a block of span = (columns, rows) cells from there), the others the cells after it that are
+    free, in reading order -> [[cells] per camera].  ValueError with the reason where they do not fit."""
+    total = cols * rows
+    if not 1 <= first <= total:
+        raise ValueError(f"the grid {cols}x{rows} has cells 1 to {total}, not {first}")
+    r0, c0 = divmod(first - 1, cols)
+    sc, sr = span
+    if c0 + sc > cols or r0 + sr > rows:
+        raise ValueError(f"a block of {sc}x{sr} from cell {first} leaves the grid {cols}x{rows} (it would reach "
+                         f"column {c0 + sc} and row {r0 + sr})")
+    block = [(r0 + r) * cols + c0 + c + 1 for r in range(sr) for c in range(sc)]
+    free = [k for k in range(first + 1, total + 1) if k not in block]
+    if n - 1 > len(free):
+        raise ValueError(f"{n} cameras and {len(free) + 1} places from cell {first} of the grid {cols}x{rows}"
+                         + (f" (the first takes {len(block)} cells)" if len(block) > 1 else ""))
+    return [block] + [[k] for k in free[:n - 1]]
+
+
+def _cell_size(aw, ah, cols, rows, ratio, fill, gap):
+    """(cell width, cell height, block's left, block's top offsets) on an area aw x ah."""
+    if fill:
+        return (aw - gap * (cols + 1)) / cols, (ah - gap * (rows + 1)) / rows, gap, gap
+    h = max(1.0, min((ah - gap * (rows + 1)) / rows, (aw - gap * (cols + 1)) / cols / ratio))
+    w = h * ratio
+    return w, h, (aw - cols * w - (cols - 1) * gap) / 2, (ah - rows * h - (rows - 1) * gap) / 2
+
+
+def picture_size(aw, ah, cols, rows, ratio, fill=False, gap=0):
+    """How large a picture of this shape is in one cell (its height): what a grid is chosen by."""
+    cw, ch, _, _ = _cell_size(aw, ah, cols, rows, ratio, fill, gap)
+    return min(ch, cw / ratio)
+
+
+def choose_grid(area, n, ratio, fill=False, gap=0, span=(1, 1)):
+    """Columns and rows for n cameras on area (x, y, w, h), the first with a block of `span`: the grid whose
+    pictures are largest (as tile_rect chooses, without its limit of a third of the height), among those the
+    cameras fit -> (cols, rows)."""
+    need = n + span[0] * span[1] - 1
+    found = []
+    for cols in range(1, need + 1):
+        rows = -(-need // cols)
+        for r in (rows, rows + 1):              # (a block can need one row more)
+            try:
+                grid_cells(cols, r, n, 1, span)
+            except ValueError:
+                continue
+            # among grids of pictures as large (to the pixel), the one with fewer cells, then more columns on a wide
+            # area (3x2 rather than 2x3 on a 16:9 monitor) and more rows on a tall one
+            found.append((-round(picture_size(area[2], area[3], cols, r, ratio, fill, gap)), cols * r,
+                          -cols if area[2] >= area[3] else cols, cols, r))
+            break
+    if not found:
+        return span[0], span[1] + n - 1
+    return min(found)[3:]
+
+
+def grid_rects(area, cols, rows, cells, ratios, fill=False, gap=0, ratio=None):
+    """The window of each camera on a grid of cols x rows over area = (x, y, w, h): cells as grid_cells gives them,
+    ratios the shape (width / height) of what each shows -> [(x, y, w, h)].  With `fill` each takes its whole cell
+    (block); else the cells have the shape `ratio` (default: the one most of them have), the block of cells is
+    centred on the area, and each window is as large as its picture fits its cell, centred in it.  `gap` pixels
+    stay free between neighbours and to the area's edges."""
+    ax, ay, aw, ah = area
+    if ratio is None:
+        counts = {}
+        for r in ratios:
+            counts[round(r, 2)] = counts.get(round(r, 2), 0) + 1
+        best = max(counts.values())
+        ratio = next(r for r in ratios if counts[round(r, 2)] == best)
+    cw, ch, ox, oy = _cell_size(aw, ah, cols, rows, ratio, fill, gap)
+    out = []
+    for block, r in zip(cells, ratios):
+        rs = [(k - 1) // cols for k in block]
+        cs = [(k - 1) % cols for k in block]
+        x0, y0 = ax + ox + min(cs) * (cw + gap), ay + oy + min(rs) * (ch + gap)
+        x1 = x0 + (max(cs) - min(cs) + 1) * cw + (max(cs) - min(cs)) * gap
+        y1 = y0 + (max(rs) - min(rs) + 1) * ch + (max(rs) - min(rs)) * gap
+        left, top, right, bottom = round(x0), round(y0), round(x1), round(y1)
+        bw, bh = max(1, right - left), max(1, bottom - top)
+        if fill:
+            out.append((left, top, bw, bh))
+            continue
+        if bw / bh > r:
+            w, h = max(1, round(bh * r)), bh
+        else:
+            w, h = bw, max(1, round(bw / r))
+        out.append((left + (bw - w) // 2, top + (bh - h) // 2, w, h))
+    return out
+
+
+def qt_screens():
+    """The screens as Qt sees them in this process (a QGuiApplication runs), numbered (number_screens): name,
+    primary, the whole screen (x, y, width, height), the usable part (`area`, "x,y,w,h": without panels, the
+    Dock, the menu bar, the task bar) and the scale (device pixels per logical pixel), in Qt's logical pixels."""
+    from PySide6.QtGui import QGuiApplication
+    primary = QGuiApplication.primaryScreen()
+    out = []
+    for s in QGuiApplication.screens():
+        g, a = s.geometry(), s.availableGeometry()
+        out.append({"name": s.name() or s.model() or "", "primary": s is primary, "x": g.x(), "y": g.y(),
+                    "width": g.width(), "height": g.height(), "area": geom_text((a.x(), a.y(), a.width(), a.height())),
+                    "scale": round(float(s.devicePixelRatio()), 3)})
+    return number_screens(out)
+
+
+def print_screens():
+    """`sara screens` with no camera window open: a process of its own opens Qt on the display, prints the
+    screens (qt_screens) as one JSON line and ends."""
+    import json
+    from PySide6.QtGui import QGuiApplication
+    app = QGuiApplication([sys.argv[0]])        # noqa: F841  (the screens are known once it exists)
+    print(json.dumps(qt_screens()), flush=True)
 
 
 def window_title(name):

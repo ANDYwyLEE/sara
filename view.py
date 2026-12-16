@@ -551,20 +551,57 @@ class Sara(QOpenGLWindow):
         self.set_bt()
         self.update()
 
-    def place(self, geometry=None, zoom=None):
-        """Put the window where a layout says, while it runs (`sara layout apply`, via control.py):
-        geometry 'x,y,w,h' and zoom 'rx,ry,rw,rh', each optional. Counts as the user's own move."""
-        self._placed_by_user()
-        if self.is_fullscreen(): self.show_normal()
-        if self._isMaximized(): self.showNormal()
+    def place(self, geometry=None, zoom=None, fullscreen=None, screen=None, front=False):
+        """Put the window where it is asked, while it runs (`sara layout apply`, `sara place`, via control.py):
+        geometry 'x,y,w,h', zoom 'rx,ry,rw,rh', fullscreen 'on' (on the screen whose whole area is `screen`
+        'x,y,w,h', else its own) or 'off', front: raised above other windows; each optional.  A geometry takes
+        the window out of fullscreen or maximized first.  Counts as the user's own move.  -> notes: what was done
+        in place of what was asked, and why."""
+        notes = []
         g = _parse_geom(geometry or "")
-        if g is not None:
-            self._kept_xy = (g.x(), g.y())           # a native Wayland window keeps this x,y on record
-            self._geom(*self._fit_on_screen(g.x(), g.y(), g.width(), g.height()))
+        if geometry and g is None:
+            raise ValueError(f"geometry {str(geometry)[:60]!r} is not x,y,w,h with a positive size")
+        zr = None
         if zoom:
             zr = parse_zoom(zoom)
             if zr is None:
                 raise ValueError(f"zoom {str(zoom)[:60]!r} is not rx,ry,rw,rh inside the picture")
+        target = _parse_geom(screen or "")
+        self._placed_by_user()
+        if (g is not None or fullscreen) and (self.windowState() & Qt.WindowMinimized or
+                                              self.visibility() == QWindow.Visibility.Minimized):
+            notes.append("it was minimized: it is shown again")
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+            self.show()
+        if g is not None or fullscreen == "off":
+            if g is not None and self.is_fullscreen():
+                notes.append("it was fullscreen: it left fullscreen for the move")
+            elif g is not None and self._isMaximized():
+                notes.append("it was maximized: it left that for the move")
+            if self.is_fullscreen(): self.show_normal()
+            if self._isMaximized(): self.showNormal()
+        if g is not None:
+            self._kept_xy = (g.x(), g.y())           # a native Wayland window keeps this x,y on record
+            fit = self._fit_on_screen(g.x(), g.y(), g.width(), g.height())
+            if fit != (g.x(), g.y(), g.width(), g.height()):
+                notes.append(f"{_geom_str(g)} is on no screen: put at {','.join(map(str, fit))} on the nearest one")
+            self._geom(*fit)
+            if self._native_wayland and not self.wm:
+                notes.append("a native Wayland window cannot set its own position (the compositor places it): its "
+                             "size was set, its place is the compositor's")
+        if fullscreen == "on":
+            if target is not None and not target.contains(self._normal_geometry().center()):
+                if self.is_fullscreen(): self.show_normal()
+                n = self._normal_geometry()          # onto that screen first: fullscreen is on the screen it is on
+                w, h = min(n.width(), target.width()), min(n.height(), target.height())
+                self._geom(target.x() + (target.width() - w) // 2, target.y() + (target.height() - h) // 2, w, h)
+                for s in QGuiApplication.screens():
+                    if s.geometry() == target:
+                        self.setScreen(s)
+                QTimer.singleShot(150, self.fullscreen)     # once the window manager has moved it
+            else:
+                self.fullscreen()
+        if zr is not None:
             rx, ry, rw, rh = zr
             self.z_ratio = zr
             if self.vid_sz is not None:              # else set_vid_sz applies it with the first frame
@@ -572,8 +609,39 @@ class Sara(QOpenGLWindow):
                 self.zoomer.reset()
                 if self.z_ratio != (0.0, 0.0, 1.0, 1.0):
                     self.zoomer.set_rect(QRect(round(rx * w), round(ry * h), round(rw * w), round(rh * h)))
+        if front:
+            if self._native_wayland and not self.wm:
+                notes.append("a native Wayland window cannot raise itself: the compositor decides what is in front")
+            else:
+                self.raise_()
         self.set_bt()
         self.update()
+        return notes
+
+    def window_state(self):
+        """Where the window is, for `sara place` (control.py's `window`): `geometry` the place on record
+        ("x,y,w,h": its normal geometry also while it is fullscreen, maximized or minimized, where it returns
+        to), `shown` the rectangle it covers now (null while minimized or hidden), `zoom` the region it shows,
+        `state` normal, fullscreen, maximized or minimized, `video` the picture's width and height (null before
+        the first picture)."""
+        state = ("minimized" if self._hidden() or self.windowState() & Qt.WindowMinimized else
+                 "fullscreen" if self.is_fullscreen() else "maximized" if self._isMaximized() else "normal")
+        g = self.geometry()
+        if self.wm and self._is_normal_state():
+            r = self.wm.rect() if hasattr(self.wm, "rect") else None
+            if r:
+                g = QRect(*r)
+        vw, vh = self._vid_wh()
+        from api import region_text
+        return {"geometry": self._state_strings()[0],
+                "shown": None if state == "minimized" else _geom_str(g),
+                "zoom": region_text(self._zoom_ratio()), "state": state,
+                "video": [vw, vh] if vw > 0 and vh > 0 else None}
+
+    def screens(self):
+        """The screens as this window's process sees them (util.qt_screens): `sara screens`."""
+        from util import qt_screens
+        return qt_screens()
 
     def toggle_streamer(self):
         self.core.toggle_streamer()

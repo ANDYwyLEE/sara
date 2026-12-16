@@ -7,7 +7,11 @@ The launcher passes the address (--control): a Unix socket in the user's private
 a named pipe, both accessible to this user only. One JSON line in, one JSON line out:
   {"cmd": "status"}  -> {"ok": true, "pid": ..., "video": "1920x1080", "record": "on", ...}
   {"cmd": "stop"}    -> {"ok": true}, then the camera quits as on Ctrl-C (state and recordings saved)
-  {"cmd": "place", "geometry": "x,y,w,h", "zoom": "rx,ry,rw,rh"} -> moves the window
+  {"cmd": "place", "geometry": "x,y,w,h", "zoom": "rx,ry,rw,rh", "fullscreen": "on" | "off", "screen": "x,y,w,h",
+   "front": true}    -> moves the window (`sara layout apply`, `sara place`), each part optional; the reply's
+                        `notes` say what was done in place of what was asked
+  {"cmd": "window"}  -> where the window is: {"ok": true, "geometry", "shown", "zoom", "state", "video"} (view.py)
+  {"cmd": "screens"} -> the monitors as the window sees them: {"ok": true, "screens": [...]} (util.qt_screens)
   {"cmd": "look", "path": FILE, "at": T | "from": T, "to": T, "tiles": N, "zoom": ..., "width": W}
                      -> a still (or a sheet of stills) of the camera's last pictures written to FILE (recent.py);
                         the reply says what it shows.  Made on a thread of its own: the window goes on meanwhile
@@ -227,7 +231,14 @@ class ControlServer(QObject):
             QTimer.singleShot(STOP_TELL_MS if sb is not None and sb.busy else 0, self.quit_fn)
             return {"ok": True}
         if cmd == "place":
-            return self.place(req.get("geometry"), req.get("zoom"))
+            return self.place(req.get("geometry"), req.get("zoom"), req.get("fullscreen"), req.get("screen"),
+                              bool(req.get("front")))
+        if cmd in ("window", "screens"):
+            if self.view is None or not hasattr(self.view, "window_state"):
+                return self._no_window()
+            if cmd == "window":
+                return {"ok": True, **self.view.window_state()}
+            return {"ok": True, "screens": self.view.screens()}
         # look, clip, events, samples: replies in api.py's words, an error with one of its codes
         if cmd in ("look", "clip"):
             recent = _recent(self.core)
@@ -376,10 +387,20 @@ class ControlServer(QObject):
                 out.append(what + note)
         return out
 
-    def place(self, geometry, zoom):
+    def _no_window(self):
+        why = "it is on standby" if _standby(self.core) is not None else "it runs headless, as `sara record` starts it"
+        return {"ok": False, "error": "no_window", "message": f"{self.camera_id} has no window: {why}"}
+
+    def place(self, geometry, zoom, fullscreen=None, screen=None, front=False):
         if self.view is None:
-            return {"ok": False, "error": "headless: no window to place"}
+            return self._no_window()
         if not hasattr(self.view, "place"):
-            return {"ok": False, "error": "this window cannot be placed"}
-        self.view.place(geometry, zoom)
-        return {"ok": True}
+            return {"ok": False, "error": "failed", "message": "this window cannot be placed"}
+        try:
+            notes = self.view.place(geometry, zoom, fullscreen=fullscreen, screen=screen, front=front)
+        except ValueError as e:
+            return {"ok": False, "error": "bad_parameter", "message": str(e)}
+        except Exception as e:
+            logging.warning(f"[Control] the window could not be placed: {type(e).__name__}: {e}")
+            return {"ok": False, "error": "failed", "message": f"the window could not be placed: {type(e).__name__}: {e}"}
+        return {"ok": True, "notes": list(notes or [])}

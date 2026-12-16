@@ -38,7 +38,15 @@ class Core:
 class View:
     placed = None
     curr_txt = "Unreachable:\n10.0.0.9:554"
-    def place(self, geometry, zoom): View.placed = (geometry, zoom)
+    def place(self, geometry, zoom, fullscreen=None, screen=None, front=False):
+        View.placed = (geometry, zoom, fullscreen, screen, front)
+        return ["it was fullscreen: it left fullscreen for the move"] if fullscreen == "off" else []
+    def window_state(self):
+        return {"geometry": "10,20,640,360", "shown": "10,20,640,360", "zoom": "0,0,1,1", "state": "normal",
+                "video": [1920, 1080]}
+    def screens(self):
+        return [{"screen": 1, "name": "DP-1", "primary": True, "x": 0, "y": 0, "width": 1920, "height": 1080,
+                 "area": "0,0,1920,1040", "scale": 1.0}]
     def geometry(self):
         from PySide6.QtCore import QRect
         return QRect(10, 20, 640, 360)
@@ -80,8 +88,9 @@ def test_status_place_stop_and_errors(app, address):
     srv = ControlServer(address, "cam1", Core(), view, lambda: quits.append(1))
     assert srv.listen()
     try:
-        status, place, bad, stop = ask_all(app, srv, [
+        status, place, full, window, screens, bad, stop = ask_all(app, srv, [
             {"cmd": "status"}, {"cmd": "place", "geometry": "10,20,640,360", "zoom": "0,0,1,1"},
+            {"cmd": "place", "fullscreen": "off", "front": True}, {"cmd": "window"}, {"cmd": "screens"},
             {"cmd": "dance"}, {"cmd": "stop"}])
     finally:
         srv.close()
@@ -89,7 +98,10 @@ def test_status_place_stop_and_errors(app, address):
     assert status["camera"] == "cam1" and status["video"] == "1920x1080" and status["geometry"] == "10,20,640,360"
     assert (status["record"], status["stream"], status["audio"]) == ("on", "waiting", "off")
     assert status["status"].startswith("Unreachable")          # no frame yet: the overlay text counts
-    assert place == {"ok": True} and View.placed == ("10,20,640,360", "0,0,1,1")
+    assert place == {"ok": True, "notes": []}
+    assert full == {"ok": True, "notes": ["it was fullscreen: it left fullscreen for the move"]}
+    assert View.placed == (None, None, "off", None, True)
+    assert window == {"ok": True, **View().window_state()} and screens["screens"][0]["area"] == "0,0,1920,1040"
     assert bad["ok"] is False and bad["error"] == "unknown_command" and "dance" in bad["message"]
     assert stop == {"ok": True}
     app.processEvents(); time.sleep(0.05); app.processEvents()
