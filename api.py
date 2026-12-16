@@ -709,8 +709,9 @@ COMMANDS = {
             "notes": [
                 "**`--together`** asks each camera for its still exactly as `sara look ID` would (the same moment for "
                 "all: `--at`, default now; from memory, the recordings, or a connection for a still of now of a named "
-                "camera that does not run), as wide as its cell, and puts the stills in one JPEG, row by row: up to "
-                "three in a row, more as near a square as they come. A cell is `--width` / columns wide, never wider "
+                "camera that does not run), as wide as its cell, and puts the stills in one JPEG, row by row: three "
+                "or fewer in one row, more in a grid as near a square as it comes (eleven: four in a row, `columns`). "
+                "A cell is `--width` / columns wide, never wider "
                 "than the widest still, and has the shape most of the stills have; a still of another shape is fitted "
                 "in and centred, black beside it, and a narrower one is not enlarged. The id is written in capitals "
                 "in the cell's lower left corner, left out where it does not fit; `cameras` and `stills` give the "
