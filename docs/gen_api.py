@@ -31,7 +31,7 @@ def run_examples():
         world = api_world.World(d)
         windows = api_world.World(d2, windows=True)     # (screens and place: cameras with windows on two monitors)
         for cmd in api.ORDER:
-            for args, _ in api.COMMANDS[cmd]["examples"]:
+            for args, _ in api.examples(cmd):
                 got = (world if cmd in api.HTTP_COMMANDS else windows).run(f"{cmd} {args}")
                 got.pop("file", None)               # (where sara stream's video went: a scratch folder)
                 out[f"{cmd} {args}".strip()] = got

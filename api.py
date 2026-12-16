@@ -51,8 +51,11 @@ class Values(dict):
 class P:
     """A parameter: the same name on the command line (--name) and in a query (name=)."""
     def __init__(self, name, type, meaning, default=None, low=None, high=None, choices=None, cli=None,
-                 http=True, required=False, many=False, suffixes=None, mcp=True, word=None):
+                 http=True, required=False, many=False, suffixes=None, mcp=True, word=None, local=False):
         self.name, self.type, self.meaning, self.default = name, type, meaning, default
+        # True: of the command line alone, and left out of all the doors serve (their manual, table, OpenAPI
+        # document and tools), which stay as they were before it came (`look --together`)
+        self.local = local
         self.word = word    # the value's word in the synopsis (`--gap PX`) where the type's own does not fit
         self.low, self.high, self.choices, self.required, self.many = low, high, choices, required, many
         self.cli = cli or (None if type == "camera" else f"--{name}")
@@ -91,6 +94,8 @@ class P:
             d["many"] = self.many
         if self.mcp is not True:
             d["mcp"] = self.mcp
+        if self.local:
+            d["local"] = True
         return d
 
 
@@ -607,10 +612,15 @@ COMMANDS = {
             P("o", "path", "Write the JPEG to this file (one camera).", cli="-o", http=False, suffixes=[".jpg", ".jpeg"],
               mcp=False),
             P("dir", "path", "Write the JPEGs into this folder.", http=False, mcp=False),
+            P("together", "flag", "One JPEG of all the cameras asked for (without ids: every running camera), a "
+                                  "still of each side by side with its camera's id in its corner, `--width` wide "
+                                  "in all, and one reply line: one picture to read in place of one per camera.",
+              http=False, mcp=False, local=True),
             JSON,
         ],
-        "rules": [("one_of", "at", "from"), ("needs", "to", "from"), ("needs", "tiles", "from"),
-                  ("order", "from", "to"), ("one_of", "o", "dir"), ("one_camera", "o")],
+        "rules": [("not_with", "together", "from", "to", "tiles", "zoom"), ("one_of", "at", "from"),
+                  ("needs", "to", "from"), ("needs", "tiles", "from"), ("order", "from", "to"), ("one_of", "o", "dir"),
+                  ("one_camera", "o", "together")],
         "reply": "One line per camera.",
         "fields": [
             OK, CAMERA, PATH, URL, SOURCE,
@@ -662,6 +672,58 @@ COMMANDS = {
         "examples": [("gate --json", "A still of now."),
                      ("gate --from -60s --tiles 4 --width 640 --json", "A sheet of the last minute."),
                      ("porch --json", "A camera that does not run: connected to for this still.")],
+        # what `--together` adds, of the command line alone: the doors leave it out (their manual and table stay as
+        # they were); its reply is the one line of TOGETHER_FIELDS
+        "cli": {
+            "when": "together",                 # the option whose replies these are
+            "mark": "cameras",                  # the field that tells such a reply from the command's others
+            "reply": "With `--together` the reply is one line about all the cameras, `camera` null; besides `path`, "
+                     "`ms` and `notes` its fields are:",
+            "fields": [OK, CAMERA,
+                       F("cameras", "list of string", "The ids in the picture, in its order (row by row)."),
+                       PATH,
+                       F("bytes", "integer", "The picture's size.", varies=True),
+                       F("width", "integer", "The picture's width: `--width`, or less where the stills came back "
+                                             "narrower (a cell is never wider than the widest still)."),
+                       F("height", "integer", "The picture's height."),
+                       F("columns", "integer", "Stills in a row."),
+                       F("stills", "list of still", "One per camera in the picture, in its order."),
+                       F("missing", "list of missing", "The cameras asked for that are not in the picture, and why; "
+                                                       "empty when all are there."),
+                       MS, NOTES],
+            "failure": [F("missing", "list of missing", "With `--together`, where no camera gave a still: each "
+                                                        "camera and why.")],
+            "objects": {
+                "still": [F("camera", "string", "Its camera."),
+                          F("t", "number", "The moment of its picture, seconds since 1970 (as for `--at`, the last "
+                                           "picture that had arrived by then)."),
+                          F("time", "string", "That moment as local text."),
+                          F("source", "string", "Where its picture came from: memory, files or camera."),
+                          F("age_seconds", "number", "How old its picture was when its still was made."),
+                          F("source_width", "integer", "Its camera's picture: width."),
+                          F("source_height", "integer", "Its camera's picture: height.")],
+                "missing": [F("camera", "string", "The camera."),
+                            F("error", "string", "Its failure's code (`not_running`, `timeout`, ...)."),
+                            F("message", "string", "Its failure's message.")],
+            },
+            "notes": [
+                "**`--together`** asks each camera for its still exactly as `sara look ID` would (the same moment for "
+                "all: `--at`, default now; from memory, the recordings, or a connection for a still of now of a named "
+                "camera that does not run), as wide as its cell, and puts the stills in one JPEG, row by row: up to "
+                "three in a row, more as near a square as they come. A cell is `--width` / columns wide, never wider "
+                "than the widest still, and has the shape most of the stills have; a still of another shape is fitted "
+                "in and centred, black beside it, and a narrower one is not enlarged. The id is written in capitals "
+                "in the cell's lower left corner, left out where it does not fit; `cameras` and `stills` give the "
+                "order in any case.",
+                "A camera that gives no still is left out of the picture and named in `missing` and in `notes`; when "
+                "none gives one the reply is `no_pictures`, with `missing`. The stills are made in Sara's own folder "
+                "and removed when the picture is made: `-o FILE` and `--dir DIR` get the picture alone (named "
+                "`together-` and the time where no name is given).",
+            ],
+            "examples": [("--together --json", "Every running camera in one JPEG: one picture to read."),
+                         ("gate yard porch --together --at -30s --json",
+                          "Half a minute ago: porch does not run and nothing holds its past, so it is left out.")],
+        },
     },
     "clip": {
         "summary": "Video as MP4: a stretch of memory or of the recordings as it is, or made small to be read.",
@@ -1080,6 +1142,12 @@ COMMANDS = {
     },
 }
 
+# The objects a reply can hold, those of the replies of the command line alone too (`still`, `missing` of
+# `look --together`): OBJECTS alone are the doors' (the OpenAPI document's schemas, the table they serve).
+ALL_OBJECTS = dict(OBJECTS)
+for _c in COMMANDS.values():
+    ALL_OBJECTS.update(_c.get("cli", {}).get("objects", {}))
+
 ORDER = ("cameras", "events", "samples", "look", "clip", "stream", "note", "keep", "screens", "place")
 HTTP_COMMANDS = tuple(c for c in ORDER if COMMANDS[c]["http"])     # the others are of the command line alone
 
@@ -1093,12 +1161,49 @@ def param(cmd, name):
     return None
 
 
+def params(cmd, remote=False):
+    """A command's parameters; `remote`: as the doors' manual and table list them (without the local ones)."""
+    return [p for p in COMMANDS[cmd]["params"] if not (remote and p.local)]
+
+
+def rules(cmd, remote=False):
+    """A command's rules; `remote`: without those of an option the doors leave out."""
+    return [r for r in COMMANDS[cmd]["rules"] if not (remote and param(cmd, r[1]) is not None and param(cmd, r[1]).local)]
+
+
+def cli_part(cmd, remote=False):
+    """What the command line alone adds to a command (its "cli": a reply of its own, notes, examples); {} where
+    nothing, and for the doors."""
+    return {} if remote else COMMANDS[cmd].get("cli", {})
+
+
+def notes(cmd, remote=False):
+    return COMMANDS[cmd]["notes"] + cli_part(cmd, remote).get("notes", [])
+
+
+def examples(cmd, remote=False):
+    """A command's examples, (arguments, why): those of the command line alone too unless `remote`."""
+    return COMMANDS[cmd]["examples"] + cli_part(cmd, remote).get("examples", [])
+
+
+def reply_fields(cmd, reply):
+    """The fields a reply of `cmd` has by the table: a failure's, the command's, or those of its reply of the
+    command line alone (`look --together`), which its own field marks."""
+    extra = cli_part(cmd)
+    if not reply.get("ok"):
+        return ENVELOPE + FAILURE + [f for f in extra.get("failure", []) if f.name in reply]
+    if extra and extra["mark"] in reply:
+        return extra["fields"]
+    return COMMANDS[cmd]["fields"]
+
+
 def flag_text(p):
     return p.cli or p.name
 
 
-def rule_text(cmd, rule):
-    """A rule between options as one sentence (the manual's and the error message's)."""
+def rule_text(cmd, rule, remote=False):
+    """A rule between options as one sentence (the manual's and the error message's; `remote`: as the doors' manual
+    says it, without the options of the command line alone that they leave out)."""
     kind, *names = rule
     f = lambda n: f"`{flag_text(param(cmd, n))}`"      # noqa: E731
     if kind == "one_of":
@@ -1107,8 +1212,9 @@ def rule_text(cmd, rule):
         return f"{f(names[0])} needs {f(names[1])}."
     if kind == "order":
         return f"{f(names[0])} comes before {f(names[1])}."
-    if kind == "one_camera":
-        return f"{f(names[0])} takes one camera id."
+    if kind == "one_camera":                    # (names: the option, and one that lets it take several)
+        but = "" if len(names) < 2 or remote and param(cmd, names[1]).local else f" (any number with {f(names[1])})"
+        return f"{f(names[0])} takes one camera id{but}."
     if kind == "only_as":
         return f"{f(names[0])} is for " + " and ".join(f"`--as {v}`" for v in names[1:]) + "."
     if kind == "needs_any":
@@ -1291,7 +1397,7 @@ def parse(cmd, pairs, now=None, door="cli", params=None):
             b = given.get(names[1])
             broken = a is not None and b is not None and a > b
         elif kind == "one_camera":
-            broken = a is not None and len(ids) != 1
+            broken = a is not None and len(ids) != 1 and not (len(names) > 1 and given.get(names[1]))
         elif kind == "only_as":
             broken = a is not None and given.get("as", param(cmd, "as").default) not in names[1:]
         elif kind == "needs_any":
@@ -1455,11 +1561,11 @@ def _type_ok(value, type_, null, problems, where):
         for i, v in enumerate(value):
             _type_ok(v, type_[8:], False, problems, f"{where}[{i}]")
         return
-    if type_ in OBJECTS:
+    if type_ in ALL_OBJECTS:
         if not isinstance(value, dict):
             problems.append(f"{where} is not an object")
             return
-        problems += check_fields(value, OBJECTS[type_], where, event=type_ == "event")
+        problems += check_fields(value, ALL_OBJECTS[type_], where, event=type_ == "event")
         return
     ok = {"string": lambda v: isinstance(v, str), "boolean": lambda v: isinstance(v, bool),
           "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
@@ -1519,12 +1625,12 @@ def check_reply(cmd, reply, searched=True, http=False):
     if not isinstance(reply, dict):
         return ["the reply is not an object"]
     if reply.get("ok") is False:
-        problems = check_fields(reply, ENVELOPE + FAILURE)
+        problems = check_fields(reply, reply_fields(cmd, reply))
         if reply.get("error") not in COMMANDS[cmd]["errors"] + (list(HTTP_ERRORS) if http else []):
             problems.append(f"error {reply.get('error')!r} is not one of sara {cmd}'s errors")
         return problems
     line = (LAST_LINE if "ended" in reply else FIRST_LINE) if cmd == "stream" else None
-    return check_fields(reply, COMMANDS[cmd]["fields"], searched=searched, http=http, line=line,
+    return check_fields(reply, reply_fields(cmd, reply), searched=searched, http=http, line=line,
                         counted=cmd == "events" and "counts" in reply)
 
 
@@ -1546,16 +1652,17 @@ def table(remote=False):
                  "token": "header Authorization: Bearer TOKEN", "errors_of_every_request": list(HTTP_ERRORS),
                  "at_once": HTTP_AT_ONCE},
         "objects": {k: [f.as_dict() for f in v] for k, v in OBJECTS.items()},
-        "commands": {c: {"summary": COMMANDS[c]["summary"], "cli": synopsis(c),
+        "commands": {c: {"summary": COMMANDS[c]["summary"], "cli": synopsis(c, remote),
                          "http": (f"{COMMANDS[c]['http'][0]} {HTTP_PREFIX}{COMMANDS[c]['http'][1]}"
                                   if COMMANDS[c]["http"] else None),
-                         "params": [p.as_dict() for p in COMMANDS[c]["params"]],
-                         "rules": [rule_text(c, r) for r in COMMANDS[c]["rules"]],
+                         "params": [p.as_dict() for p in params(c, remote)],
+                         "rules": [rule_text(c, r, remote) for r in rules(c, remote)],
                          "reply": COMMANDS[c]["reply"],
                          "fields": [f.as_dict() for f in COMMANDS[c]["fields"]],
-                         "errors": COMMANDS[c]["errors"], "notes": COMMANDS[c]["notes"],
+                         **_cli_table(c, remote),
+                         "errors": COMMANDS[c]["errors"], "notes": notes(c, remote),
                          "examples": [{"cli": f"sara {c} {a}".strip(), "why": why, "output": example_output(c, a)}
-                                      for a, why in COMMANDS[c]["examples"]]}
+                                      for a, why in examples(c, remote)]}
                      for c in commands(remote)},
         "http_examples": [{"request": http_example_key(ex), "token": ex[2] != "no token", "why": ex[1],
                            **({"form": dict(ex[3])} if len(ex) > 3 else {}),
@@ -1563,16 +1670,27 @@ def table(remote=False):
     }
 
 
+def _cli_table(cmd, remote):
+    """The reply of the command line alone in the table (`sara api --json`; the doors' has none)."""
+    extra = cli_part(cmd, remote)
+    if not extra:
+        return {}
+    return {"cli_reply": {"when": flag_text(param(cmd, extra["when"])), "reply": extra["reply"],
+                          "fields": [f.as_dict() for f in extra["fields"]],
+                          "failure": [f.as_dict() for f in extra["failure"]],
+                          "objects": {k: [f.as_dict() for f in v] for k, v in extra["objects"].items()}}}
+
+
 # ---------------------------------------------------------------------- the manual
 
-def synopsis(cmd):
-    """`sara look [ID ...] [--at WHEN] ...`: the command's line."""
-    return " ".join(_synopsis_parts(cmd))
+def synopsis(cmd, remote=False):
+    """`sara look [ID ...] [--at WHEN] ...`: the command's line (`remote`: as the doors' manual has it)."""
+    return " ".join(_synopsis_parts(cmd, remote))
 
 
-def _synopsis_parts(cmd):
+def _synopsis_parts(cmd, remote=False):
     parts = [f"sara {cmd}"]
-    for p in COMMANDS[cmd]["params"]:
+    for p in params(cmd, remote):
         if p.type == "camera":
             parts.append("ID" if p.required else "[ID ...]")
             continue
@@ -1657,8 +1775,8 @@ def shared_fields(remote=False):
     return [f for f, n in seen.values() if n > 1]
 
 
-def _param_rows(cmd):
-    shown = [p for p in COMMANDS[cmd]["params"] if not any(p is q for q in CORE_PARAMS)]
+def _param_rows(cmd, remote=False):
+    shown = [p for p in params(cmd, remote) if not any(p is q for q in CORE_PARAMS)]
     if not shown:
         return []
     rows = ["| option | values | default | meaning |", "|---|---|---|---|"]
@@ -1686,9 +1804,9 @@ def _field_rows(fields, kinds=False):
     return rows
 
 
-def _examples(cmd):
+def _examples(cmd, remote=False):
     out = []
-    for args, why in COMMANDS[cmd]["examples"]:
+    for args, why in examples(cmd, remote):
         o = example_output(cmd, args)
         out += [f"{why}", "", "```", f"$ sara {cmd} {args}".rstrip()]
         if o is not None:
@@ -1709,37 +1827,45 @@ def core_rules(remote=False):
     return " ".join(out)
 
 
-def frame(cmd):
+def frame(cmd, remote=False):
     """The lines a page puts around what the table says: its heading, synopsis and summary's first sentence (the
     core's line of the command), its reply's and errors' lead-ins.  The rest of a page is said there alone."""
     c = COMMANDS[cmd]
     named = [f"`{f.name}`" for f in c["fields"] if any(f is s for s in shared_fields())]
-    return {"heading": f"## sara {cmd}", "synopsis": synopsis(cmd), "short": short(cmd),
+    return {"heading": f"## sara {cmd}", "synopsis": synopsis(cmd, remote), "short": short(cmd),
             "reply": f"**Reply.** {c['reply']}" + (f" Its fields besides the core's ({', '.join(named)}):" if named
                                                    else " Its fields:"),
             "errors": "**Errors:** " + ", ".join(f"`{e}`" for e in c["errors"]) + "."}
 
 
-def command_text(cmd, level=2):
-    """A command's page: `sara api CMD`, `sara CMD --help`, `GET /v1/manual/CMD`."""
+def command_text(cmd, level=2, remote=False):
+    """A command's page: `sara api CMD`, `sara CMD --help`, `GET /v1/manual/CMD` (`remote`: as the doors serve
+    it, without what is of the command line alone and new there)."""
     c = COMMANDS[cmd]
     h = "#" * level
     shared = shared_fields()
-    head = frame(cmd)
+    head = frame(cmd, remote)
     out = [head["heading"].replace("## ", h + " "), "", "```", head["synopsis"], "```", "", c["summary"], ""]
-    out += _param_rows(cmd)
-    rules = [r for r in c["rules"] if r not in CORE_RULES]
-    if rules:
-        out += [" ".join(rule_text(cmd, r) for r in rules), ""]
+    out += _param_rows(cmd, remote)
+    own_rules = [r for r in rules(cmd, remote) if r not in CORE_RULES]
+    if own_rules:
+        out += [" ".join(rule_text(cmd, r, remote) for r in own_rules), ""]
     own = [f for f in c["fields"] if f not in ENVELOPE and not any(f is s for s in shared)]
     out += [head["reply"], ""]
     out += _field_rows(own) + [""]
     if cmd in OBJECT_OF:
         name = OBJECT_OF[cmd]
         out += [f"`{name}`:", ""] + _field_rows(OBJECTS[name], kinds=name == "event") + [""]
+    extra = cli_part(cmd, remote)
+    if extra:                                   # (`look --together`: a reply of its own, its objects)
+        out += [extra["reply"], ""]
+        out += _field_rows([f for f in extra["fields"] if f not in ENVELOPE and not any(f is s for s in shared)])
+        out += [""]
+        for name, fields in extra["objects"].items():
+            out += [f"`{name}`:", ""] + _field_rows(fields) + [""]
     out += [head["errors"], ""]
-    out += [f"- {n}" for n in c["notes"]] + ([""] if c["notes"] else [])
-    out += _examples(cmd)
+    out += [f"- {n}" for n in notes(cmd, remote)] + ([""] if notes(cmd, remote) else [])
+    out += _examples(cmd, remote)
     if cmd in AFTER:
         out += [AFTER[cmd].replace("\n## ", "\n" + h + "# ").replace("## ", h + "# ", 1), ""]
     return "\n".join(out).rstrip("\n") + "\n"
@@ -1749,7 +1875,7 @@ def page(name, remote=False):
     """A page of the manual: a command's, `http` or `mcp` (with `remote`, as a door serves it)."""
     if name in ("http", "mcp"):
         return (http_text() if name == "http" else mcp_text(remote)) + "\n"
-    return command_text(name)
+    return command_text(name, remote=remote)
 
 
 INTRO = """\
@@ -1805,6 +1931,33 @@ Memory reaches back minutes or less (`held`), event files days, and a camera tha
 for a still, where `recorded` reaches back that far. A camera that does not record can show an event only while
 memory holds it: look at a fresh event at once, and ask `events` for the stretch since your last question rather
 than for hours."""
+
+# The command line's way of working has a step more, every camera in one picture (`look --together`, which the
+# doors do not offer), and two more facts on what a picture costs; the doors serve WAY as it was (way(remote)).
+WAY_TOGETHER = """\
+4. `sara look --together --json`: every running camera in one JPEG, each still with its id: one picture to read,
+   not one per camera; then `look ID` at the one that matters."""
+COST = """\
+ask for the width that is enough, and for `--zoom` where a detail matters. An event's `from` and `to` go straight
+into `look` and `clip` as `--from` and `--to`, as numbers (`t`)."""
+COST_CLI = """\
+ask for the width that is enough, and for `--zoom` where a detail matters. A model shrinks a picture larger than
+its limit first (Claude's models: one to four million pixels): beyond it a wider `--width` shows no more, `--zoom`
+does. A still under about 200 pixels wide shows little: fewer stills, or a wider sheet. An event's `from` and
+`to` go straight into `look` and `clip` as `--from` and `--to`, as numbers (`t`)."""
+
+
+def way(remote=False):
+    """The core's way of working: the command line's, or (`remote`) the doors'."""
+    if remote:
+        return WAY
+    assert COST in WAY and "\n4. `sara look ID --from" in WAY, "WAY changed: way() needs its new text"
+    text = WAY.replace(COST, COST_CLI)
+    for n, start in ((6, "`sara clip ID"), (5, "`sara look ID --at"), (4, "`sara look ID --from")):
+        text = text.replace(f"\n{n}. {start}", f"\n{n + 1}. {start}")
+    text = text.replace("\n5. `sara look ID --from", "\n" + WAY_TOGETHER + "\n5. `sara look ID --from")
+    return text
+
 
 ARRANGE = """\
 To arrange windows: `sara screens --json` (the monitors), then
@@ -1930,7 +2083,7 @@ def core(remote=False):
     """The core of the manual: `sara api`; with `remote`, as a door serves it (`GET /v1/manual`, `sara_manual`):
     without the commands of the command line alone, their errors and their step."""
     out = ["# Sara for programs and AI agents", "", INTRO.format(api=API), "", "## Commands", ""]
-    out += [f"- `{synopsis(c)}`: {short(c)}" for c in commands(remote)]
+    out += [f"- `{synopsis(c, remote)}`: {short(c)}" for c in commands(remote)]
     out += ["", COMMANDS_AFTER if remote else COMMANDS_AFTER_CLI, "", "## Words", "", "| word | meaning |", "|---|---|"]
     out += [f"| {t} | {_md(m)} |" for t, m in VOCABULARY]
     rules = core_rules(remote)
@@ -1949,7 +2102,7 @@ def core(remote=False):
     out += ["", "The exit code is 0 when every reply is ok, 2 when the request itself is wrong, else 1." +
             ("" if remote else " A code without an exit code comes over HTTP alone, one without an HTTP status on "
                                "the command line alone."), "",
-            WAY + ("" if remote else "\n\n" + ARRANGE), "", HTTP_CORE.format(prefix=HTTP_PREFIX), "", LIMITS, "", "## Version", "",
+            way(remote) + ("" if remote else "\n\n" + ARRANGE), "", HTTP_CORE.format(prefix=HTTP_PREFIX), "", LIMITS, "", "## Version", "",
             f"`api: {API}`. Fields and options are added without changing it; one that is renamed or removed "
             f"raises it.", ""]
     return "\n".join(out).rstrip("\n") + "\n"
@@ -2092,9 +2245,9 @@ Not tools:
   `{path}`, behind the owner's reverse proxy too, and this version has no option for it."""
 
 
-def _tool_changes(cmd):
+def _tool_changes(cmd, remote=False):
     """What a command's tool leaves out or changes, in words (the page `mcp`)."""
-    out = [f"`{p.name}`" for p in COMMANDS[cmd]["params"] if p.mcp is False and p.name != "json"]
+    out = [f"`{p.name}`" for p in params(cmd, remote) if p.mcp is False and p.name != "json"]
     for p in COMMANDS[cmd]["params"]:
         if isinstance(p.mcp, dict):
             words = {"many": "one id a call", "high": f"{p.mcp.get('high', 0):g} at most",
@@ -2107,7 +2260,7 @@ def _tool_changes(cmd):
 
 def mcp_text(remote=False):
     """The manual's page on `sara mcp` and `sara serve`'s /mcp (`remote`: as a door serves it)."""
-    rows = [f"| `{tool_name(c)}` | `sara {c}` | {_md(_tool_changes(c))} |" for c in MCP_TOOLS]
+    rows = [f"| `{tool_name(c)}` | `sara {c}` | {_md(_tool_changes(c, remote))} |" for c in MCP_TOOLS]
     rows.append(f"| `{MANUAL_TOOL}` | `sara api [PAGE]` | `page`: a page of this manual; without it the core |")
     nots = "\n".join(f"- `sara {c}`. {COMMANDS[c]['mcp']}" for c in commands(remote)
                      if COMMANDS[c]["mcp"] is not True)
@@ -2602,6 +2755,15 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                  '"bytes": 342000000000, "files": 180}, "event_files": null, "recordings_deleted": '
                                  'null, "event_files_deleted": null, "refused": null, "hint": null, "notes": '
                                  '[]}\n'},
+ 'look --together --json': {'exit': 0,
+                            'stdout': '{"ok": true, "camera": null, "cameras": ["gate", "yard"], "path": '
+                                      '"/run/user/1000/sara/look/together-20261212-080000-000.jpg", "bytes": '
+                                      '12308, "width": 1280, "height": 360, "columns": 2, "stills": [{"camera": '
+                                      '"gate", "t": 1797062399.94, "time": "2026-12-12 07:59:59.9", "source": '
+                                      '"memory", "age_seconds": 0.1, "source_width": 640, "source_height": 360}, '
+                                      '{"camera": "yard", "t": 1797062399.94, "time": "2026-12-12 07:59:59.9", '
+                                      '"source": "memory", "age_seconds": 0.1, "source_width": 640, '
+                                      '"source_height": 360}], "missing": [], "ms": 20, "notes": []}\n'},
  'look gate --from -60s --tiles 4 --width 640 --json': {'exit': 0,
                                                         'stdout': '{"ok": true, "camera": "gate", "path": '
                                                                   '"/run/user/1000/sara/look/gate-20261212-080000-000.jpg", '
@@ -2623,6 +2785,24 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                 '"time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, '
                                 '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, '
                                 '"ms": 8, "notes": []}\n'},
+ 'look gate yard porch --together --at -30s --json': {'exit': 0,
+                                                      'stdout': '{"ok": true, "camera": null, "cameras": ["gate", '
+                                                                '"yard"], "path": '
+                                                                '"/run/user/1000/sara/look/together-20261212-080000-000.jpg", '
+                                                                '"bytes": 8701, "width": 852, "height": 240, '
+                                                                '"columns": 2, "stills": [{"camera": "gate", "t": '
+                                                                '1797062369.94, "time": "2026-12-12 07:59:29.9", '
+                                                                '"source": "memory", "age_seconds": 30.1, '
+                                                                '"source_width": 640, "source_height": 360}, '
+                                                                '{"camera": "yard", "t": 1797062369.94, "time": '
+                                                                '"2026-12-12 07:59:29.9", "source": "memory", '
+                                                                '"age_seconds": 30.1, "source_width": 640, '
+                                                                '"source_height": 360}], "missing": [{"camera": '
+                                                                '"porch", "error": "not_running", "message": '
+                                                                '"porch is not running and has no recordings: '
+                                                                'nothing holds its past; a still of now connects '
+                                                                'to it."}], "ms": 16, "notes": ["porch: '
+                                                                'not_running"]}\n'},
  'look porch --json': {'exit': 0,
                        'stdout': '{"ok": true, "camera": "porch", "path": '
                                  '"/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", '

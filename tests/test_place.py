@@ -293,6 +293,8 @@ def test_a_door_serves_the_manual_and_the_table_without_the_command_line_s_own()
     are the others, the table has neither them nor their errors; `sara api` keeps everything."""
     cli, remote = api.core(), api.core(remote=True)
     cut = cli.replace(api.COMMANDS_AFTER_CLI, api.COMMANDS_AFTER).replace("\n\n" + api.ARRANGE, "")
+    # (and `look --together`, of the command line alone too: its option in the synopsis, its step and facts)
+    cut = cut.replace(api.synopsis("look"), api.synopsis("look", remote=True)).replace(api.way(), api.WAY)
     cut = cut.replace(" A code without an exit code comes over HTTP alone, one without an HTTP status on the command "
                       "line alone.", "")
     cut = "".join(line for line in cut.splitlines(keepends=True)
@@ -312,7 +314,7 @@ def test_a_door_serves_the_manual_and_the_table_without_the_command_line_s_own()
     got = mcp.manual_result({"page": "place"})
     assert got["isError"] and got["structuredContent"]["error"] == "not_found"
     assert mcp.manual_result({})["content"][0]["text"] == remote
-    assert mcp.manual_result({"page": "look"})["content"][0]["text"] == api.page("look")
+    assert mcp.manual_result({"page": "look"})["content"][0]["text"] == api.page("look", remote=True)
 
 
 def test_a_launcher_command_asked_as_a_page_is_named_the_launcher_s():

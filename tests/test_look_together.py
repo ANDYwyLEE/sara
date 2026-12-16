@@ -1,12 +1,38 @@
-"""`sara look --together`: a still of each camera in one JPEG, each with its camera's id in its corner
-(recent.together)."""
-import numpy as np
+"""`sara look --together`: a still of each camera in one JPEG, each with its camera's id in its corner, and one reply
+line (recent.together, cams._together).  Of the command line alone: what the doors serve stays as it was."""
+import json
+import os
+import re
 
+import av
+import numpy as np
+import pytest
+
+import api
 import recent
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory):
+    import api_world
+    return api_world.World(tmp_path_factory.mktemp("world"), extra=True)
 
 
 def picture(w, h, colour):
     return np.full((h, w, 3), colour, np.uint8)
+
+
+def look_folder(world):
+    return os.path.join(world.run_dir, "sara", "look")
+
+
+NAME = r"together-\d{8}-\d{6}-\d{3}\.jpg"       # (the world's moment on this computer's clock)
+
+
+def jpeg_size(path):
+    with av.open(path) as c:
+        f = next(c.decode(video=0))
+        return f.width, f.height
 
 
 # ---------------------------------------------------------------- the picture
@@ -73,3 +99,87 @@ def test_the_font_has_every_character_an_id_is_written_with():
         return rgb
     assert (written("cam_1".upper()) == written("CAM_1")).all()
     assert (written("A!B") == written("A B")).all() and not (written("A!B") == written("AXB")).all()
+
+
+# ---------------------------------------------------------------- the command and its reply
+
+def test_one_jpeg_one_reply_line_and_the_stills_removed(world):
+    out = world.run("look gate yard porch --together --json")
+    got = [json.loads(line) for line in out["stdout"].splitlines()]
+    assert out["exit"] == 0 and len(got) == 1
+    r = got[0]
+    assert api.check_reply("look", r) == [] and r["ok"] and r["camera"] is None
+    assert r["cameras"] == ["gate", "yard", "porch"] and [s["camera"] for s in r["stills"]] == r["cameras"]
+    assert r["missing"] == [] and r["columns"] == 3 and (r["width"], r["height"]) == (1278, 240)
+    assert [s["source"] for s in r["stills"]] == ["memory", "memory", "camera"]
+    assert r["notes"] == ["porch is not running: connected for this still"]
+    assert list(r) == [f.name for f in api.COMMANDS["look"]["cli"]["fields"]]     # in the table's order
+    path = r["path"].replace("/run/user/1000/sara", os.path.join(world.run_dir, "sara"))
+    assert re.fullmatch(NAME, os.path.basename(path))
+    assert jpeg_size(path) == (r["width"], r["height"]) and os.path.getsize(path) == r["bytes"]
+    assert os.listdir(look_folder(world)) == [os.path.basename(path)]               # no still of a camera
+
+
+def test_o_takes_the_picture_of_several_cameras_and_dir_gets_the_picture_alone(world, tmp_path):
+    out = world.run(f"look gate yard --together -o {tmp_path / 'all.jpg'} --json")
+    r = json.loads(out["stdout"])
+    assert out["exit"] == 0 and r["path"] == str(tmp_path / "all.jpg") and os.listdir(tmp_path) == ["all.jpg"]
+    assert jpeg_size(r["path"]) == (1280, 360)
+    out = world.run(f"look gate yard --together --dir {tmp_path / 'd'} --width 640 --json")
+    r = json.loads(out["stdout"])
+    assert [re.fullmatch(NAME, n) is not None for n in os.listdir(tmp_path / "d")] == [True] and r["width"] == 640
+    assert all(re.fullmatch(NAME, n) for n in os.listdir(look_folder(world)))      # the stills removed
+    bad = world.run("look gate yard -o x.jpg --json")                              # without --together: as before
+    assert bad["exit"] == 2 and json.loads(bad["stdout"])["message"] == api.rule_text("look", ("one_camera", "o", "together"))
+
+
+def test_a_camera_without_a_still_is_missing_and_none_at_all_is_a_failure(world):
+    out = world.run("look gate porch door --together --at -30s --json")
+    r = json.loads(out["stdout"])
+    assert out["exit"] == 0 and api.check_reply("look", r) == [] and r["cameras"] == ["gate"]
+    assert [(m["camera"], m["error"]) for m in r["missing"]] == [("porch", "not_running"), ("door", "no_pictures")]
+    assert r["notes"][-2:] == ["porch: not_running", "door: no_pictures"] and r["columns"] == 1
+    person = world.run("look gate porch --together --at -30s")["stdout"].splitlines()
+    assert re.fullmatch(r"1 camera  \d\d:\d\d:29\.9  640x360  \d+ kB  /run/user/1000/sara/look/" + NAME, person[0])
+    assert person[1].startswith("! porch: not_running: porch is not running") and len(person) == 2
+    out = world.run("look porch door --together --at -30s --json")
+    r = json.loads(out["stdout"])
+    assert out["exit"] == 1 and api.check_reply("look", r) == [] and r["error"] == "no_pictures"
+    assert r["camera"] is None and [m["camera"] for m in r["missing"]] == ["porch", "door"]
+    assert all(re.fullmatch(NAME, n) for n in os.listdir(look_folder(world)))      # the stills removed
+    assert api.check_reply("look", dict(r, missing=[{"camera": "porch"}])) == ["reply.missing[0].error is missing",
+                                                                                "reply.missing[0].message is missing"]
+
+
+def test_together_does_not_go_with_a_sheet_or_a_region():
+    now = 1_797_000_000.0
+    sentence = api.rule_text("look", ("not_with", "together", "from", "to", "tiles", "zoom"))
+    assert sentence == "`--together` does not go with `--from`, `--to`, `--tiles` or `--zoom`."
+    for words in (["--from", "-1m"], ["--from", "-1m", "--to", "-1s"], ["--tiles", "4"], ["--zoom", "0,0,0.5,0.5"]):
+        values, bad = api.parse_cli("look", ["--together"] + words, now)
+        assert values is None and bad["message"] == sentence and bad["hint"] == "sara api look", words
+    values, bad = api.parse_cli("look", ["a", "b", "--together", "-o", "x.jpg", "--at", "-5s"], now)
+    assert bad is None and values["together"] and values["camera"] == ["a", "b"]
+    assert api.parse_cli("look", ["a", "b"], now)[0]["together"] is False
+
+
+# ---------------------------------------------------------------- the doors stay as they were
+
+def test_the_doors_serve_what_they_served_before_and_refuse_together(world):
+    """`--together` is of the command line alone: no tool, no query parameter, no word of it in the doors' manual,
+    table or OpenAPI document (which are those of before it came: the hashes of main's, checked when it was
+    made), and a request with it is refused as -o is."""
+    served = [api.tools(notes=True), api.openapi(), api.table(remote=True), api.manual(remote=True),
+              api.page("mcp", remote=True)]
+    for doc in served:
+        text = doc if isinstance(doc, str) else json.dumps(doc)
+        assert "--together" not in text and "\"together\"" not in text and "\"still\"" not in text
+    assert "together" not in api.page("look", remote=True) and "together" in api.page("look")
+    assert "(any number" not in api.page("look", remote=True) and "`-o` takes one camera id." in api.page("look", True)
+    assert set(api.openapi()["components"]["schemas"]) == set(api.OBJECTS) | {"failure"}
+    assert "sara look --together" in api.core() and "million pixels" in api.core()
+    assert api.way(remote=True) == api.WAY and api.WAY in api.core(remote=True)
+    with world.serving():
+        got = world.get("/v1/cameras/gate/look?together=1")
+        r = json.loads(got["stdout"])
+        assert got["status"] == 400 and r["message"] == "`--together` is for the command line alone."

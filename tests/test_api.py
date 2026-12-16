@@ -149,7 +149,9 @@ def test_the_rules_between_options_are_kept_and_said_in_the_manual_s_words():
     for cmd, words, rule in (("look", ["--at", "-5s", "--from", "-9s"], ("one_of", "at", "from")),
                              ("look", ["--to", "-5s"], ("needs", "to", "from")),
                              ("look", ["--from", "-1s", "--to", "-9s"], ("order", "from", "to")),
-                             ("look", ["a", "b", "-o", "x.jpg"], ("one_camera", "o")),
+                             ("look", ["a", "b", "-o", "x.jpg"], ("one_camera", "o", "together")),
+                             ("look", ["--together", "--tiles", "4"], ("not_with", "together", "from", "to", "tiles",
+                                                                      "zoom")),
                              ("clip", ["gate", "--from", "-1m", "--width", "320"], ("only_as", "width", "keys", "video")),
                              ("clip", ["gate", "--from", "-1m", "--as", "keys", "--fps", "5"], ("only_as", "fps", "video")),
                              ("events", ["--wait", "5", "--follow"], ("one_of", "wait", "follow")),
@@ -201,7 +203,7 @@ ERROR_CASES = {
     "samples": ["samples nobody", "samples gate --to -1h --from -1m", "samples porch", "samples lane",
                 "samples yard --from 01:00 --to 02:00"],
     "look": ["look", "look nobody", "look --width 1", "look porch --at -30s", "look gate --at 01:00", "look door", "look lane",
-             "look gate --failed"],
+             "look gate --failed", "look porch door --together --at -30s"],
     "clip": ["clip nobody --from -1m", "clip gate", "clip porch --from -1m", "clip gate --from 01:00 --to 01:01",
              "clip door --from -1m", "clip lane --from -1m", "clip gate --from -10s --busy",
              "clip gate --from -10s --failed"],
@@ -226,7 +228,8 @@ SUCCESS_CASES = {
     "events": ["events gate yard", "events gate --from 00:00 --kind motion", "events yard --from 07:00", "events gate yard --from -10h"],
     "samples": ["samples gate --from 02:13:00 --to 02:14:00", "samples yard --from -10s"],
     "look": ["look gate yard", "look gate --at -30s --zoom 0.25,0.25,0.5,0.5", "look gate yard --from -60s --tiles 9",
-             "look porch --zoom 0.25,0.25,0.5,0.5 --width 200"],
+             "look porch --zoom 0.25,0.25,0.5,0.5 --width 200", "look gate yard porch --together",
+             "look gate yard --together --at -30s --width 640"],
     "clip": ["clip gate --from -20s", "clip gate --from -20s --as video --fps 2 --width 320", "clip yard --from -1m --as keys"],
     "stream": ["stream gate > x.mkv", "stream yard --from -30s > x.mkv", "stream gate --from 01:00 > x.mkv"],
     "note": ["note gate --kind fox --by me", "note gate --kind plate --by detector --at -30s --region 0.1,0.2,0.3,0.4 "
@@ -482,14 +485,14 @@ def test_every_example_in_the_manual_is_what_sara_prints(tmp_path):
         w = api_world.World(tmp_path / "a")
         windows = api_world.World(tmp_path / "b", windows=True)     # (screens and place, as gen_api.py runs them)
         for cmd in FIVE:
-            for args, _ in api.COMMANDS[cmd]["examples"]:
+            for args, _ in api.examples(cmd):
                 stored = api.example_output(cmd, args)
                 assert stored is not None, f"no output for `sara {cmd} {args}`: run python docs/gen_api.py --examples"
                 got = (w if cmd in api.HTTP_COMMANDS else windows).run(f"{cmd} {args}")
                 assert got["exit"] == stored["exit"], args
                 said = "stdout" if "stdout" in stored else "stderr"     # (sara stream's lines: standard error)
                 assert _masked(cmd, got[said]) == _masked(cmd, stored[said]), f"sara {cmd} {args}"
-        assert set(api.EXAMPLES) == ({f"{c} {a}".strip() for c in FIVE for a, _ in api.COMMANDS[c]["examples"]}
+        assert set(api.EXAMPLES) == ({f"{c} {a}".strip() for c in FIVE for a, _ in api.examples(c)}
                                      | {api.http_example_key(ex) for ex in api.HTTP_EXAMPLES})
     finally:
         if tz is None:

@@ -292,7 +292,7 @@ def test_each_tool_answers_what_its_command_answers(world, door):
     note = check_result(res[6], "note")[0]
     assert note["ok"] and note["note"]["text"] == "AB-1" and note["note"]["data"] == {"confidence": 0.9}
     assert res[7]["content"][0]["text"] == api.core(remote=True) and not res[7]["isError"]
-    assert res[8]["content"][0]["text"] == api.page("look")
+    assert res[8]["content"][0]["text"] == api.page("look", remote=True)     # (as the doors serve it)
     assert res[9]["isError"] and res[9]["structuredContent"]["error"] == "not_found"
     assert res[9]["structuredContent"]["hint"].startswith("sara_manual")
     bad = check_result(res[10], "look")[0]

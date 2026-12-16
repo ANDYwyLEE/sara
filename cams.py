@@ -1411,7 +1411,7 @@ def runtime_dir():
 def _ordered(cmd, reply):
     """A reply's fields in the order of the table (what is not in it last, where the tests find it)."""
     import api
-    names = [f.name for f in (api.ENVELOPE + api.FAILURE if not reply.get("ok") else api.COMMANDS[cmd]["fields"])]
+    names = [f.name for f in api.reply_fields(cmd, reply)]
     out = {k: reply[k] for k in names if k in reply}
     out.update((k, v) for k, v in reply.items() if k not in out)
     return out
@@ -1883,11 +1883,21 @@ def cmd_look(values, defaults, env, cams, as_json):
         if bad:
             _put("look", bad, as_json)
             return 2
+    together, began = values.get("together"), time.monotonic()
+    if together:
+        # each camera is asked as `sara look ID` asks it, for a still as wide as its cell, written into Sara's own
+        # folder whatever -o and --dir say (they get the picture made of them); recent and PyAV on this path alone
+        import recent
+        whole, values = values, api.Values(values)
+        values.given = whole.given
+        values["width"] = max(16, whole["width"] // recent._columns(len(ids)))
+        parts = look_dir()
     req, name = look_request(values), _name_now()
     http = _over_http()                 # (DOOR is the thread's: asked here, not in ask's threads)
 
     def ask(cid):
-        path = os.path.abspath(values.get("o") or os.path.join(folder, f"{cid}-{name}.jpg"))
+        path = os.path.abspath(os.path.join(parts, f"together-{name}-{cid}.jpg") if together else
+                               values.get("o") or os.path.join(folder, f"{cid}-{name}.jpg"))
         st = states.get(cid)
         rec = recordings_folder(by_id[cid], defaults, st)
         if cid in targets and (st is None or not rec or _covers(values, st.get("held"))):
@@ -1909,11 +1919,80 @@ def cmd_look(values, defaults, env, cams, as_json):
         th.start()
     for th in threads:
         th.join()
+    if together:
+        reply = _together(ids, replies, whole, os.path.abspath(whole.get("o") or
+                                                               os.path.join(folder, f"together-{name}.jpg")), began)
+        _put("look", reply, as_json, lambda r: together_line(r, not asked))
+        return api.exit_code([reply])
     w = max(len(k) for k in ids)
     asked_now = not asked
     for cid in ids:
         _put("look", replies[cid], as_json, lambda r: look_line(cid, w, r, asked_now))
     return api.exit_code(replies.values())
+
+
+def _together(ids, replies, values, path, began):
+    """`sara look --together`: the one reply, and the one JPEG at `path`, made of the stills the cameras gave
+    (replies by id); a camera that gave none is in `missing`.  Their files are removed, also on a failure."""
+    import api
+    import recent
+    stills, missing, notes = [], [], []
+    try:
+        for cid in ids:
+            r = replies[cid]
+            if r.get("ok"):
+                try:
+                    stills.append((cid, r, recent.read_jpeg(r["path"])))
+                except Exception as e:          # (a file that cannot be read: that camera's failure)
+                    r = api.failure("failed", f"its still could not be read: {type(e).__name__}: {e}", cid)
+            if not r.get("ok"):
+                missing.append({"camera": cid, "error": r["error"], "message": r["message"]})
+                continue
+            # a camera's own notes, its id before them (where a note begins with it already, as it is)
+            notes += [n if n.startswith(f"{cid} ") else f"{cid}: {n}" for n in r.get("notes") or []]
+        notes += [f"{m['camera']}: {m['error']}" for m in missing]
+        if not stills:
+            return api.failure("no_pictures", "No camera gave a still: " + ", ".join(
+                f"{m['camera']} {m['error']}" for m in missing) + ".", hint="sara cameras", missing=missing)
+        rgb, cols, _ = recent.together([(rgb, cid) for cid, _, rgb in stills], values["width"])
+        data = recent.jpeg(rgb)
+        try:
+            with open(f"{path}.part", "wb") as f:
+                f.write(data)
+            os.replace(f"{path}.part", path)
+        except OSError as e:
+            with contextlib.suppress(OSError):
+                os.remove(f"{path}.part")
+            return api.failure("bad_parameter", f"cannot write {path}: {e.strerror or e}.", missing=missing)
+    finally:
+        for r in replies.values():
+            if r.get("ok") and r.get("path"):
+                with contextlib.suppress(OSError):
+                    os.remove(r["path"])
+    return {"ok": True, "camera": None, "cameras": [cid for cid, _, _ in stills], "path": path, "bytes": len(data),
+            "width": int(rgb.shape[1]), "height": int(rgb.shape[0]), "columns": cols,
+            "stills": [{"camera": cid, **r["stills"][-1], "source": r.get("source"), "age_seconds": r.get("age_seconds"),
+                        "source_width": r.get("source_width"), "source_height": r.get("source_height")}
+                       for cid, r, _ in stills],
+            "missing": missing, "ms": int((time.monotonic() - began) * 1000), "notes": notes}
+
+
+def together_line(reply, asked_now):
+    """What `sara look --together` prints for a person: one line, then a line for what is to be known."""
+    if not reply.get("ok"):
+        lines = [failure_line(reply)]
+    else:
+        n, pics = len(reply["cameras"]), reply["stills"]
+        when = max(p["time"] for p in pics)[11:]
+        lines = [f"{n} camera{'s' if n != 1 else ''}  {when}  {reply['width']}x{reply['height']}  "
+                 f"{max(1, round(reply['bytes'] / 1024))} kB  {reply['path']}"]
+        if asked_now:
+            lines += [f"! {p['camera']}: its newest picture is {p['age_seconds']:.0f} s old: the camera is not sending"
+                      for p in pics if (p.get("age_seconds") or 0) >= 5]
+        said = {f"{m['camera']}: {m['error']}" for m in reply["missing"]}
+        lines += [f"! {note}" for note in reply["notes"] if note not in said]
+    lines += [f"! {m['camera']}: {m['error']}: {m['message']}" for m in reply.get("missing") or []]
+    return "\n".join(lines)
 
 
 # ------------------------------------------------------------------ sara clip

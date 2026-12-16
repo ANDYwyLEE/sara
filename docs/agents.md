@@ -15,7 +15,7 @@ document, `sara api --json` the table they are made from.
 - `sara cameras [ID ...] [--json]`: What cameras there are: whether each runs, its picture, what its memory and its event files hold.
 - `sara events [ID ...] [--from WHEN] [--to WHEN] [--kind KIND,...] [--wait S] [--limit LIMIT] [--follow] [--count] [--json]`: What happened: motion, sound and the connection, with their times.
 - `sara samples ID [--from WHEN] [--to WHEN] [--json]`: The raw numbers of every second: pictures, their bytes, the sound level.
-- `sara look [ID ...] [--at WHEN] [--from WHEN] [--to WHEN] [--tiles TILES] [--zoom rx,ry,rw,rh] [--width WIDTH] [-o FILE] [--dir DIR] [--json]`: Pictures as JPEG (snapshots): a still of now or of a moment memory or the recordings hold, a sheet of several moments, or a region in the camera's own pixels; a camera that does not run is connected to for a still of now.
+- `sara look [ID ...] [--at WHEN] [--from WHEN] [--to WHEN] [--tiles TILES] [--zoom rx,ry,rw,rh] [--width WIDTH] [-o FILE] [--dir DIR] [--together] [--json]`: Pictures as JPEG (snapshots): a still of now or of a moment memory or the recordings hold, a sheet of several moments, or a region in the camera's own pixels; a camera that does not run is connected to for a still of now.
 - `sara clip ID --from WHEN [--to WHEN] [--as copy|keys|video] [--width WIDTH] [--fps FPS] [--speed SPEED] [-o FILE] [--dir DIR] [--json]`: Video as MP4: a stretch of memory or of the recordings as it is, or made small to be read.
 - `sara stream ID [--from WHEN] [--json]`: The camera's video live, its packets as they came, as a Matroska stream on standard output: for a program with its own decoder that watches every picture.
 - `sara note ID --kind KIND --by BY [--at WHEN] [--from WHEN] [--to WHEN] [--region rx,ry,rw,rh] [--text TEXT] [--data JSON] [--json]`: Writes a finding into a camera's event record: a plate a detector read, what an agent saw.
@@ -100,11 +100,13 @@ The exit code is 0 when every reply is ok, 2 when the request itself is wrong, e
    The latest motion: `sara events ID --kind motion --limit 1 --json` (a `begin` record: it is still going on).
 3. `sara samples ID --from WHEN --to WHEN --json`: the numbers of every second around a moment, where an event
    is doubtful or missing.
-4. `sara look ID --from WHEN --to WHEN --tiles N --width W --json`: a sheet of stills over an event's stretch,
+4. `sara look --together --json`: every running camera in one JPEG, each still with its id: one picture to read,
+   not one per camera; then `look ID` at the one that matters.
+5. `sara look ID --from WHEN --to WHEN --tiles N --width W --json`: a sheet of stills over an event's stretch,
    one JPEG. 50 ms to 2 s.
-5. `sara look ID --at WHEN --zoom rx,ry,rw,rh --json`: one still, a region in the camera's own pixels. 20 to
+6. `sara look ID --at WHEN --zoom rx,ry,rw,rh --json`: one still, a region in the camera's own pixels. 20 to
    600 ms. For a motion event with a `region`: `--at` its `region_at` and `--zoom` its `region` show what moved.
-6. `sara clip ID --from WHEN --to WHEN --as keys --json`: video, made small. 0.2 to 1 s for five minutes;
+7. `sara clip ID --from WHEN --to WHEN --as keys --json`: video, made small. 0.2 to 1 s for five minutes;
    `--as copy` is exact and large, `--as video` full motion and slower.
 
 To be woken by what happens next: `sara events ID --wait S --json` in the background ends with the first new
@@ -112,8 +114,10 @@ record (page `events`, "Being woken").
 
 A JPEG or a video's picture of W x H pixels costs a model about W x H / 784 tokens (1280x720: about 1200;
 640x360: about 300; a sheet is one picture). Read the file a reply's `path` names (over HTTP: GET its `url`);
-ask for the width that is enough, and for `--zoom` where a detail matters. An event's `from` and `to` go straight
-into `look` and `clip` as `--from` and `--to`, as numbers (`t`).
+ask for the width that is enough, and for `--zoom` where a detail matters. A model shrinks a picture larger than
+its limit first (Claude's models: one to four million pixels): beyond it a wider `--width` shows no more, `--zoom`
+does. A still under about 200 pixels wide shows little: fewer stills, or a wider sheet. An event's `from` and
+`to` go straight into `look` and `clip` as `--from` and `--to`, as numbers (`t`).
 
 Memory reaches back minutes or less (`held`), event files days, and a camera that records has its recordings
 (`recorded`): there an event of last night can still be seen, from the files (`source`), as fast as from memory
@@ -380,7 +384,7 @@ time        pictures  key bytes  other bytes  largest    dBFS  cells
 ## sara look
 
 ```
-sara look [ID ...] [--at WHEN] [--from WHEN] [--to WHEN] [--tiles TILES] [--zoom rx,ry,rw,rh] [--width WIDTH] [-o FILE] [--dir DIR] [--json]
+sara look [ID ...] [--at WHEN] [--from WHEN] [--to WHEN] [--tiles TILES] [--zoom rx,ry,rw,rh] [--width WIDTH] [-o FILE] [--dir DIR] [--together] [--json]
 ```
 
 Pictures as JPEG (snapshots): a still of now or of a moment memory or the recordings hold, a sheet of several moments, or a region in the camera's own pixels; a camera that does not run is connected to for a still of now.
@@ -396,8 +400,9 @@ Pictures as JPEG (snapshots): a still of now or of a moment memory or the record
 | `--width` | 16 to 8192 | `1280` | Of the JPEG (of a sheet: the whole sheet); never wider than the camera's pixels it shows: a zoomed region 134 pixels wide gives a still 134 wide, the largest there is, whatever is asked. |
 | `-o` | file |  | Write the JPEG to this file (one camera). (command line alone) |
 | `--dir` | folder |  | Write the JPEGs into this folder. (command line alone) |
+| `--together` |  |  | One JPEG of all the cameras asked for (without ids: every running camera), a still of each side by side with its camera's id in its corner, `--width` wide in all, and one reply line: one picture to read in place of one per camera. (command line alone) |
 
-`--tiles` needs `--from`. `-o` takes one camera id.
+`--together` does not go with `--from`, `--to`, `--tiles` or `--zoom`. `--tiles` needs `--from`. `-o` takes one camera id (any number with `--together`).
 
 **Reply.** One line per camera. Its fields besides the core's (`path`, `url`, `source`, `source_width`, `source_height`, `decoded`, `ms`, `notes`):
 
@@ -411,6 +416,38 @@ Pictures as JPEG (snapshots): a still of now or of a moment memory or the record
 | `region` | string | The part of the camera's picture shown, rx,ry,rw,rh (on whole pixels of the camera's: it can differ from `--zoom` in the fourth decimal). |
 | `age_seconds` | number | How old the newest still's picture was when it was made: for a still of now, above a few seconds means the camera is not sending. |
 
+With `--together` the reply is one line about all the cameras, `camera` null; besides `path`, `ms` and `notes` its fields are:
+
+| field | type | meaning |
+|---|---|---|
+| `cameras` | list of string | The ids in the picture, in its order (row by row). |
+| `bytes` | integer | The picture's size. |
+| `width` | integer | The picture's width: `--width`, or less where the stills came back narrower (a cell is never wider than the widest still). |
+| `height` | integer | The picture's height. |
+| `columns` | integer | Stills in a row. |
+| `stills` | list of still | One per camera in the picture, in its order. |
+| `missing` | list of missing | The cameras asked for that are not in the picture, and why; empty when all are there. |
+
+`still`:
+
+| field | type | meaning |
+|---|---|---|
+| `camera` | string | Its camera. |
+| `t` | number | The moment of its picture, seconds since 1970 (as for `--at`, the last picture that had arrived by then). |
+| `time` | string | That moment as local text. |
+| `source` | string | Where its picture came from: memory, files or camera. |
+| `age_seconds` | number | How old its picture was when its still was made. |
+| `source_width` | integer | Its camera's picture: width. |
+| `source_height` | integer | Its camera's picture: height. |
+
+`missing`:
+
+| field | type | meaning |
+|---|---|---|
+| `camera` | string | The camera. |
+| `error` | string | Its failure's code (`not_running`, `timeout`, ...). |
+| `message` | string | Its failure's message. |
+
 **Errors:** `unknown_camera`, `bad_parameter`, `not_running`, `not_held`, `no_pictures`, `timeout`, `failed`.
 
 - Without `--recent` a camera holds only the pictures since its last key picture: a still of now and nothing before. `held` and `recorded` in `sara cameras` say how far back each camera reaches.
@@ -419,6 +456,8 @@ Pictures as JPEG (snapshots): a still of now or of a moment memory or the record
 - A sheet spreads its stills evenly over the stretch; `--width` is the whole sheet's, rounded down to whole stills (a sheet of 6 at 1280 has stills about 420 wide). Stills at least two key picture intervals apart (camera's own, often 2 to 4 s) are key pictures, one decoded picture each: a sheet over ten minutes costs what one over ten seconds costs; closer stills decode every picture between them (`decoded`). Moments that show the same picture make one still. The time in each still's corner has tenths where the stills are less than 2 s apart.
 - A still of now of a camera that is named, is in cameras.ini and does not run: the command connects to the camera itself (its address and the input side of its `--ffmpeg`, from cameras.ini), reads to its first key picture, makes the still of it and disconnects (`source`: camera, and a note says so); no camera is started and nothing stays behind. It takes as long as the camera takes to send its next key picture: 0.3 to 2 s for one every 2 s, as long as the interval is for a longer one (`ms`). Two askers make two connections. Without ids `look` asks the running cameras alone. Over HTTP such a camera answers `not_running`: a token gives what running cameras hold, not a connection to a camera its owner keeps off.
 - A camera on standby (`standby` in `sara cameras`) runs without a connection: a still of now connects it (`source`: camera, with a note; as long as its next key picture takes, like a camera that does not run), and while it stays connected, a minute after its last use, stills, sheets and clips come from its memory at once. A moment before that connection is not in memory (`not_held`, or its recordings). Over HTTP, and without ids, a camera on standby is a running camera: asked for a still of now, it connects.
+- **`--together`** asks each camera for its still exactly as `sara look ID` would (the same moment for all: `--at`, default now; from memory, the recordings, or a connection for a still of now of a named camera that does not run), as wide as its cell, and puts the stills in one JPEG, row by row: up to three in a row, more as near a square as they come. A cell is `--width` / columns wide, never wider than the widest still, and has the shape most of the stills have; a still of another shape is fitted in and centred, black beside it, and a narrower one is not enlarged. The id is written in capitals in the cell's lower left corner, left out where it does not fit; `cameras` and `stills` give the order in any case.
+- A camera that gives no still is left out of the picture and named in `missing` and in `notes`; when none gives one the reply is `no_pictures`, with `missing`. The stills are made in Sara's own folder and removed when the picture is made: `-o FILE` and `--dir DIR` get the picture alone (named `together-` and the time where no name is given).
 
 A still of now.
 
@@ -439,6 +478,20 @@ A camera that does not run: connected to for this still.
 ```
 $ sara look porch --json
 {"ok": true, "camera": "porch", "path": "/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", "bytes": 5343, "width": 640, "height": 360, "stills": [{"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.0, "decoded": 1, "ms": 42, "notes": ["porch is not running: connected for this still"]}
+```
+
+Every running camera in one JPEG: one picture to read.
+
+```
+$ sara look --together --json
+{"ok": true, "camera": null, "cameras": ["gate", "yard"], "path": "/run/user/1000/sara/look/together-20261212-080000-000.jpg", "bytes": 12308, "width": 1280, "height": 360, "columns": 2, "stills": [{"camera": "gate", "t": 1797062399.94, "time": "2026-12-12 07:59:59.9", "source": "memory", "age_seconds": 0.1, "source_width": 640, "source_height": 360}, {"camera": "yard", "t": 1797062399.94, "time": "2026-12-12 07:59:59.9", "source": "memory", "age_seconds": 0.1, "source_width": 640, "source_height": 360}], "missing": [], "ms": 20, "notes": []}
+```
+
+Half a minute ago: porch does not run and nothing holds its past, so it is left out.
+
+```
+$ sara look gate yard porch --together --at -30s --json
+{"ok": true, "camera": null, "cameras": ["gate", "yard"], "path": "/run/user/1000/sara/look/together-20261212-080000-000.jpg", "bytes": 8701, "width": 852, "height": 240, "columns": 2, "stills": [{"camera": "gate", "t": 1797062369.94, "time": "2026-12-12 07:59:29.9", "source": "memory", "age_seconds": 30.1, "source_width": 640, "source_height": 360}, {"camera": "yard", "t": 1797062369.94, "time": "2026-12-12 07:59:29.9", "source": "memory", "age_seconds": 30.1, "source_width": 640, "source_height": 360}], "missing": [{"camera": "porch", "error": "not_running", "message": "porch is not running and has no recordings: nothing holds its past; a still of now connects to it."}], "ms": 16, "notes": ["porch: not_running"]}
 ```
 
 ## sara clip
@@ -990,7 +1043,7 @@ A tool is a command of this manual:
 | `sara_cameras` | `sara cameras` |  |
 | `sara_events` | `sara events` | `follow`; `wait` 60 at most |
 | `sara_samples` | `sara samples` |  |
-| `sara_look` | `sara look` | `o`; `dir`; `camera` one id a call; `width` 960 unless asked |
+| `sara_look` | `sara look` | `o`; `dir`; `together`; `camera` one id a call; `width` 960 unless asked |
 | `sara_note` | `sara note` | only where the owner allows notes (`sara mcp --notes`, `sara serve --notes`) |
 | `sara_manual` | `sara api [PAGE]` | `page`: a page of this manual; without it the core |
 
