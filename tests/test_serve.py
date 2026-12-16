@@ -157,14 +157,26 @@ def test_the_commands_of_the_command_line_alone_are_no_requests(world):
         for path in ("/v1/screens", "/v1/place", "/v1/cameras/gate/place", "/v1/place?geometry=0,0,640,360"):
             got = world.get(path)
             assert got["status"] == 404 and lines(got)[0]["error"] == "not_found", path
-        table = json.loads(world.get("/v1")["stdout"])
-        assert table["commands"]["place"]["http"] is None and table["commands"]["screens"]["http"] is None
+        served = {"table": world.get("/v1")["stdout"], "core": world.get("/v1/manual")["stdout"],
+                  "all": world.get("/v1/manual?all=1")["stdout"], "mcp": world.get("/v1/manual/mcp")["stdout"],
+                  "openapi": world.get("/v1/openapi.json")["stdout"]}
+        for page in ("place", "screens"):
+            got = world.get(f"/v1/manual/{page}")
+            assert got["status"] == 404 and lines(got)[0]["error"] == "not_found"
+            assert page not in lines(got)[0]["message"].split("its pages are")[1]   # (a door's pages)
+    # what the server serves is the manual and the table without the commands of the command line alone
+    assert json.loads(served["table"]) == api.table(remote=True)
+    assert served["core"] == api.core(remote=True) and served["all"] == api.manual(remote=True)
+    assert served["mcp"] == api.page("mcp", remote=True)
+    for text in served.values():
+        assert "sara place" not in text and "sara screens" not in text and "no_window" not in text
     assert not {"sara_place", "sara_screens"} & {t["name"] for t in api.tools(notes=True)}
     assert api.http_request("place", ["kitchen", "--grid", "2x2"]) is None
     assert api.http_hint("sara place kitchen --geometry 0,0,640,360") is None
     assert api.tool_hint("sara place kitchen") is None and api.tool_hint("sara screens") is None
     for cmd in ("screens", "place"):
         assert f"`sara {cmd}`" not in api.http_text() and api.COMMANDS[cmd]["mcp"] in api.mcp_text()
+        assert api.COMMANDS[cmd]["mcp"] not in api.mcp_text(remote=True)
 
 
 # ---------------------------------------------------------------- the manual's examples are real
@@ -207,18 +219,18 @@ def test_the_manual_table_and_openapi_document_are_served(world):
     with world.serving():
         got = world.get("/v1/manual")
         assert got["status"] == 200 and got["type"].startswith("text/markdown")
-        assert got["body"].decode() == api.core()
-        assert world.get("/v1/manual?all=1")["body"].decode() == api.manual()
-        for p in api.PAGES:
+        assert got["body"].decode() == api.core(remote=True)                  # (as a door serves it)
+        assert world.get("/v1/manual?all=1")["body"].decode() == api.manual(remote=True)
+        for p in api.REMOTE_PAGES:
             got = world.get(f"/v1/manual/{p}")
-            assert got["status"] == 200 and got["body"].decode() == api.page(p), p
+            assert got["status"] == 200 and got["body"].decode() == api.page(p, remote=True), p
         got = world.get("/v1/manual/evnets")           # no such page: its pages listed, the nearest asked for
         r = lines(got)[0]
         assert got["status"] == 404 and r["error"] == "not_found" and r["hint"] == "GET /v1/manual/events"
-        assert all(p in r["message"] for p in api.PAGES)
+        assert all(p in r["message"] for p in api.REMOTE_PAGES)
         got = world.get("/v1/manual?everything=1")
         assert got["status"] == 400 and lines(got)[0]["hint"] == "GET /v1/manual?all=1"
-        assert json.loads(world.get("/v1")["body"]) == json.loads(json.dumps(api.table()))
+        assert json.loads(world.get("/v1")["body"]) == json.loads(json.dumps(api.table(remote=True)))
         assert json.loads(world.get("/v1/openapi.json")["body"]) == json.loads(json.dumps(api.openapi()))
         got = world.get("/v1/cameras/gate")
         assert got["status"] == 404 and lines(got)[0]["error"] == "not_found"

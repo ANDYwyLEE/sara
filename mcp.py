@@ -162,13 +162,14 @@ def tool_result(cmd, replies, door, values=None):
 def manual_result(args):
     """sara_manual: a page of the manual (`sara api PAGE`), or its core."""
     page, other = args.get("page"), sorted(set(args) - {"page"})
-    if other or page is not None and page not in api.PAGES:
+    if other or page is not None and page not in api.REMOTE_PAGES:
         reply = (api.failure("bad_parameter", f"{api.MANUAL_TOOL} takes `page` alone, not {', '.join(other)}.",
-                             hint="sara api") if other else api.no_page(page))
+                             hint="sara api") if other else api.no_page(page, remote=True))
         reply["hint"] = api.tool_hint(reply["hint"])
         return {"content": [{"type": "text", "text": json.dumps(reply)}], "structuredContent": reply,
                 "isError": True}
-    return {"content": [{"type": "text", "text": api.page(page) if page else api.core()}], "isError": False}
+    text = api.page(page, remote=True) if page else api.core(remote=True)
+    return {"content": [{"type": "text", "text": text}], "isError": False}
 
 
 def call_tool(params, door):

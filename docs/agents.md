@@ -23,10 +23,10 @@ document, `sara api --json` the table they are made from.
 - `sara screens [--json]`: The monitors, numbered from the left, the part of each that windows can use, and the camera windows on it.
 - `sara place [ID ...] [--screen S] [--grid CxR] [--cell N] [--span CxR] [--fill] [--gap PX] [--geometry x,y,w,h] [--zoom rx,ry,rw,rh] [--fullscreen on|off] [--front] [--dry] [--json]`: Says where camera windows are, or puts them: in a grid on a screen, at an exact place, with a zoomed region, fullscreen, in front.
 
-No command starts, stops or changes a camera (the computer's owner does that), and no reply carries a camera's
-address or password. `note` only adds a record. Only a `keep` rule deletes: whole files older than it, and a rule
-that would delete files now is confirmed first. `screens` and `place` arrange the windows of running cameras on this
-computer's monitors: of its command line alone, not over HTTP or MCP.
+None of these commands starts, stops or changes a camera (the owner does, with the launcher: `sara start`), and no
+reply carries a camera's address or password. `note` only adds a record. Only a `keep` rule deletes: whole files
+older than it, and a rule that would delete files now is confirmed first. `screens` and `place` arrange the windows
+of running cameras on this computer's monitors: of its command line alone, not over HTTP or MCP.
 
 ## Words
 
@@ -42,8 +42,6 @@ computer's monitors: of its command line alone, not over HTTP or MCP.
 | recordings, recorded | The video files a camera that records writes to disk (its owner's option), days or weeks of it. `look` and `clip` take a moment from memory where memory holds it, else from the recordings, also while the camera does not run; `source` in their reply says which. `recorded` says what the recordings hold: `{"from": moment, "to": moment, "seconds", "bytes", "files"}`, with gaps where the camera did not record. |
 | region | A place in the picture as `rx,ry,rw,rh`: its left edge, top edge, width and height, each a fraction of the picture from 0 to 1 (`0.5,0.5,0.5,0.5` is the lower right quarter). The same text wherever a place is said: `region` in a reply and in a note, the value of `look --zoom` (which shows only that region) and of `note --region`. |
 | width, height | Pixels. |
-| screen | A monitor, by its number from 1, left to right, then top to bottom (`sara screens`); an option also takes its name or `primary`. |
-| geometry | A window's place, `x,y,w,h`: left edge, top edge, width and height, in the logical pixels `sara screens` gives; the same text in `--geometry`, in a reply and in a layout. |
 | units | A name says its unit: `bytes`, `seconds`, `ms` (milliseconds), `_dbfs` (a sound level in decibels below full scale: 0 is the loudest, -100 silence), `_ratio` (times the baseline), `fps` (pictures a second). A count has none (`pictures`). |
 | event | A record of what happened at a camera. Sara's own: `motion`, `sound` (each a `begin` and an `end` record), `lost` (the connection went) and `back` (it came back). A **note** is a record written in from outside with `sara note`: a detector's plate, an agent's finding; its kind is its writer's word (`plate`, `fox`), never one of Sara's, and `by` says who wrote it. Sara stores and serves notes and never reads their meaning. |
 
@@ -112,10 +110,6 @@ The exit code is 0 when every reply is ok, 2 when the request itself is wrong, e
 To be woken by what happens next: `sara events ID --wait S --json` in the background ends with the first new
 record (page `events`, "Being woken").
 
-To arrange windows: `sara screens --json` (the monitors), then
-`sara place ID ... --screen S --grid CxR --json`; its reply is where each window ended up, and `overlaps` empty
-everywhere means none covers another. Before changing a person's arrangement, `sara layout save NAME` (`sara layout apply NAME` brings it back).
-
 A JPEG or a video's picture of W x H pixels costs a model about W x H / 784 tokens (1280x720: about 1200;
 640x360: about 300; a sheet is one picture). Read the file a reply's `path` names (over HTTP: GET its `url`);
 ask for the width that is enough, and for `--zoom` where a detail matters. An event's `from` and `to` go straight
@@ -126,6 +120,11 @@ Memory reaches back minutes or less (`held`), event files days, and a camera tha
 for a still, where `recorded` reaches back that far. A camera that does not record can show an event only while
 memory holds it: look at a fresh event at once, and ask `events` for the stretch since your last question rather
 than for hours.
+
+To arrange windows: `sara screens --json` (the monitors), then
+`sara place ID ... --screen S --grid CxR --json`; its reply is where each window ended up, and `overlaps` empty
+everywhere means none covers another. Before changing a person's arrangement, `sara layout save NAME` (`sara layout
+apply NAME` brings it back).
 
 ## Over HTTP
 
@@ -425,21 +424,21 @@ A still of now.
 
 ```
 $ sara look gate --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 7, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, "time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, "ms": 8, "notes": []}
 ```
 
 A sheet of the last minute.
 
 ```
 $ sara look gate --from -60s --tiles 4 --width 640 --json
-{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 11, "notes": []}
+{"ok": true, "camera": "gate", "path": "/run/user/1000/sara/look/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 7, "notes": []}
 ```
 
 A camera that does not run: connected to for this still.
 
 ```
 $ sara look porch --json
-{"ok": true, "camera": "porch", "path": "/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", "bytes": 5343, "width": 640, "height": 360, "stills": [{"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.0, "decoded": 1, "ms": 48, "notes": ["porch is not running: connected for this still"]}
+{"ok": true, "camera": "porch", "path": "/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", "bytes": 5343, "width": 640, "height": 360, "stills": [{"t": 1797062400.0, "time": "2026-12-12 08:00:00.0"}], "columns": 1, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 0.0, "decoded": 1, "ms": 42, "notes": ["porch is not running: connected for this still"]}
 ```
 
 ## sara clip
@@ -721,7 +720,7 @@ The monitors, numbered from the left, the part of each that windows can use, and
 | `y` | integer | Its top edge; negative for one above it. |
 | `width` | integer | Its width (logical pixels). |
 | `height` | integer | Its height. |
-| `area` | string | x,y,w,h: the part windows can use, without panels, the Dock, the menu bar and the task bar. A grid is laid on this. |
+| `area` | string | x,y,w,h: the part windows can use, without panels, the Dock, the menu bar and the task bar (on X11 with several monitors, from the desktop's work areas, else the whole screen). A grid is laid on this. |
 | `scale` | number | Its own pixels per logical pixel (2 on a Retina display; 1.5 at 150 %). |
 | `cameras` | list of string | The camera windows whose centre is on it, in cameras.ini's order. |
 
@@ -756,13 +755,13 @@ Says where camera windows are, or puts them: in a grid on a screen, at an exact 
 | option | values | default | meaning |
 |---|---|---|---|
 | ID ... | ids |  | Camera ids; without one, every camera that has a window. They take a grid's cells in the order named. |
-| `--screen` | a number from 1, a name, or primary | `primary` | The screen of `--grid` or of `--fullscreen on`. Without `--grid` (and without `--fullscreen`) the cameras get the grid that suits their number (one camera: as large as the area allows). |
+| `--screen` | a number from 1, a name, or primary | `primary` | The monitor of `--grid` or of `--fullscreen on`, by its number in `sara screens` (left to right, then top to bottom). Without `--grid` (and without `--fullscreen`) the cameras get the grid that suits their number (one camera: as large as the area allows). |
 | `--grid` | CxR: columns x rows, 1 to 100 each |  | Lay a grid of C columns and R rows on the screen's `area`; the cameras take its cells in reading order (left to right, then down), from `--cell`. |
 | `--cell` | 1 to 10000 | `1` | The first camera's cell, counted from 1 in reading order (`--grid 3x2 --cell 5`: the middle of the lower row); the others take the free cells after it. |
 | `--span` | CxR: columns x rows, 1 to 100 each |  | The first camera takes a block of C x R cells from its cell (`--grid 3x3 --span 2x2`: one large window over cells 1, 2, 4, 5); the others take the free cells after it. |
 | `--fill` |  |  | Each window takes its whole cell (the cells divide the area exactly). Without it each window has the shape of what it shows. |
 | `--gap` | 0 to 1000 | `0` | Free pixels between neighbours and to the area's edges (0: edge to edge). |
-| `--geometry` | x,y,w,h |  | One window exactly there. |
+| `--geometry` | x,y,w,h |  | One window exactly there: its left edge, top edge, width and height, in the logical pixels of `sara screens`; the text of the reply's `geometry` and of a layout. |
 | `--zoom` | rx,ry,rw,rh |  | Each window shows this region of its picture (`0,0,1,1`: the whole): the text `look --zoom` takes, so a region chosen on a still goes here unchanged. |
 | `--fullscreen` | on or off |  | on: fullscreen on its screen (or `--screen`'s); off: back to its geometry. Never a toggle. |
 | `--front` |  |  | Raise the windows above other windows, where the desktop lets a program; no focus is taken. |
@@ -775,19 +774,19 @@ Says where camera windows are, or puts them: in a grid on a screen, at an exact 
 | field | type | meaning |
 |---|---|---|
 | `step` | string | read: nothing was asked to change, the fields say where it is. placed: done; the fields are the window as it is now, asked of it after the move (not what was asked for). dry: nothing done (`--dry`); the fields are what the call would set. |
-| `geometry` | string | x,y,w,h of the window; while it is fullscreen, maximized or minimized its normal place, where it returns to. |
+| `geometry` | string | x,y,w,h of the window; while it is fullscreen, maximized, minimized or hidden its normal place, where it returns to. |
 | `zoom` | string | The region of its picture it shows, rx,ry,rw,rh; `0,0,1,1` the whole picture. |
 | `screen` | integer or null | The screen its centre is on; null where it is on none. |
-| `state` | string | normal, fullscreen, maximized or minimized (a placement shows a minimized window again; `--zoom` alone does not). |
+| `state` | string | normal, fullscreen, maximized, minimized, or hidden: not shown and not minimized, on another workspace. A placement shows a minimized window again (`--zoom` alone does not); a hidden one is moved where asked and stays on its workspace. |
 | `grid` | string or null | The grid it was placed by (CxR, also one `--screen` chose); null without one. |
 | `cells` | list of integer | The grid's cells it took (several with `--span`); empty without a grid. |
-| `overlaps` | list of string | The other camera windows it overlaps now, after the whole call (which one is in front is not known): empty everywhere means none covers another. |
-| `notes` | list of string | What was done in place of what was asked, and why: the window manager gave another place (asked and got), a place moved onto a screen, fullscreen left for the move, a minimized window shown again; usually empty. |
+| `overlaps` | list of string | The other camera windows it overlaps now, after the whole call (which one is in front is not known; minimized and hidden ones count for none): empty everywhere means none covers another. |
+| `notes` | list of string | What was done in place of what was asked, and why: the window manager gave another place (asked and got), a place moved onto a screen, fullscreen left for the move, a minimized window shown again, a window not of its picture's shape; usually empty. |
 
 **Errors:** `unknown_camera`, `bad_parameter`, `not_running`, `no_window`, `timeout`, `failed`.
 
 - **A person's words.** "Three by two on the left monitor": `sara screens --json` (the left one is 1), then `sara place a b c d e f --screen 1 --grid 3x2 --json`. "The kitchen large, the rest small": `sara place kitchen a b c d e --screen 1 --grid 3x3 --span 2x2 --json` (kitchen takes cells 1, 2, 4, 5; the others 3, 6, 7, 8, 9; `cells` says which). "All of them on the right monitor": `sara place --screen 2 --json`. "Zoom in on the shelf": `sara look ID --json`, choose the region on the still, then `sara place ID --zoom rx,ry,rw,rh`. "A little larger, more to the right, swap these two": read `geometry` (`sara place ID --json`), change the numbers, give them back with `--geometry`, one window a call.
-- **As it was.** Before rearranging windows a person arranged, keep their arrangement: `sara layout save NAME`; `sara layout apply NAME` brings it back (also a good way to keep a new one). Windows also remember their own place and zoom across restarts.
+- **As it was, and the launcher.** Before rearranging windows a person arranged, keep their arrangement with `sara layout save NAME` (the open windows' places and zooms, written to `layouts/NAME.json` in Sara's folder); `sara layout apply NAME` moves the open windows back there, `sara layout list` names the saved ones. These and `sara start ID ...` (opens a camera's window) and `sara stop ID ...` (ends the camera) are the launcher's commands, for people: they print lines, take no `--json`, and have no page here (`sara --help` lists them). Start a camera only when the person asked for that camera's window, and stop only one they named. Windows also remember their own place and zoom across restarts.
 - **The shape.** Without `--fill` a window has the shape of what it shows (its zoomed region, else the whole picture): the cells get the shape most of the cameras have, the block of cells is centred on the area, and a camera of another shape is as large as fits its cell, centred in it. A window of another shape than its picture (`--fill`, `--geometry`) shows more of the picture around a zoomed region, or bars beside the whole picture; `--zoom` then chooses what is seen.
 - **Coordinates** are logical pixels, those of `sara screens`: on macOS and Windows a monitor left of or above the primary one has negative `x` or `y`. A window that would be on no screen is moved onto the nearest one (`notes`). `area` leaves panels out; a window may still be put over them with `--geometry`.
 - **What may differ.** The window manager has the last word: a window can end elsewhere or larger than asked (its smallest size is 96x54), and `notes` then says what was asked and what it got. On GNOME and KDE under Wayland Sara's windows run under XWayland so that they can be placed; a window started as a native Wayland window there cannot set its own position (a note says so). `--front` is a request the desktop may refuse.
@@ -896,7 +895,7 @@ A sheet of the last minute: its `url` is the JPEG.
 
 ```
 $ curl -s -H "Authorization: Bearer $TOKEN" "$SARA/v1/cameras/gate/look?from=-60s&tiles=4&width=640"
-{"ok": true, "camera": "gate", "url": "/v1/files/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 11, "notes": []}
+{"ok": true, "camera": "gate", "url": "/v1/files/gate-20261212-080000-000.jpg", "source": "memory", "bytes": 13870, "width": 640, "height": 360, "stills": [{"t": 1797062340.04, "time": "2026-12-12 07:59:00.0"}, {"t": 1797062360.04, "time": "2026-12-12 07:59:20.0"}, {"t": 1797062380.04, "time": "2026-12-12 07:59:40.0"}, {"t": 1797062398.04, "time": "2026-12-12 07:59:58.0"}], "columns": 2, "source_width": 640, "source_height": 360, "region": "0,0,1,1", "age_seconds": 2.0, "decoded": 4, "ms": 13, "notes": []}
 ```
 
 The JPEG itself, with the same token.

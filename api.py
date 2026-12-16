@@ -149,10 +149,6 @@ VOCABULARY = [
                "wherever a place is said: `region` in a reply and in a note, the value of `look --zoom` (which "
                "shows only that region) and of `note --region`."),
     ("width, height", "Pixels."),
-    ("screen", "A monitor, by its number from 1, left to right, then top to bottom (`sara screens`); an option also "
-               "takes its name or `primary`."),
-    ("geometry", "A window's place, `x,y,w,h`: left edge, top edge, width and height, in the logical pixels `sara "
-                 "screens` gives; the same text in `--geometry`, in a reply and in a layout."),
     ("units", "A name says its unit: `bytes`, `seconds`, `ms` (milliseconds), `_dbfs` (a sound level in decibels "
               "below full scale: 0 is the loudest, -100 silence), `_ratio` (times the baseline), `fps` (pictures "
               "a second). A count has none (`pictures`)."),
@@ -952,7 +948,8 @@ COMMANDS = {
             F("width", "integer", "Its width (logical pixels)."),
             F("height", "integer", "Its height."),
             F("area", "string", "x,y,w,h: the part windows can use, without panels, the Dock, the menu bar and the "
-                                "task bar. A grid is laid on this."),
+                                "task bar (on X11 with several monitors, from the desktop's work areas, else "
+                                "the whole screen). A grid is laid on this."),
             F("scale", "number", "Its own pixels per logical pixel (2 on a Retina display; 1.5 at 150 %)."),
             F("cameras", "list of string", "The camera windows whose centre is on it, in cameras.ini's order."),
         ],
@@ -974,7 +971,8 @@ COMMANDS = {
         "params": [
             ID_MANY.but(meaning="Camera ids; without one, every camera that has a window. They take a grid's cells "
                                 "in the order named."),
-            P("screen", "screen", "The screen of `--grid` or of `--fullscreen on`. Without `--grid` (and without "
+            P("screen", "screen", "The monitor of `--grid` or of `--fullscreen on`, by its number in `sara "
+                                  "screens` (left to right, then top to bottom). Without `--grid` (and without "
                                   "`--fullscreen`) the cameras get the grid that suits their number (one camera: "
                                   "as large as the area allows).",
               default="primary", word="S"),
@@ -990,7 +988,9 @@ COMMANDS = {
                               "each window has the shape of what it shows."),
             P("gap", "int", "Free pixels between neighbours and to the area's edges (0: edge to edge).", default=0,
               low=0, high=1000, word="PX"),
-            P("geometry", "geometry", "One window exactly there.", word="x,y,w,h"),
+            P("geometry", "geometry", "One window exactly there: its left edge, top edge, width and height, in "
+                                      "the logical pixels of `sara screens`; the text of the reply's `geometry` "
+                                      "and of a layout.", word="x,y,w,h"),
             P("zoom", "region", "Each window shows this region of its picture (`0,0,1,1`: the whole): the text "
                                 "`look --zoom` takes, so a region chosen on a still goes here unchanged."),
             P("fullscreen", "choice", "on: fullscreen on its screen (or `--screen`'s); off: back to its geometry. "
@@ -1010,22 +1010,23 @@ COMMANDS = {
             F("step", "string", "read: nothing was asked to change, the fields say where it is. placed: done; the "
                                 "fields are the window as it is now, asked of it after the move (not what was "
                                 "asked for). dry: nothing done (`--dry`); the fields are what the call would set."),
-            F("geometry", "string", "x,y,w,h of the window; while it is fullscreen, maximized or minimized its normal "
-                                    "place, where it returns to."),
+            F("geometry", "string", "x,y,w,h of the window; while it is fullscreen, maximized, minimized or hidden its "
+                                    "normal place, where it returns to."),
             F("zoom", "string", "The region of its picture it shows, rx,ry,rw,rh; `0,0,1,1` the whole picture."),
             F("screen", "integer", "The screen its centre is on; null where it is on none.", null=True),
-            F("state", "string", "normal, fullscreen, maximized or minimized (a placement shows a minimized "
-                                 "window again; `--zoom` alone does not)."),
+            F("state", "string", "normal, fullscreen, maximized, minimized, or hidden: not shown and not minimized, "
+                                 "on another workspace. A placement shows a minimized window again (`--zoom` alone "
+                                 "does not); a hidden one is moved where asked and stays on its workspace."),
             F("grid", "string", "The grid it was placed by (CxR, also one `--screen` chose); null without one.",
               null=True),
             F("cells", "list of integer", "The grid's cells it took (several with `--span`); empty without a grid."),
             F("overlaps", "list of string", "The other camera windows it overlaps now, after the whole call (which "
-                                            "one is in front is not known): empty everywhere means none covers "
-                                            "another."),
+                                            "one is in front is not known; minimized and hidden ones count for "
+                                            "none): empty everywhere means none covers another."),
             F("notes", "list of string", "What was done in place of what was asked, and why: the window manager "
                                          "gave another place (asked and got), a place moved onto a screen, "
-                                         "fullscreen left for the move, a minimized window shown again; usually "
-                                         "empty."),
+                                         "fullscreen left for the move, a minimized window shown again, a window "
+                                         "not of its picture's shape; usually empty."),
         ],
         "errors": ["unknown_camera", "bad_parameter", "not_running", "no_window", "timeout", "failed"],
         "notes": [
@@ -1037,9 +1038,14 @@ COMMANDS = {
             "the still, then `sara place ID --zoom rx,ry,rw,rh`. \"A little larger, more to the right, swap these "
             "two\": read `geometry` (`sara place ID --json`), change the numbers, give them back with "
             "`--geometry`, one window a call.",
-            "**As it was.** Before rearranging windows a person arranged, keep their arrangement: `sara layout save "
-            "NAME`; `sara layout apply NAME` brings it back (also a good way to keep a new one). Windows also "
-            "remember their own place and zoom across restarts.",
+            "**As it was, and the launcher.** Before rearranging windows a person arranged, keep their arrangement "
+            "with `sara layout save NAME` (the open windows' places and zooms, written to `layouts/NAME.json` in "
+            "Sara's folder); `sara layout apply NAME` moves the open windows back there, `sara layout list` names "
+            "the saved ones. These and `sara start ID ...` (opens a camera's window) and `sara stop ID ...` (ends "
+            "the camera) are the launcher's commands, for people: they print lines, take no `--json`, and have no "
+            "page here (`sara --help` lists them). Start a camera only when the person asked for that camera's "
+            "window, and stop only one they named. Windows also remember their own place and zoom across "
+            "restarts.",
             "**The shape.** Without `--fill` a window has the shape of what it shows (its zoomed region, else the "
             "whole picture): the cells get the shape most of the cameras have, the block of cells is centred on the "
             "area, and a camera of another shape is as large as fits its cell, centred in it. A window of another "
@@ -1416,7 +1422,8 @@ def http_hint(hint):
     if len(words) < 2 or words[0] != "sara" or "..." in words:
         return None
     if words[1] == "api":
-        return f"GET {HTTP_PREFIX}/manual" + (f"/{words[2]}" if len(words) > 2 and words[2] in PAGES else "")
+        return f"GET {HTTP_PREFIX}/manual" + (f"/{words[2]}" if len(words) > 2 and words[2] in REMOTE_PAGES
+                                              else "")
     if words[1] not in COMMANDS:
         return None
     return http_request(words[1], words[2:])
@@ -1520,8 +1527,9 @@ def check_reply(cmd, reply, searched=True, http=False):
 
 # ---------------------------------------------------------------------- the table as JSON
 
-def table():
-    """The table itself: what `sara api --json` prints (and `GET /v1` will)."""
+def table(remote=False):
+    """The table itself: what `sara api --json` prints; with `remote` what `GET /v1` gives, without the commands
+    of the command line alone and their errors."""
     return {
         "api": API,
         "vocabulary": [{"term": t, "meaning": m} for t, m in VOCABULARY],
@@ -1529,7 +1537,7 @@ def table():
         "failure": [f.as_dict() for f in FAILURE],
         # (an error whose http is None comes from a command of the command line alone)
         "errors": [{"error": c, "exit": None if c in HTTP_ONLY else e, "http": h, "meaning": m}
-                   for c, (e, h, m) in ERRORS.items()],
+                   for c, (e, h, m) in errors(remote)],
         "http": {"manual": f"GET {HTTP_PREFIX}/manual", "table": f"GET {HTTP_PREFIX}",
                  "openapi": f"GET {HTTP_PREFIX}/openapi.json", "files": f"GET {HTTP_FILES}NAME",
                  "token": "header Authorization: Bearer TOKEN", "errors_of_every_request": list(HTTP_ERRORS),
@@ -1545,7 +1553,7 @@ def table():
                          "errors": COMMANDS[c]["errors"], "notes": COMMANDS[c]["notes"],
                          "examples": [{"cli": f"sara {c} {a}".strip(), "why": why, "output": example_output(c, a)}
                                       for a, why in COMMANDS[c]["examples"]]}
-                     for c in ORDER},
+                     for c in commands(remote)},
         "http_examples": [{"request": http_example_key(ex), "token": ex[2] != "no token", "why": ex[1],
                            **({"form": dict(ex[3])} if len(ex) > 3 else {}),
                            "output": EXAMPLES.get(http_example_key(ex))} for ex in HTTP_EXAMPLES],
@@ -1609,6 +1617,21 @@ def _md(text):
 # sentence is in one of them alone (tests/test_api.py proves it): a thing said for every command is said once, in
 # the core, and a page lists what the core says only by name.
 PAGES = ORDER + ("http", "mcp")
+REMOTE_PAGES = HTTP_COMMANDS + ("http", "mcp")  # the pages a door serves: `sara serve`'s and `sara mcp`'s manual
+
+
+def commands(remote=False):
+    """The commands of the manual: all, or (`remote`) those a door serves."""
+    return HTTP_COMMANDS if remote else ORDER
+
+
+def pages(remote=False):
+    return REMOTE_PAGES if remote else PAGES
+
+
+def errors(remote=False):
+    """ERRORS' items; with `remote` without the codes of the command line alone (no HTTP status, not the server's)."""
+    return [(c, v) for c, v in ERRORS.items() if not remote or v[1] is not None or c in HTTP_ONLY]
 CORE_RULES = (("order", "from", "to"), ("one_of", "o", "dir"), ("one_of", "at", "from"), ("needs", "to", "from"))
                                                 # rules of several commands: said in the core, once
 CORE_PARAMS = (ID_MANY, ID_ONE, TO, JSON)       # these very objects: the core's words say them (camera, from/to)
@@ -1620,11 +1643,11 @@ def short(cmd):
     return COMMANDS[cmd]["summary"].split(". ")[0].rstrip(".") + "."
 
 
-def shared_fields():
+def shared_fields(remote=False):
     """Reply fields that are the same object in two commands or more (besides `ok` and `camera`): the core says
     what they mean, the pages name them."""
     seen = {}
-    for c in ORDER:
+    for c in commands(remote):
         for f in COMMANDS[c]["fields"]:
             if f not in ENVELOPE:
                 seen.setdefault(id(f), [f, 0])[1] += 1
@@ -1673,11 +1696,11 @@ def _examples(cmd):
     return out
 
 
-def core_rules():
+def core_rules(remote=False):
     """The rules several commands share, each once with the commands it binds: the core's sentences."""
     out = []
     for rule in CORE_RULES:
-        cmds = [c for c in ORDER if rule in COMMANDS[c]["rules"]]
+        cmds = [c for c in commands(remote) if rule in COMMANDS[c]["rules"]]
         if cmds:
             out.append(rule_text(cmds[0], rule).rstrip(".") + f" ({', '.join(cmds)}).")
     return " ".join(out)
@@ -1719,10 +1742,10 @@ def command_text(cmd, level=2):
     return "\n".join(out).rstrip("\n") + "\n"
 
 
-def page(name):
-    """A page of the manual: a command's, `http` or `mcp`."""
+def page(name, remote=False):
+    """A page of the manual: a command's, `http` or `mcp` (with `remote`, as a door serves it)."""
     if name in ("http", "mcp"):
-        return (http_text() if name == "http" else mcp_text()) + "\n"
+        return (http_text() if name == "http" else mcp_text(remote)) + "\n"
     return command_text(name)
 
 
@@ -1740,8 +1763,15 @@ document, `sara api --json` the table they are made from."""
 COMMANDS_AFTER = """\
 No command starts, stops or changes a camera (the computer's owner does that), and no reply carries a camera's
 address or password. `note` only adds a record. Only a `keep` rule deletes: whole files older than it, and a rule
-that would delete files now is confirmed first. `screens` and `place` arrange the windows of running cameras on this
-computer's monitors: of its command line alone, not over HTTP or MCP."""
+that would delete files now is confirmed first."""
+
+# The command line's core says more: two commands that arrange windows, which are not offered over HTTP or MCP,
+# and that a camera is started by the launcher (`sara start`), which the page `place` describes.
+COMMANDS_AFTER_CLI = """\
+None of these commands starts, stops or changes a camera (the owner does, with the launcher: `sara start`), and no
+reply carries a camera's address or password. `note` only adds a record. Only a `keep` rule deletes: whole files
+older than it, and a rule that would delete files now is confirmed first. `screens` and `place` arrange the windows
+of running cameras on this computer's monitors: of its command line alone, not over HTTP or MCP."""
 
 WAY = """\
 ## A way of working, cheapest first
@@ -1762,10 +1792,6 @@ WAY = """\
 To be woken by what happens next: `sara events ID --wait S --json` in the background ends with the first new
 record (page `events`, "Being woken").
 
-To arrange windows: `sara screens --json` (the monitors), then
-`sara place ID ... --screen S --grid CxR --json`; its reply is where each window ended up, and `overlaps` empty
-everywhere means none covers another. Before changing a person's arrangement, `sara layout save NAME` (`sara layout apply NAME` brings it back).
-
 A JPEG or a video's picture of W x H pixels costs a model about W x H / 784 tokens (1280x720: about 1200;
 640x360: about 300; a sheet is one picture). Read the file a reply's `path` names (over HTTP: GET its `url`);
 ask for the width that is enough, and for `--zoom` where a detail matters. An event's `from` and `to` go straight
@@ -1776,6 +1802,12 @@ Memory reaches back minutes or less (`held`), event files days, and a camera tha
 for a still, where `recorded` reaches back that far. A camera that does not record can show an event only while
 memory holds it: look at a fresh event at once, and ask `events` for the stretch since your last question rather
 than for hours."""
+
+ARRANGE = """\
+To arrange windows: `sara screens --json` (the monitors), then
+`sara place ID ... --screen S --grid CxR --json`; its reply is where each window ended up, and `overlaps` empty
+everywhere means none covers another. Before changing a person's arrangement, `sara layout save NAME` (`sara layout
+apply NAME` brings it back)."""
 
 HTTP_CORE = """\
 ## Over HTTP
@@ -1891,13 +1923,14 @@ owner gave (`http://127.0.0.1:{port}` on the computer itself) and `$TOKEN` the t
 AFTER = {"events": WOKEN, "stream": STREAM_TEXT}       # a part of the manual that belongs to one command's page
 
 
-def core():
-    """The core of the manual: `sara api`, `GET /v1/manual`."""
+def core(remote=False):
+    """The core of the manual: `sara api`; with `remote`, as a door serves it (`GET /v1/manual`, `sara_manual`):
+    without the commands of the command line alone, their errors and their step."""
     out = ["# Sara for programs and AI agents", "", INTRO.format(api=API), "", "## Commands", ""]
-    out += [f"- `{synopsis(c)}`: {short(c)}" for c in ORDER]
-    out += ["", COMMANDS_AFTER, "", "## Words", "", "| word | meaning |", "|---|---|"]
+    out += [f"- `{synopsis(c)}`: {short(c)}" for c in commands(remote)]
+    out += ["", COMMANDS_AFTER if remote else COMMANDS_AFTER_CLI, "", "## Words", "", "| word | meaning |", "|---|---|"]
     out += [f"| {t} | {_md(m)} |" for t, m in VOCABULARY]
-    rules = core_rules()
+    rules = core_rules(remote)
     out += ["", "## Replies and errors", "",
             "Every command takes `--json`: each line it prints is then one JSON object (more lines come where its "
             "page says so), and every object has `ok` and `camera`; without it the same reply comes as short lines "
@@ -1906,21 +1939,23 @@ def core():
             f"video). {rules} `-o FILE` and `--dir DIR` write a file where you say; without them Sara chooses the "
             "place and removes stills after an hour, clips after a day.", "",
             "Fields of several replies (a page names them):", ""]
-    out += _field_rows(shared_fields()) + ["", "A reply that has nothing has `ok: false` and:", ""]
+    out += _field_rows(shared_fields(remote)) + ["", "A reply that has nothing has `ok: false` and:", ""]
     out += _field_rows(FAILURE) + [""]
     out += ["| error | exit | HTTP | meaning |", "|---|---|---|---|"]
-    out += [f"| `{c}` | {'' if c in HTTP_ONLY else e} | {h or ''} | {_md(m)} |" for c, (e, h, m) in ERRORS.items()]
-    out += ["", "The exit code is 0 when every reply is ok, 2 when the request itself is wrong, else 1. A code without "
-            "an exit code comes over HTTP alone, one without an HTTP status on the command line alone.", "",
-            WAY, "", HTTP_CORE.format(prefix=HTTP_PREFIX), "", LIMITS, "", "## Version", "",
+    out += [f"| `{c}` | {'' if c in HTTP_ONLY else e} | {h or ''} | {_md(m)} |" for c, (e, h, m) in errors(remote)]
+    out += ["", "The exit code is 0 when every reply is ok, 2 when the request itself is wrong, else 1." +
+            ("" if remote else " A code without an exit code comes over HTTP alone, one without an HTTP status on "
+                               "the command line alone."), "",
+            WAY + ("" if remote else "\n\n" + ARRANGE), "", HTTP_CORE.format(prefix=HTTP_PREFIX), "", LIMITS, "", "## Version", "",
             f"`api: {API}`. Fields and options are added without changing it; one that is renamed or removed "
             f"raises it.", ""]
     return "\n".join(out).rstrip("\n") + "\n"
 
 
-def manual():
-    """The whole manual: the core and every page, one after the other (`sara api --all`, docs/agents.md)."""
-    return core() + "".join("\n" + page(p) for p in PAGES)
+def manual(remote=False):
+    """The whole manual: the core and every page, one after the other (`sara api --all`, docs/agents.md; with
+    `remote`, as a door serves it: `GET /v1/manual?all=1`)."""
+    return core(remote) + "".join("\n" + page(p, remote) for p in pages(remote))
 
 
 # The examples over HTTP, in this order against one server (the file of the third is fetched by the fourth):
@@ -2067,11 +2102,12 @@ def _tool_changes(cmd):
     return "; ".join(out)
 
 
-def mcp_text():
-    """The manual's page on `sara mcp` and `sara serve`'s /mcp."""
+def mcp_text(remote=False):
+    """The manual's page on `sara mcp` and `sara serve`'s /mcp (`remote`: as a door serves it)."""
     rows = [f"| `{tool_name(c)}` | `sara {c}` | {_md(_tool_changes(c))} |" for c in MCP_TOOLS]
     rows.append(f"| `{MANUAL_TOOL}` | `sara api [PAGE]` | `page`: a page of this manual; without it the core |")
-    nots = "\n".join(f"- `sara {c}`. {COMMANDS[c]['mcp']}" for c in ORDER if COMMANDS[c]["mcp"] is not True)
+    nots = "\n".join(f"- `sara {c}`. {COMMANDS[c]['mcp']}" for c in commands(remote)
+                     if COMMANDS[c]["mcp"] is not True)
     import mcp
     return MCP_TEXT.format(path=MCP_PATH, rows="\n".join(rows), nots=nots, image=MCP_IMAGE_BYTES,
                            modern=", ".join(mcp.MODERN), legacy=", ".join(mcp.LEGACY[:-1]) + " and " + mcp.LEGACY[-1])
@@ -2186,7 +2222,7 @@ def openapi():
                       **_failures(HTTP_ERRORS)}}}
     manual_all = {"name": "all", "in": "query", "required": False, "schema": {"type": "boolean"},
                   "description": "1: the whole manual (sara api --all) in place of its core."}
-    page_name = {"name": "page", "in": "path", "required": True, "schema": {"type": "string", "enum": list(PAGES)},
+    page_name = {"name": "page", "in": "path", "required": True, "schema": {"type": "string", "enum": list(REMOTE_PAGES)},
                  "description": "A command's page (sara api CMD), or http."}
     for path, op, kind, what, params in (
             ("", "table", "application/json", "The table of these commands (sara api --json).", []),
@@ -2283,7 +2319,7 @@ def tools(notes=False):
                                "reply fields, errors and examples; page \"mcp\" says how the manual's commands are "
                                "these tools.",
                 "inputSchema": {"type": "object", "properties": {"page": {
-                    "type": "string", "enum": list(PAGES), "description": "A page; without it, the core."}},
+                    "type": "string", "enum": list(REMOTE_PAGES), "description": "A page; without it, the core."}},
                     "additionalProperties": False},
                 "annotations": {"title": "Sara's manual", "readOnlyHint": True, "openWorldHint": False}})
     return out
@@ -2328,7 +2364,7 @@ def tool_hint(hint):
     if len(words) < 2 or words[0] != "sara" or "..." in words:
         return None
     if words[1] == "api":
-        page = words[2] if len(words) > 2 and words[2] in PAGES else None
+        page = words[2] if len(words) > 2 and words[2] in REMOTE_PAGES else None
         return f"{MANUAL_TOOL} " + json.dumps({"page": page} if page else {})
     if words[1] not in MCP_TOOLS:
         return None
@@ -2371,7 +2407,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                      '"2026-12-12 07:59:58.0"}], "columns": 2, '
                                                                      '"source_width": 640, "source_height": 360, '
                                                                      '"region": "0,0,1,1", "age_seconds": 2.0, '
-                                                                     '"decoded": 4, "ms": 11, "notes": []}\n',
+                                                                     '"decoded": 4, "ms": 13, "notes": []}\n',
                                                            'type': 'application/x-ndjson'},
  'GET /v1/cameras/gate/samples?from=02:13:20&to=02:13:21': {'status': 200,
                                                             'stdout': '{"ok": true, "camera": "gate", "from": '
@@ -2575,7 +2611,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                   '1797062398.04, "time": "2026-12-12 '
                                                                   '07:59:58.0"}], "columns": 2, "source_width": '
                                                                   '640, "source_height": 360, "region": "0,0,1,1", '
-                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 11, '
+                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 7, '
                                                                   '"notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -2583,14 +2619,14 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                 '"bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, '
                                 '"time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, '
                                 '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, '
-                                '"ms": 7, "notes": []}\n'},
+                                '"ms": 8, "notes": []}\n'},
  'look porch --json': {'exit': 0,
                        'stdout': '{"ok": true, "camera": "porch", "path": '
                                  '"/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", '
                                  '"bytes": 5343, "width": 640, "height": 360, "stills": [{"t": 1797062400.0, '
                                  '"time": "2026-12-12 08:00:00.0"}], "columns": 1, "source_width": 640, '
                                  '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.0, "decoded": 1, '
-                                 '"ms": 48, "notes": ["porch is not running: connected for this still"]}\n'},
+                                 '"ms": 42, "notes": ["porch is not running: connected for this still"]}\n'},
  'note gate --kind animal --by assistant --from 1797041600.04 --to 1797041605.94 --region 0.06,0.64,0.8,0.17 --text "fox, going to the back yard"': {'exit': 0,
                                                                                                                                                      'stdout': 'written: '
                                                                                                                                                                'gate  '
@@ -2881,9 +2917,17 @@ def main(tokens):
     return 0
 
 
-def no_page(name):
-    """The reply to a page the manual does not have (`sara api NAME`, GET /v1/manual/NAME)."""
+LAUNCHER_PAGES = ("start", "stop", "restart", "record", "standby", "status", "layout", "run", "list")
+
+
+def no_page(name, remote=False):
+    """The reply to a page the manual does not have (`sara api NAME`; with `remote` GET /v1/manual/NAME and
+    `sara_manual`, which serve a door's pages)."""
     import difflib
-    near = difflib.get_close_matches(str(name).lower(), PAGES, 1, 0.6)
-    return failure("not_found", f"The manual has no page {str(name)[:40]!r}; its pages are {', '.join(PAGES)}.",
-                   hint=f"sara api {near[0]}" if near else "sara api")
+    have = pages(remote)
+    near = difflib.get_close_matches(str(name).lower(), have, 1, 0.6)
+    launcher = "" if remote or str(name).lower() not in LAUNCHER_PAGES else (
+        f" `sara {str(name).lower()}` is the launcher's, for people (`sara --help`; page `place` names those that go "
+        f"with placing windows).")
+    return failure("not_found", f"The manual has no page {str(name)[:40]!r}; its pages are {', '.join(have)}."
+                   + launcher, hint="sara --help" if launcher else f"sara api {near[0]}" if near else "sara api")

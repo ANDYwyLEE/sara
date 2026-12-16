@@ -338,19 +338,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "bad_parameter", f"{printable(urlsplit(self.path).path, 80)} takes {want}, not {method}.",
                 hint=f"GET {api.HTTP_PREFIX}/manual")])
         if not rest:
-            return self.send_body(200, "application/json", json.dumps(api.table(), indent=1) + "\n")
+            return self.send_body(200, "application/json", json.dumps(api.table(remote=True), indent=1)
+                                  + "\n")
         if rest[0] == "manual" and len(rest) <= 2:     # the core, ?all=1 everything, /manual/CMD a page
             if len(rest) == 2:
-                if rest[1] not in api.PAGES:
-                    reply = api.no_page(rest[1])
+                if rest[1] not in api.REMOTE_PAGES:
+                    reply = api.no_page(rest[1], remote=True)
                     return self.send_replies(None, [dict(reply, hint=api.http_hint(reply["hint"]))])
-                return self.send_body(200, "text/markdown; charset=utf-8", api.page(rest[1]))
+                return self.send_body(200, "text/markdown; charset=utf-8", api.page(rest[1], remote=True))
             if url.query not in ("", "all=1", "all=0"):
                 return self.send_replies(None, [api.failure(
                     "bad_parameter", f"{api.HTTP_PREFIX}/manual takes `all=1` (everything) or nothing (its core).",
                     hint=f"GET {api.HTTP_PREFIX}/manual?all=1")])
             return self.send_body(200, "text/markdown; charset=utf-8",
-                                  api.manual() if url.query == "all=1" else api.core())
+                                  api.manual(remote=True) if url.query == "all=1"
+                                  else api.core(remote=True))
         if rest == ["openapi.json"]:
             return self.send_body(200, "application/json", json.dumps(api.openapi(), indent=1) + "\n")
         if len(rest) == 2 and rest[0] == "files":

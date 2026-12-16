@@ -117,7 +117,7 @@ def test_the_tools_are_made_from_the_table_and_stay_small():
     assert look["properties"]["width"]["default"] == api.MCP_WIDTH
     assert tools[1]["inputSchema"]["properties"]["wait"]["maximum"] == api.MCP_WAIT_S
     assert tools[0]["inputSchema"]["properties"]["camera"]["type"] == "array"
-    assert tools[-1]["inputSchema"]["properties"]["page"]["enum"] == list(api.PAGES)
+    assert tools[-1]["inputSchema"]["properties"]["page"]["enum"] == list(api.REMOTE_PAGES)
     assert "mcp" in api.PAGES and "sara_look" in api.page("mcp") and "`sara api mcp`" in api.core()
     for cmd in api.ORDER:                       # each command a tool, or the manual says why not
         assert api.COMMANDS[cmd]["mcp"] is True or api.COMMANDS[cmd]["mcp"] in api.page("mcp")
@@ -291,7 +291,7 @@ def test_each_tool_answers_what_its_command_answers(world, door):
     assert res[5]["structuredContent"]["columns"] == 2
     note = check_result(res[6], "note")[0]
     assert note["ok"] and note["note"]["text"] == "AB-1" and note["note"]["data"] == {"confidence": 0.9}
-    assert res[7]["content"][0]["text"] == api.core() and not res[7]["isError"]
+    assert res[7]["content"][0]["text"] == api.core(remote=True) and not res[7]["isError"]
     assert res[8]["content"][0]["text"] == api.page("look")
     assert res[9]["isError"] and res[9]["structuredContent"]["error"] == "not_found"
     assert res[9]["structuredContent"]["hint"].startswith("sara_manual")
@@ -419,7 +419,7 @@ def test_sara_mcp_writes_messages_alone_to_standard_output_and_ends_with_its_inp
     assert sorted(got) == [1, 2, 3, 4, 5] and all(json.loads(x)["jsonrpc"] == "2.0" for x in lines)
     assert [r["camera"] for r in got[2]["result"]["structuredContent"]["replies"]] == ["gate", "yard"]
     assert got[3]["result"]["isError"] and got[3]["result"]["structuredContent"]["replies"][0]["error"] == "not_recorded"
-    assert got[4]["result"]["content"][0]["text"] == api.page("mcp")
+    assert got[4]["result"]["content"][0]["text"] == api.page("mcp", remote=True)
     assert b"sara mcp:" in err and b"tools/call sara_cameras" in err and b"192.0.2" not in out + err
     assert not os.path.exists(os.path.join(str(tmp_path), "config", "sara", "serve-token"))
 
