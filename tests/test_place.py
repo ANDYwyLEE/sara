@@ -410,7 +410,8 @@ def test_the_window_answers_where_it_is_and_takes_its_place(tmp_path):
          "dpr": 1},
         {"name": "Left", "x": 0, "y": 0, "width": 1920, "height": 1080, "logicalDpi": 96, "logicalBaseDpi": 96,
          "dpr": 2}]}))
-    env = dict(os.environ, QT_QPA_PLATFORM=f"offscreen:configfile={conf}", XDG_CONFIG_HOME=str(tmp_path / "cfg"))
+    # (named from the child's folder: Qt splits a platform's arguments at every colon, so C:\\... would be "C")
+    env = dict(os.environ, QT_QPA_PLATFORM=f"offscreen:configfile={conf.name}", XDG_CONFIG_HOME=str(tmp_path / "cfg"))
     r = subprocess.run([sys.executable, "-c", f"ROOT = {ROOT!r}\n" + WINDOW_SCRIPT], capture_output=True, text=True,
                        env=env, cwd=str(tmp_path), timeout=120)
     lines = [x for x in r.stdout.splitlines() if x.startswith("{")]
