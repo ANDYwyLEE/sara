@@ -17,7 +17,8 @@ import api
 import cams
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FIVE = ("cameras", "events", "samples", "look", "clip", "stream", "note", "keep")  # (the five that read, and the rest)
+FIVE = ("cameras", "events", "samples", "look", "clip", "stream", "note", "keep", "screens", "place")
+# (the five that read, and the rest; screens and place are of the command line alone)
 
 
 @pytest.fixture(autouse=True)
@@ -30,6 +31,17 @@ def notes_unlimited(monkeypatch):
 def world(tmp_path_factory):
     import api_world
     return api_world.World(tmp_path_factory.mktemp("world"), extra=True)
+
+
+@pytest.fixture(scope="module")
+def windows(tmp_path_factory):
+    """The world with six camera windows on two monitors: screens and place."""
+    import api_world
+    return api_world.World(tmp_path_factory.mktemp("windows"), windows=True)
+
+
+def world_of(cmd, world, windows):
+    return world if cmd in api.HTTP_COMMANDS else windows
 
 
 def replies(out):
@@ -62,7 +74,8 @@ def _a_value(p):
     return {"when": "-10s", "int": str(p.low), "float": str(p.high), "choice": (p.choices or [""])[-1],
             "kinds": ",".join(p.choices or []) if p.many else "plate", "region": "0.5,0.5,0.5,0.5",
             "text": "x" * int(p.high or 1), "json": '{"a": 1}',
-            "path": "x" + (p.suffixes[0] if p.suffixes else "")}.get(p.type)
+            "path": "x" + (p.suffixes[0] if p.suffixes else ""), "cells": "2x2", "geometry": "0,0,640,360",
+            "screen": "1"}.get(p.type)
 
 
 def test_every_option_of_the_table_is_taken_and_any_other_refused():
@@ -71,7 +84,10 @@ def test_every_option_of_the_table_is_taken_and_any_other_refused():
         for p in api.COMMANDS[cmd]["params"]:
             if p.type == "camera":
                 continue
-            words = ["gate", p.cli] if p.type == "flag" else ["gate", p.cli, _a_value(p)]
+            one = [] if cmd == "screens" else ["gate"]
+            words = one + ([p.cli] if p.type == "flag" else [p.cli, _a_value(p)])
+            if cmd == "place" and p.name in ("cell", "span", "fill", "gap"):
+                words += ["--grid", "3x3"]
             if cmd == "clip" and p.name != "from":
                 words += ["--from", "-1m"] + (["--as", "video"] if p.name in ("width", "fps", "speed") else [])
             if cmd == "look" and p.name in ("to", "tiles"):
@@ -83,9 +99,9 @@ def test_every_option_of_the_table_is_taken_and_any_other_refused():
                 words += ["--days", "30"]
             values, bad = api.parse_cli(cmd, words, now)
             assert bad is None, (cmd, words, bad)
-            assert values[p.name] is not None and values["camera"] == ["gate"]
+            assert values[p.name] is not None and values.get("camera", []) == one
             assert p.name in values.given
-        values, bad = api.parse_cli(cmd, ["gate", "--fast"], now)
+        values, bad = api.parse_cli(cmd, ([] if cmd == "screens" else ["gate"]) + ["--fast"], now)
         assert values is None and bad["error"] == "bad_parameter" and "does not know `--fast`" in bad["message"]
         assert bad["hint"] == f"sara api {cmd}"
 
@@ -199,6 +215,11 @@ ERROR_CASES = {
              "note gate --kind fox --by me --failed"],
     "keep": ["keep nobody", "keep --days 0", "keep gate --gb 0.5", "keep door --days 30", "keep gate --yes",
              "keep gate --days 365 --failed"],
+    "screens": ["screens gate", "screens --fast", "screens --nodisplay", "screens --slowqt", "screens --noqt"],
+    "place": ["place nobody", "place --cell 2", "place kitchen --screen 9", "place porch gate", "place kitchen --deaf",
+              "place kitchen --geometry 10,10,640,360 --failed", "place --grid 2x2 --cell 3",
+              "place kitchen hall --geometry 0,0,640,360", "place kitchen --fullscreen off --screen 1",
+              "place kitchen --grid 3x3 --cell 8 --span 2x2"],
 }
 SUCCESS_CASES = {
     "cameras": ["cameras", "cameras gate porch"],
@@ -212,7 +233,43 @@ SUCCESS_CASES = {
              "--text AB-123-CD --data {}", "note gate --kind fox --by me --from 02:13 --to 02:14"],
     "keep": ["keep", "keep gate drive", "keep drive --days 90", "keep drive --gb 100 --dry", "keep gate --days 365",
              "keep gate yard --none", "keep drive --days 120 --yes", "keep drive"],
+    "screens": ["screens", "screens --nowindows"],
+    "place": ["place", "place kitchen hall --screen 1 --grid 2x1", "place --screen 2 --fill --gap 4 --dry",
+              "place office --geometry 100,100,400,300", "place garage --zoom 0.5,0.5,0.5,0.5 --front",
+              "place kitchen --fullscreen on --screen 2", "place kitchen --fullscreen off",
+              "place kitchen hall garden --screen primary --grid 3x3 --span 2x2 --cell 1"],
 }
+
+
+def _run_windows(world, line):
+    import subprocess as sp
+    hooks = {h for h in ("--failed", "--deaf", "--nowindows", "--nodisplay", "--slowqt", "--noqt") if f" {h}" in line}
+    for h in hooks:
+        line = line.replace(f" {h}", "")
+    saved = dict(world.pids), dict(world.servers), cams.no_display, cams.python_exe, cams.subprocess.run
+    kitchen = world.windows["kitchen"]
+    if "--failed" in hooks:
+        kitchen.place = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("the window manager went away"))
+    if "--deaf" in hooks:
+        del world.servers["kitchen"]
+    if hooks & {"--nowindows", "--nodisplay", "--slowqt", "--noqt"}:
+        for cid in world.windows:
+            world.pids.pop(cid)
+    if "--nodisplay" in hooks:
+        cams.no_display = lambda env: True
+    if "--slowqt" in hooks:
+        cams.subprocess.run = lambda *a, **k: (_ for _ in ()).throw(sp.TimeoutExpired(a[0], k.get("timeout")))
+    if "--noqt" in hooks:
+        cams.python_exe = lambda defaults: os.path.join(world.folder, "no-such-python")
+    try:
+        return world.run(with_json(line))
+    finally:
+        world.pids.clear()
+        world.pids.update(saved[0])
+        world.servers.clear()
+        world.servers.update(saved[1])
+        cams.no_display, cams.python_exe, cams.subprocess.run = saved[2:]
+        kitchen.__dict__.pop("place", None)
 
 
 def with_json(line):
@@ -223,7 +280,11 @@ def with_json(line):
 
 def _run(world, line):
     """`line --json` in the world; --failed and --busy are this test's: the camera fails or is making a clip (or
-    has all the streams it gives)."""
+    has all the streams it gives); and for the windows: --deaf (kitchen does not answer), --nowindows (no window
+    is open: Qt is asked by a process of its own), --nodisplay (and this shell has no display), --slowqt and --noqt
+    (that process takes too long, cannot be started)."""
+    if line.split()[0] in ("screens", "place"):
+        return _run_windows(world, line)
     import activity
     import keep
     import relay
@@ -249,12 +310,12 @@ def _run(world, line):
 
 
 @pytest.mark.parametrize("cmd", FIVE)
-def test_every_reply_and_every_error_is_what_the_table_says(world, cmd):
+def test_every_reply_and_every_error_is_what_the_table_says(world, windows, cmd):
     """Run against made-up cameras, each command's replies have every field of the table and no other, of its
     type; and every error code the table lists for the command comes out of one of the cases, with its exit."""
     codes = set()
     for line in SUCCESS_CASES[cmd] + ERROR_CASES[cmd]:
-        out = _run(world, line)
+        out = _run(world_of(cmd, world, windows), line)
         got = replies(out)
         assert got, line
         tail = " --wait" in line or " --follow" in line
@@ -320,7 +381,7 @@ def test_every_error_code_in_the_code_is_one_of_the_table():
     assert {"not_held", "busy", "bad_parameter", "no_pictures", "failed"} <= used
 
 
-def test_no_reply_carries_a_camera_s_address_password_or_options(world):
+def test_no_reply_carries_a_camera_s_address_password_or_options(world, windows):
     """Not on the command line, with --json and without, and not over HTTP (sara serve), where the table, the
     manual and the OpenAPI document are served too."""
     from api_world import SECRET
@@ -330,7 +391,8 @@ def test_no_reply_carries_a_camera_s_address_password_or_options(world):
 
     lines = [line for c in FIVE for line in SUCCESS_CASES[c] + ERROR_CASES[c] if "--wait" not in line]
     for line in lines + ["cameras", "events --from 00:00", "look gate", "stream gate > x.mkv"]:
-        out = _run(world, line) if "--" in line or line.startswith(("look", "stream")) else world.run(line)
+        w = world_of(line.split()[0], world, windows)
+        out = _run(w, line) if "--" in line or line.startswith(("look", "stream", "screens", "place")) else w.run(line)
         clean(out.get("stdout", out.get("stderr")), line)
     with world.serving(notes=True):
         for line in lines:
@@ -373,7 +435,9 @@ def test_the_openapi_document_has_every_command_and_parameter():
     doc = api.openapi()
     json.dumps(doc)
     assert doc["openapi"].startswith("3.1")
-    for cmd in FIVE:
+    ids = {op["operationId"] for path in doc["paths"].values() for op in path.values()}
+    assert not ids & {"screens", "place"} and "/v1/screens" not in doc["paths"]    # (of the command line alone)
+    for cmd in api.HTTP_COMMANDS:
         method, path = api.COMMANDS[cmd]["http"]
         op = doc["paths"][api.HTTP_PREFIX + path][method.lower()]
         names = {p["name"] for p in op["parameters"]}
@@ -413,12 +477,15 @@ def test_every_example_in_the_manual_is_what_sara_prints(tmp_path):
     if not api_world.utc():
         pytest.skip("the time zone cannot be set here")
     try:
-        w = api_world.World(tmp_path)
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b").mkdir()
+        w = api_world.World(tmp_path / "a")
+        windows = api_world.World(tmp_path / "b", windows=True)     # (screens and place, as gen_api.py runs them)
         for cmd in FIVE:
             for args, _ in api.COMMANDS[cmd]["examples"]:
                 stored = api.example_output(cmd, args)
                 assert stored is not None, f"no output for `sara {cmd} {args}`: run python docs/gen_api.py --examples"
-                got = w.run(f"{cmd} {args}")
+                got = (w if cmd in api.HTTP_COMMANDS else windows).run(f"{cmd} {args}")
                 assert got["exit"] == stored["exit"], args
                 said = "stdout" if "stdout" in stored else "stderr"     # (sara stream's lines: standard error)
                 assert _masked(cmd, got[said]) == _masked(cmd, stored[said]), f"sara {cmd} {args}"
@@ -553,7 +620,10 @@ def test_a_wrong_option_says_the_options_there_are_and_the_page_to_read():
             bad = api.parse_cli(cmd, one + wrong, now)[1]
             assert bad["error"] == "bad_parameter" and bad["hint"] == f"sara api {cmd}", (cmd, bad)
             assert all(f"`{api.flag_text(p)}`" in bad["message"] for p in spec["params"] if p.type != "camera")
-            assert "ID" in bad["message"] and "plain word" in bad["message"], bad["message"]
+            if any(p.type == "camera" for p in spec["params"]):
+                assert "ID" in bad["message"] and "plain word" in bad["message"], bad["message"]
+            if cmd not in api.HTTP_COMMANDS:
+                continue
             over = api.parse_query(cmd, "nope=1", "gate" if one else None, now)[1]
             assert over["hint"] == f"sara api {cmd}" and api.http_hint(over["hint"]) == f"GET /v1/manual/{cmd}"
             assert all(f"`{p.name}`" in over["message"] for p in spec["params"] if p.http and p.type != "camera")

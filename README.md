@@ -50,6 +50,7 @@ cp cameras.example.ini cameras.ini && chmod 600 cameras.ini   # or by hand: one 
 ./sara record                           # the same without windows, recording from the first frame
 ./sara run frontdoor -r                 # one camera in this terminal; extra args go to sara.py
 ./sara layout save work                 # remember the whole wall; ./sara start --layout work brings it back
+./sara place a b c d e f --screen 1 --grid 3x2   # six windows three by two on the left monitor (sara screens: the monitors)
 ./sara status                           # what every camera is doing now (recording, stream, picture)
 ./sara look gate --from -30s            # a JPEG of the last 30 s in six stills, from the camera's memory (for you, a script, an AI agent)
 ./sara look porch                       # a snapshot of a camera that does not run: Sara connects to it for this one still

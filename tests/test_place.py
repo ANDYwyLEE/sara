@@ -1,0 +1,280 @@
+"""`sara screens` and `sara place`: the screens' numbering and the grids' arithmetic (util.py, no Qt), the launcher
+against the world's camera windows (tests/api_world.py: six windows on two monitors), and the window itself
+(view.py) on Qt's offscreen platform, there with two screens in a process of its own."""
+import json
+import os
+import subprocess
+import sys
+import textwrap
+import time
+
+import pytest
+
+import api
+import cams
+import util
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+# ---------------------------------------------------------------- screens and grids, without Qt
+
+def test_screens_are_numbered_left_to_right_then_top_to_bottom():
+    screens = [{"name": "primary", "x": 0, "y": 0, "width": 2560, "height": 1440},
+               {"name": "above", "x": -1920, "y": -1080, "width": 1920, "height": 1080},
+               {"name": "left", "x": -1920, "y": 0, "width": 1920, "height": 1080},
+               {"name": "right", "x": 2560, "y": 200, "width": 1080, "height": 1920}]
+    got = util.number_screens(screens)
+    assert [(s["screen"], s["name"]) for s in got] == [(1, "above"), (2, "left"), (3, "primary"), (4, "right")]
+    assert util.screen_at((-1000, 100, 400, 300), got) == 2                  # its centre decides
+    assert util.screen_at((2400, 100, 400, 300), got) == 4                   # centre at 2600: the right one
+    assert util.screen_at((5000, 5000, 10, 10), got) is None
+    assert screens[0].get("screen") is None                                   # (the list given is left alone)
+
+
+def test_overlap_is_a_common_area_not_a_common_edge():
+    assert util.overlap((0, 0, 100, 100), (99, 99, 10, 10))
+    assert not util.overlap((0, 0, 100, 100), (100, 0, 100, 100))
+    assert not util.overlap((0, 0, 100, 100), None)
+
+
+def test_cells_in_reading_order_a_block_and_the_free_cells_after_it():
+    assert util.grid_cells(3, 2, 6) == [[1], [2], [3], [4], [5], [6]]
+    assert util.grid_cells(3, 2, 2, first=5) == [[5], [6]]
+    assert util.grid_cells(3, 3, 6, span=(2, 2)) == [[1, 2, 4, 5], [3], [6], [7], [8], [9]]
+    assert util.grid_cells(4, 3, 3, first=6, span=(2, 2)) == [[6, 7, 10, 11], [8], [9]]
+    with pytest.raises(ValueError, match="7 cameras and 6 places"):
+        util.grid_cells(3, 2, 7)
+    with pytest.raises(ValueError, match="3 cameras and 2 places from cell 5"):
+        util.grid_cells(3, 2, 3, first=5)
+    with pytest.raises(ValueError, match="leaves the grid"):
+        util.grid_cells(3, 3, 1, first=3, span=(2, 1))
+    with pytest.raises(ValueError, match="cells 1 to 6"):
+        util.grid_cells(3, 2, 1, first=7)
+
+
+def test_a_grid_of_pictures_keeps_their_shape_and_is_centred():
+    area = (0, 0, 1920, 1080)
+    cells = util.grid_cells(3, 2, 6)
+    rects = util.grid_rects(area, 3, 2, cells, [16 / 9] * 5 + [4 / 3])
+    assert rects[:3] == [(0, 180, 640, 360), (640, 180, 640, 360), (1280, 180, 640, 360)]
+    assert rects[5] == (1360, 540, 480, 360)               # 4:3 in a 16:9 cell: as large as fits, centred
+    # the whole area divided, with gaps between and at the edges
+    filled = util.grid_rects(area, 2, 2, util.grid_cells(2, 2, 4), [16 / 9] * 4, fill=True, gap=10)
+    assert filled == [(10, 10, 945, 525), (965, 10, 945, 525), (10, 545, 945, 525), (965, 545, 945, 525)]
+    # a monitor left of the primary one (negative x), a panel at the top (area begins at y 30)
+    left = util.grid_rects((-1920, 30, 1920, 1050), 2, 1, util.grid_cells(2, 1, 2), [16 / 9, 16 / 9])
+    assert left == [(-1920, 285, 960, 540), (-960, 285, 960, 540)]
+    # a block of 2x2 cells is as large as two cells and the gap between them
+    big = util.grid_rects((0, 0, 1920, 1080), 3, 3, util.grid_cells(3, 3, 2, span=(2, 2)), [16 / 9] * 2, gap=0)
+    assert big[0] == (0, 0, 1280, 720) and big[1] == (1280, 0, 640, 360)
+
+
+def test_the_grid_chosen_for_a_number_of_cameras_gives_the_largest_pictures():
+    hd = 16 / 9
+    assert util.choose_grid((0, 0, 1920, 1080), 1, hd) == (1, 1)
+    assert util.choose_grid((0, 0, 1920, 1080), 4, hd) == (2, 2)
+    assert util.choose_grid((0, 0, 1920, 1080), 6, hd) == (3, 2)
+    assert util.choose_grid((0, 0, 3840, 1080), 2, hd) == (2, 1)                # a wide area: side by side
+    assert util.choose_grid((0, 0, 1080, 1920), 3, hd) == (1, 3)                # a monitor on its side
+    cols, rows = util.choose_grid((0, 0, 1920, 1080), 4, hd, span=(2, 2))      # one large and three more
+    util.grid_cells(cols, rows, 4, span=(2, 2))                                 # (they fit)
+    assert (cols, rows) == (3, 3)
+
+
+def test_the_options_rules_are_the_table_s():
+    now = 1_797_000_000.0
+    for words, said in ((["kitchen", "--geometry", "0,0,640,360", "--grid", "2x2"],
+                         "`--geometry` does not go with `--grid`, `--screen`"),
+                        (["a", "b", "--geometry", "0,0,640,360"], "`--geometry` takes one camera id."),
+                        (["--fullscreen", "on", "--grid", "2x2"], "`--fullscreen` does not go with `--grid`"),
+                        (["--gap", "4"], "`--cell`, `--span`, `--fill` and `--gap` need `--grid` or `--screen`."),
+                        (["--grid", "3"], "`--grid` is CxR"), (["--geometry", "0,0,0,10"], "x,y,w,h in whole pixels"),
+                        (["--fullscreen", "toggle"], "`--fullscreen` is on or off"),
+                        (["--screen", "a/b"], "a screen's number from 1")):
+        values, bad = api.parse_cli("place", words, now)
+        assert values is None and said in bad["message"] and bad["hint"] == "sara api place", (words, bad)
+    values, _ = api.parse_cli("place", ["a", "--screen", "2", "--grid", "3X2", "--span", "2x1"], now)
+    assert (values["grid"], values["span"], values["cell"], values["gap"]) == ("3x2", "2x1", 1, 0)
+    assert values.given == {"screen", "grid", "span"}
+    assert api.parse_cli("place", ["a", "--geometry", "-1920,0,960,540"], now)[0]["geometry"] == "-1920,0,960,540"
+    bad = api.parse_cli("screens", ["kitchen"], now)[1]
+    assert "takes no camera id" in bad["message"] and "`--json`" in bad["message"]
+
+
+# ---------------------------------------------------------------- the launcher against the world's windows
+
+@pytest.fixture
+def windows(tmp_path):
+    import api_world
+    return api_world.World(tmp_path, windows=True)
+
+
+def run(world, line):
+    out = world.run(line)
+    return [json.loads(x) for x in out["stdout"].splitlines() if x.startswith("{")], out
+
+
+def test_a_read_says_where_the_windows_are_and_which_overlap(windows):
+    got, out = run(windows, "place --json")
+    assert out["exit"] == 0 and [r["camera"] for r in got] == list(windows.windows)
+    by = {r["camera"]: r for r in got}
+    assert by["kitchen"]["overlaps"] == ["hall"] and by["hall"]["overlaps"] == ["kitchen"]
+    assert by["garage"]["screen"] == 2 and by["entrance"]["zoom"] == "0.25,0.25,0.5,0.5"
+    assert all(r["step"] == "read" and r["cells"] == [] and r["grid"] is None for r in got)
+
+
+def test_a_placement_is_read_back_from_the_window_after_the_move(windows, monkeypatch):
+    """A window manager that puts every window 30 pixels lower than asked (a title bar it adds): the reply is
+    where the window is, and a note says what was asked."""
+    import api_world
+    real = api_world._Window.place
+
+    def lower(self, geometry=None, zoom=None, **kw):
+        if geometry:
+            x, y, w, h = util.parse_geom(geometry)
+            geometry = f"{x},{y + 30},{w},{h}"
+        return real(self, geometry, zoom, **kw)
+    monkeypatch.setattr(api_world._Window, "place", lower)
+    monkeypatch.setattr(cams, "PLACE_SETTLE_S", 0.01)
+    got, out = run(windows, "place kitchen hall --screen 1 --grid 2x1 --json")
+    assert out["exit"] == 0
+    k, h = got
+    assert k["step"] == "placed" and k["geometry"] == "0,300,960,540" and k["cells"] == [1] and k["grid"] == "2x1"
+    assert k["notes"] == ["asked 0,270,960,540, got 0,300,960,540: the window manager's choice, or the window's "
+                          "smallest size (96x54)"]
+    assert h["geometry"] == "960,300,960,540" and windows.windows["hall"].normal == (960, 300, 960, 540)
+
+
+def test_a_dry_run_moves_nothing_and_says_what_would_overlap(windows):
+    before = {c: w.normal for c, w in windows.windows.items()}
+    got, out = run(windows, "place kitchen --screen 2 --dry --json")
+    assert out["exit"] == 0 and got[0]["step"] == "dry" and got[0]["grid"] == "1x1"
+    assert got[0]["geometry"] == "1920,0,2489,1400" or got[0]["geometry"].startswith("19")
+    assert set(got[0]["overlaps"]) == {"garage", "office", "entrance"}       # it would cover the right monitor
+    assert {c: w.normal for c, w in windows.windows.items()} == before
+
+
+def test_fullscreen_on_another_screen_and_back(windows):
+    got, _ = run(windows, "place kitchen --fullscreen on --screen 2 --json")
+    r = got[0]
+    assert r["state"] == "fullscreen" and r["screen"] == 2
+    assert set(r["overlaps"]) == {"garage", "office", "entrance"}           # it covers the whole right monitor
+    assert util.screen_at(util.parse_geom(r["geometry"]), windows.windows["kitchen"].screens()) == 2
+    got, _ = run(windows, "place kitchen --fullscreen off --json")
+    assert got[0]["state"] == "normal" and got[0]["screen"] == 2 and got[0]["geometry"] == "2880,540,640,360"
+
+
+def test_cameras_without_a_window_and_a_camera_that_does_not_run(windows):
+    got, out = run(windows, "place porch gate kitchen --json")
+    assert out["exit"] == 1 and [r.get("error") for r in got] == ["not_running", "no_window", None]
+    assert got[0]["hint"] == "sara start porch" and "sara stop gate" in got[1]["message"]
+    got, _ = run(windows, "place --json")
+    assert "gate" not in [r["camera"] for r in got]                          # without ids: windows alone
+
+
+def test_a_camera_started_a_moment_ago_is_waited_for(windows, monkeypatch):
+    """`sara start a b c` then `sara place a b c`: a window whose channel does not answer yet, of a camera started
+    a second ago, is asked again until it answers; one started long ago is not waited for."""
+    import api_world
+    server = windows.servers.pop("kitchen")
+    windows.pids["kitchen"]["started"] = api_world.NOW - 1
+    import threading
+    t0 = time.monotonic()
+    threading.Timer(0.6, lambda: windows.servers.__setitem__("kitchen", server)).start()
+    got, out = run(windows, "place kitchen --json")
+    assert out["exit"] == 0 and got[0]["step"] == "read" and time.monotonic() - t0 >= 0.5
+    windows.servers.pop("kitchen")
+    windows.pids["kitchen"]["started"] = api_world.NOW - 3600
+    t0 = time.monotonic()
+    got, out = run(windows, "place kitchen --json")
+    assert got[0]["error"] == "timeout" and time.monotonic() - t0 < 2
+
+
+def test_screens_without_a_window_ask_qt_in_a_process_of_its_own(windows):
+    """With no window open, a process of Qt's says what screens there are: here the offscreen platform's one."""
+    for cid in windows.windows:
+        windows.pids.pop(cid)
+    got, out = run(windows, "screens --json")
+    assert out["exit"] == 0 and len(got) >= 1 and got[0]["screen"] == 1 and got[0]["cameras"] == []
+    assert api.check_reply("screens", got[0]) == []
+
+
+def test_these_commands_are_in_the_core_and_have_pages_and_no_other_door():
+    core = api.core()
+    for cmd in ("screens", "place"):
+        assert api.synopsis(cmd) in core and api.page(cmd).startswith(f"## sara {cmd}")
+        assert cmd not in api.MCP_TOOLS and cmd not in api.HTTP_COMMANDS
+        assert api.table()["commands"][cmd]["http"] is None
+    assert "sara screens --json" in core and "sara layout save NAME" in core
+    assert {e["error"]: e["http"] for e in api.table()["errors"]}["no_window"] is None
+    assert "| `no_window` | 1 |  |" in core
+
+
+# ---------------------------------------------------------------- the window itself, on two offscreen screens
+
+WINDOW_SCRIPT = textwrap.dedent("""
+    import json, sys, os
+    sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
+    os.environ["QT_QPA_OFFSCREEN_NO_GLX"] = "1"
+    from PySide6.QtGui import QGuiApplication
+    app = QGuiApplication([sys.argv[0]])
+    import logsync
+    from test_gui_window import FakeCore, headless
+    from view import Sara
+    from control import ControlServer
+    out = {"screens": None}
+    if len(QGuiApplication.screens()) != 2:
+        print(json.dumps({"screens": len(QGuiApplication.screens())})); sys.exit(0)
+    core = FakeCore("placed")
+    w = headless(Sara)(core, geometry="100,100,640,360")
+    app.processEvents()
+    core.connected(1920, 1080)
+    srv = ControlServer("x", "cam", core, w, lambda: None)
+    def ask(**req):
+        r = srv.handle(req)
+        for _ in range(5): app.processEvents()
+        return r
+    out["screens"] = ask(cmd="screens")["screens"]
+    out["first"] = ask(cmd="window")
+    out["place"] = ask(cmd="place", geometry="2000,100,960,540", zoom="0.5,0.5,0.5,0.5")
+    out["moved"] = ask(cmd="window")
+    out["full"] = ask(cmd="place", fullscreen="on")
+    out["fullscreen"] = ask(cmd="window")
+    out["back"] = ask(cmd="place", geometry="10,10,320,180")
+    out["normal"] = ask(cmd="window")
+    out["off"] = ask(cmd="place", fullscreen="off", front=True)
+    out["bad"] = ask(cmd="place", geometry="1,2,3")
+    print(json.dumps(out))
+""")
+
+
+def test_the_window_answers_where_it_is_and_takes_its_place(tmp_path):
+    """view.Sara on Qt's offscreen platform with two screens (its configuration file): the screens as `sara
+    screens` gives them, the window's state, a move with a zoom, fullscreen on its screen and out of it for a
+    move (with a note)."""
+    conf = tmp_path / "screens.json"
+    conf.write_text(json.dumps({"synthesizeToplevelWindows": False, "screens": [
+        {"name": "Right", "x": 1920, "y": 0, "width": 2560, "height": 1440, "logicalDpi": 96, "logicalBaseDpi": 96,
+         "dpr": 1},
+        {"name": "Left", "x": 0, "y": 0, "width": 1920, "height": 1080, "logicalDpi": 96, "logicalBaseDpi": 96,
+         "dpr": 2}]}))
+    env = dict(os.environ, QT_QPA_PLATFORM=f"offscreen:configfile={conf}", XDG_CONFIG_HOME=str(tmp_path / "cfg"))
+    r = subprocess.run([sys.executable, "-c", f"ROOT = {ROOT!r}\n" + WINDOW_SCRIPT], capture_output=True, text=True,
+                       env=env, cwd=str(tmp_path), timeout=120)
+    lines = [x for x in r.stdout.splitlines() if x.startswith("{")]
+    assert lines, r.stderr[-2000:]
+    out = json.loads(lines[-1])
+    if not isinstance(out["screens"], list):
+        pytest.skip("this Qt's offscreen platform takes no configuration of screens")
+    left, right = out["screens"]
+    assert (left["screen"], left["name"], left["scale"], right["screen"], right["name"]) == (1, "Left", 2.0, 2, "Right")
+    assert out["first"] == {"ok": True, "geometry": "100,100,640,360", "shown": "100,100,640,360", "zoom": "0,0,1,1",
+                            "state": "normal", "video": [1920, 1080]}
+    assert out["place"] == {"ok": True, "notes": []}
+    assert out["moved"]["geometry"] == "2000,100,960,540" and out["moved"]["zoom"] == "0.5,0.5,0.5,0.5"
+    assert out["fullscreen"]["state"] == "fullscreen" and out["fullscreen"]["geometry"] == "2000,100,960,540"
+    assert out["back"]["notes"] == ["it was fullscreen: it left fullscreen for the move"]
+    assert out["normal"]["state"] == "normal" and out["normal"]["geometry"] == "10,10,320,180"
+    assert out["off"] == {"ok": True, "notes": []}
+    assert out["bad"]["ok"] is False and out["bad"]["error"] == "bad_parameter"

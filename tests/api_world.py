@@ -12,7 +12,9 @@ Three cameras on a clock that stands at 2026-12-12 08:00:00 UTC:
   drive  does not run and has recorded a file a day (1.9 GB each, sparse) from 2026-06-15 to 2026-12-11: what
          `sara keep` is shown with
 and, with `extra=True`, two more for the errors: `door` runs and has had no picture yet, `lane` runs and does not
-answer; the two share a recording folder (lane's name is door's), which `sara keep` refuses.  The rules of
+answer; the two share a recording folder (lane's name is door's), which `sara keep` refuses.  With `windows=True`, six
+cameras that run with a window (kitchen, hall, garden, garage, office, entrance) on two monitors, for `sara screens`
+and `sara place`: a window of Sara's stand-in (_Window) answers on each one's real control server.  The rules of
 `sara keep` live in the world's own settings folder.  The replies are the real code's: the launcher (cams.main) asks each camera's real control server
 (control.ControlServer.handle) over a stand-in for the socket that sends JSON there and back.  Every camera's
 cameras.ini line has a password and a stream key in it, which no reply may carry."""
@@ -228,8 +230,66 @@ class _Core:
         return self._size[1]
 
 
+# Two monitors: the left one plain, the primary one on the right with a panel of 40 pixels at its foot.
+SCREENS = [{"name": "HDMI-1", "primary": False, "x": 0, "y": 0, "width": 1920, "height": 1080,
+            "area": "0,0,1920,1080", "scale": 1.0},
+           {"name": "DP-1", "primary": True, "x": 1920, "y": 0, "width": 2560, "height": 1440,
+            "area": "1920,0,2560,1400", "scale": 1.0}]
+# The windows as a person left them (hall over kitchen), each with its picture's size and zoom.
+WINDOWS = {"kitchen": ("40,40,640,360", (1920, 1080), "0,0,1,1"),
+           "hall": ("600,200,640,360", (1280, 720), "0,0,1,1"),
+           "garden": ("1300,40,560,315", (1920, 1080), "0,0,1,1"),
+           "garage": ("2000,60,960,540", (2560, 1440), "0,0,1,1"),
+           "office": ("3000,60,640,480", (1280, 960), "0,0,1,1"),
+           "entrance": ("2000,700,640,360", (1920, 1080), "0.25,0.25,0.5,0.5")}
+
+
+class _Window:
+    """A camera window as control.py sees one (view.Sara's window_state, screens and place), on the two monitors
+    above, under a window manager that puts a window where it is asked (no smaller than view.py's 96x54)."""
+    render_error = curr_txt = None
+
+    def __init__(self, geometry, video, zoom):
+        from util import parse_geom
+        self.normal, self.video, self.zoom, self.state = parse_geom(geometry), list(video), zoom, "normal"
+        self.full = None                # the screen it is fullscreen on
+
+    def screens(self):
+        from util import number_screens
+        return number_screens(SCREENS)
+
+    def window_state(self):
+        from util import geom_text
+        shown = self.full if self.state == "fullscreen" else self.normal
+        return {"geometry": geom_text(self.normal), "shown": geom_text(shown), "zoom": self.zoom,
+                "state": self.state, "video": self.video}
+
+    def place(self, geometry=None, zoom=None, fullscreen=None, screen=None, front=False):
+        from api import region_text
+        from util import parse_geom, parse_zoom, screen_at
+        notes = []
+        if geometry:
+            if self.state == "fullscreen":
+                notes.append("it was fullscreen: it left fullscreen for the move")
+            x, y, w, h = parse_geom(geometry)
+            self.normal, self.state = (x, y, max(96, w), max(54, h)), "normal"
+        if fullscreen == "off":
+            self.state = "normal"
+        if fullscreen == "on":
+            scr = self.screens()
+            n = screen_at(parse_geom(screen), scr) if screen else screen_at(self.normal, scr)
+            s = next(s for s in scr if s["screen"] == (n or 1))
+            if screen_at(self.normal, scr) != s["screen"]:      # onto that screen first, as view.py does
+                w, h = min(self.normal[2], s["width"]), min(self.normal[3], s["height"])
+                self.normal = (s["x"] + (s["width"] - w) // 2, s["y"] + (s["height"] - h) // 2, w, h)
+            self.full, self.state = (s["x"], s["y"], s["width"], s["height"]), "fullscreen"
+        if zoom:
+            self.zoom = region_text(parse_zoom(zoom))
+        return notes
+
+
 class World:
-    def __init__(self, folder, extra=False):
+    def __init__(self, folder, extra=False, windows=False):
         import activity
         from control import ControlServer
         from PySide6.QtCore import QCoreApplication
@@ -246,6 +306,9 @@ class World:
                  "[yard]", f"url = rtsp://admin:{SECRET}@192.0.2.11/live", "opts = --recent 2m", "",
                  "[porch]", f"url = rtsp://admin:{SECRET}@192.0.2.12/live", f"opts = -t rtmp://192.0.2.99/{SECRET}", "",
                  "[drive]", f"url = rtsp://admin:{SECRET}@192.0.2.15/live", f"opts = -r --recording-dir {videos}", ""]
+        if windows:
+            for cid, (_, video, _) in WINDOWS.items():
+                lines += [f"[{cid}]", f"url = rtsp://admin:{SECRET}@192.0.2.{30 + len(lines) % 50}/live", ""]
         if extra:
             lines += ["[door]", f"url = rtsp://{SECRET}@192.0.2.13/", f"opts = --recording-dir {videos}", "",
                       "[lane]", "name = door", f"url = rtsp://{SECRET}@192.0.2.14/", f"opts = --recording-dir {videos}",
@@ -289,9 +352,18 @@ class World:
             cores["door"] = _Core("door", Recent(60.0, clock=clock), activity.Activity(None, clock=clock),
                                   playing=False, status=f"Connecting...\nrtsp://***:***@192.0.2.13/{SECRET}")
         self.servers = {cid: ControlServer(cid, cid, core, None, lambda: None) for cid, core in cores.items()}
+        self.windows = {}
+        if windows:
+            for cid, (geometry, video, zoom) in WINDOWS.items():
+                self.windows[cid] = _Window(geometry, video, zoom)
+                self.servers[cid] = ControlServer(cid, cid, _Core(cid), self.windows[cid], lambda: None)
         for s in self.servers.values():
             s.started = NOW - 7200      # up for two hours (of the world's clock: the real one passed NOW on its day)
         self.pids = {cid: {"pid": 1000 + i, "control": cid} for i, cid in enumerate(list(cores) + ["lane"] * extra)}
+        self.pids.update({cid: {"pid": 2000 + i, "control": cid, "mode": "window"} for i, cid in
+                          enumerate(self.windows)})
+        for cid, mode in (("gate", "headless+rec"), ("yard", "headless")):
+            self.pids[cid]["mode"] = mode
         self.stop_streams = True        # a stream ends once it has sent what memory holds (control_stream)
         self.opened = []                # (source, format, options) of each connection the launcher made itself
 

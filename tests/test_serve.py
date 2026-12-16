@@ -21,7 +21,7 @@ import api
 import serve
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FIVE = api.ORDER
+FIVE = api.HTTP_COMMANDS            # (screens and place are of the command line alone)
 REAL_TIME = time.time               # the world stops the clock; a few waits here need the real one
 
 
@@ -148,6 +148,23 @@ def test_options_of_the_command_line_alone_are_refused_over_http(world):
             r = lines(got)[0]
             assert got["status"] == 400 and r["error"] == "bad_parameter", path
             assert r["hint"] == "GET /v1/manual/" + path.split("?")[0].split("/")[-1], path     # the page
+
+
+def test_the_commands_of_the_command_line_alone_are_no_requests(world):
+    """`sara screens` and `sara place` arrange the windows of the computer that shows them: the server has no path
+    for them (404 as any path it does not know), its table names none, and neither are MCP tools."""
+    with world.serving():
+        for path in ("/v1/screens", "/v1/place", "/v1/cameras/gate/place", "/v1/place?geometry=0,0,640,360"):
+            got = world.get(path)
+            assert got["status"] == 404 and lines(got)[0]["error"] == "not_found", path
+        table = json.loads(world.get("/v1")["stdout"])
+        assert table["commands"]["place"]["http"] is None and table["commands"]["screens"]["http"] is None
+    assert not {"sara_place", "sara_screens"} & {t["name"] for t in api.tools(notes=True)}
+    assert api.http_request("place", ["kitchen", "--grid", "2x2"]) is None
+    assert api.http_hint("sara place kitchen --geometry 0,0,640,360") is None
+    assert api.tool_hint("sara place kitchen") is None and api.tool_hint("sara screens") is None
+    for cmd in ("screens", "place"):
+        assert f"`sara {cmd}`" not in api.http_text() and api.COMMANDS[cmd]["mcp"] in api.mcp_text()
 
 
 # ---------------------------------------------------------------- the manual's examples are real

@@ -27,11 +27,12 @@ def run_examples():
     if not api_world.utc():
         sys.exit("--examples needs a system whose time zone can be set (time.tzset)")
     out = {}
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as d2:
         world = api_world.World(d)
+        windows = api_world.World(d2, windows=True)     # (screens and place: cameras with windows on two monitors)
         for cmd in api.ORDER:
             for args, _ in api.COMMANDS[cmd]["examples"]:
-                got = world.run(f"{cmd} {args}")
+                got = (world if cmd in api.HTTP_COMMANDS else windows).run(f"{cmd} {args}")
                 got.pop("file", None)               # (where sara stream's video went: a scratch folder)
                 out[f"{cmd} {args}".strip()] = got
     with tempfile.TemporaryDirectory() as d:

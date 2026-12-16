@@ -51,8 +51,9 @@ class Values(dict):
 class P:
     """A parameter: the same name on the command line (--name) and in a query (name=)."""
     def __init__(self, name, type, meaning, default=None, low=None, high=None, choices=None, cli=None,
-                 http=True, required=False, many=False, suffixes=None, mcp=True):
+                 http=True, required=False, many=False, suffixes=None, mcp=True, word=None):
         self.name, self.type, self.meaning, self.default = name, type, meaning, default
+        self.word = word    # the value's word in the synopsis (`--gap PX`) where the type's own does not fit
         self.low, self.high, self.choices, self.required, self.many = low, high, choices, required, many
         self.cli = cli or (None if type == "camera" else f"--{name}")
         self.http, self.suffixes = http, suffixes
@@ -76,7 +77,8 @@ class P:
         if self.type == "text":
             return f"text, {self.high:g} characters at most"
         return {"when": "WHEN", "region": "rx,ry,rw,rh", "flag": "", "json": "a JSON object",
-                "path": "file" if self.name == "o" else "folder"}.get(self.type, "")
+                "path": "file" if self.name == "o" else "folder", "cells": "CxR: columns x rows, 1 to 100 each",
+                "geometry": "x,y,w,h", "screen": "a number from 1, a name, or primary"}.get(self.type, "")
 
     def as_dict(self):
         d = {"name": self.name, "cli": self.cli, "type": self.type, "meaning": self.meaning, "http": self.http}
@@ -147,6 +149,10 @@ VOCABULARY = [
                "wherever a place is said: `region` in a reply and in a note, the value of `look --zoom` (which "
                "shows only that region) and of `note --region`."),
     ("width, height", "Pixels."),
+    ("screen", "A monitor, by its number from 1, left to right, then top to bottom (`sara screens`); an option also "
+               "takes its name or `primary`."),
+    ("geometry", "A window's place, `x,y,w,h`: left edge, top edge, width and height, in the logical pixels `sara "
+                 "screens` gives; the same text in `--geometry`, in a reply and in a layout."),
     ("units", "A name says its unit: `bytes`, `seconds`, `ms` (milliseconds), `_dbfs` (a sound level in decibels "
               "below full scale: 0 is the loudest, -100 silence), `_ratio` (times the baseline), `fps` (pictures "
               "a second). A count has none (`pictures`)."),
@@ -188,6 +194,10 @@ ERRORS = {
     "forbidden": (2, 403, "Over HTTP: the server takes no notes (its owner allows them by starting it with "
                           "`sara serve --notes`), or the request would set a `keep` rule, which is set on the "
                           "computer itself."),
+    "no_window": (1, None, "The camera runs without a window (headless, `sara record`, on standby): nothing to "
+                           "place."),
+    "no_display": (1, None, "No camera window is open and this shell cannot reach the display (ssh, a service); "
+                            "`hint` names it (`DISPLAY=:0 sara screens`)."),
     "refused": (1, 409, "Sara will not delete this camera's files: its folder is shared with another camera's (the "
                         "same folder, or one inside the other), or is a folder such as the home folder; the message "
                         "says which. Its owner gives the camera a folder of its own in cameras.ini."),
@@ -923,9 +933,146 @@ COMMANDS = {
                                                 "yet, the reply says what would go."),
                      ("drive --days 90 --yes", "After their yes (for a person).")],
     },
+    "screens": {
+        "summary": "The monitors, numbered from the left, the part of each that windows can use, and the camera "
+                   "windows on it. Of the command line alone, with `place`.",
+        "http": None,
+        "mcp": "Windows are arranged at the computer that shows them, from its command line (`sara screens`, "
+               "`sara place`): neither `sara serve` nor MCP offers them.",
+        "params": [JSON],
+        "rules": [],
+        "reply": "One line per screen, left to right.",
+        "fields": [
+            OK, CAMERA,
+            F("screen", "integer", "Its number, from 1: left to right, then top to bottom. `place --screen` takes it."),
+            F("name", "string", "The system's name for it (`DP-2`, a display's model, `\\\\.\\DISPLAY1`)."),
+            F("primary", "boolean", "The primary screen (`place` lays a grid there unless `--screen` says another)."),
+            F("x", "integer", "Its left edge; negative for a monitor left of the primary one on macOS and Windows."),
+            F("y", "integer", "Its top edge; negative for one above it."),
+            F("width", "integer", "Its width (logical pixels)."),
+            F("height", "integer", "Its height."),
+            F("area", "string", "x,y,w,h: the part windows can use, without panels, the Dock, the menu bar and the "
+                                "task bar. A grid is laid on this."),
+            F("scale", "number", "Its own pixels per logical pixel (2 on a Retina display; 1.5 at 150 %)."),
+            F("cameras", "list of string", "The camera windows whose centre is on it, in cameras.ini's order."),
+        ],
+        "errors": ["bad_parameter", "no_display", "timeout", "failed"],
+        "notes": [
+            "A running camera window answers (an ssh login reaches it as well); with none open a short process of "
+            "Qt's asks the display, which needs the display's variables in this shell (else `no_display`).",
+        ],
+        "examples": [("--json", "Two monitors: the left one plain, the primary one on the right with a panel at its "
+                                "foot (`area` leaves its 40 pixels out)."),
+                     ("", "The same, for a person: a line a screen.")],
+    },
+    "place": {
+        "summary": "Says where camera windows are, or puts them: in a grid on a screen, at an exact place, with a "
+                   "zoomed region, fullscreen, in front. The reply is where each window really is afterwards and "
+                   "what it overlaps. Of the command line alone, with `screens`.",
+        "http": None,
+        "mcp": "Windows are arranged at the computer that shows them (`sara place`).",
+        "params": [
+            ID_MANY.but(meaning="Camera ids; without one, every camera that has a window. They take a grid's cells "
+                                "in the order named."),
+            P("screen", "screen", "The screen of `--grid` or of `--fullscreen on`. Without `--grid` (and without "
+                                  "`--fullscreen`) the cameras get the grid that suits their number (one camera: "
+                                  "as large as the area allows).",
+              default="primary", word="S"),
+            P("grid", "cells", "Lay a grid of C columns and R rows on the screen's `area`; the cameras take its "
+                               "cells in reading order (left to right, then down), from `--cell`.", word="CxR"),
+            P("cell", "int", "The first camera's cell, counted from 1 in reading order (`--grid 3x2 --cell 5`: the "
+                             "middle of the lower row); the others take the free cells after it.", default=1, low=1,
+              high=10000, word="N"),
+            P("span", "cells", "The first camera takes a block of C x R cells from its cell (`--grid 3x3 --span "
+                               "2x2`: one large window over cells 1, 2, 4, 5); the others take the free cells after "
+                               "it.", word="CxR"),
+            P("fill", "flag", "Each window takes its whole cell (the cells divide the area exactly). Without it "
+                              "each window has the shape of what it shows."),
+            P("gap", "int", "Free pixels between neighbours and to the area's edges (0: edge to edge).", default=0,
+              low=0, high=1000, word="PX"),
+            P("geometry", "geometry", "One window exactly there.", word="x,y,w,h"),
+            P("zoom", "region", "Each window shows this region of its picture (`0,0,1,1`: the whole): the text "
+                                "`look --zoom` takes, so a region chosen on a still goes here unchanged."),
+            P("fullscreen", "choice", "on: fullscreen on its screen (or `--screen`'s); off: back to its geometry. "
+                                      "Never a toggle.", choices=["on", "off"]),
+            P("front", "flag", "Raise the windows above other windows, where the desktop lets a program; no focus "
+                               "is taken."),
+            P("dry", "flag", "Say where the windows would go (`step` dry), move nothing."),
+            JSON,
+        ],
+        "rules": [("not_with", "geometry", "grid", "screen", "cell", "span", "fill", "gap", "fullscreen"),
+                  ("one_camera", "geometry"),
+                  ("not_with", "fullscreen", "grid", "cell", "span", "fill", "gap"),
+                  ("group_needs", ("cell", "span", "fill", "gap"), ("grid", "screen"))],
+        "reply": "One line per camera, in the order named (else cameras.ini's).",
+        "fields": [
+            OK, CAMERA,
+            F("step", "string", "read: nothing was asked to change, the fields say where it is. placed: done; the "
+                                "fields are the window as it is now, asked of it after the move (not what was "
+                                "asked for). dry: nothing done (`--dry`); the fields are what the call would set."),
+            F("geometry", "string", "x,y,w,h of the window; while it is fullscreen, maximized or minimized its normal "
+                                    "place, where it returns to."),
+            F("zoom", "string", "The region of its picture it shows, rx,ry,rw,rh; `0,0,1,1` the whole picture."),
+            F("screen", "integer", "The screen its centre is on; null where it is on none.", null=True),
+            F("state", "string", "normal, fullscreen, maximized or minimized (a placement shows a minimized "
+                                 "window again; `--zoom` alone does not)."),
+            F("grid", "string", "The grid it was placed by (CxR, also one `--screen` chose); null without one.",
+              null=True),
+            F("cells", "list of integer", "The grid's cells it took (several with `--span`); empty without a grid."),
+            F("overlaps", "list of string", "The other camera windows it overlaps now, after the whole call (which "
+                                            "one is in front is not known): empty everywhere means none covers "
+                                            "another."),
+            F("notes", "list of string", "What was done in place of what was asked, and why: the window manager "
+                                         "gave another place (asked and got), a place moved onto a screen, "
+                                         "fullscreen left for the move, a minimized window shown again; usually "
+                                         "empty."),
+        ],
+        "errors": ["unknown_camera", "bad_parameter", "not_running", "no_window", "timeout", "failed"],
+        "notes": [
+            "**A person's words.** \"Three by two on the left monitor\": `sara screens --json` (the left one is 1), "
+            "then `sara place a b c d e f --screen 1 --grid 3x2 --json`. \"The kitchen large, the rest small\": "
+            "`sara place kitchen a b c d e --screen 1 --grid 3x3 --span 2x2 --json` (kitchen takes cells 1, 2, 4, "
+            "5; the others 3, 6, 7, 8, 9; `cells` says which). \"All of them on the right monitor\": "
+            "`sara place --screen 2 --json`. \"Zoom in on the shelf\": `sara look ID --json`, choose the region on "
+            "the still, then `sara place ID --zoom rx,ry,rw,rh`. \"A little larger, more to the right, swap these "
+            "two\": read `geometry` (`sara place ID --json`), change the numbers, give them back with "
+            "`--geometry`, one window a call.",
+            "**As it was.** Before rearranging windows a person arranged, keep their arrangement: `sara layout save "
+            "NAME`; `sara layout apply NAME` brings it back (also a good way to keep a new one). Windows also "
+            "remember their own place and zoom across restarts.",
+            "**The shape.** Without `--fill` a window has the shape of what it shows (its zoomed region, else the "
+            "whole picture): the cells get the shape most of the cameras have, the block of cells is centred on the "
+            "area, and a camera of another shape is as large as fits its cell, centred in it. A window of another "
+            "shape than its picture (`--fill`, `--geometry`) shows more of the picture around a zoomed region, or "
+            "bars beside the whole picture; `--zoom` then chooses what is seen.",
+            "**Coordinates** are logical pixels, those of `sara screens`: on macOS and Windows a monitor left of or "
+            "above the primary one has negative `x` or `y`. A window that would be on no screen is moved onto the "
+            "nearest one (`notes`). `area` leaves panels out; a window may still be put over them with `--geometry`.",
+            "**What may differ.** The window manager has the last word: a window can end elsewhere or larger than "
+            "asked (its smallest size is 96x54), and `notes` then says what was asked and what it got. On GNOME and "
+            "KDE under Wayland Sara's windows run under XWayland so that they can be placed; a window started as a "
+            "native Wayland window there cannot set its own position (a note says so). `--front` is a request the "
+            "desktop may refuse.",
+            "**From any shell.** Running windows are reached from any shell of the same user, also an ssh login or "
+            "an agent's shell without the desktop's variables; only opening a window needs the display "
+            "(`DISPLAY=:0 sara start ID` on X11). A camera that does not run answers `not_running`: its window is "
+            "placed once it runs (`sara start ID`). One started a moment ago is waited for until it answers.",
+        ],
+        "examples": [("--json", "Where the windows are: as a person left them, two of them over each other."),
+                     ("kitchen hall garden garage office entrance --screen 1 --grid 3x2 --json",
+                      "Six windows three by two on the left monitor; `office` has a picture of another shape, so its "
+                      "window is narrower, centred in its cell."),
+                     ("kitchen hall garden garage --screen 2 --grid 3x3 --span 2x2 --gap 8 --dry",
+                      "The kitchen large and three beside and under it on the right monitor, 8 pixels apart: what "
+                      "it would do (for a person)."),
+                     ("garage --zoom 0.5,0.4,0.5,0.6 --front --json", "The lower right part of the garage's "
+                                                                      "picture, its window in front."),
+                     ("porch gate", "A camera that does not run, and one that runs without a window (for a person).")],
+    },
 }
 
-ORDER = ("cameras", "events", "samples", "look", "clip", "stream", "note", "keep")
+ORDER = ("cameras", "events", "samples", "look", "clip", "stream", "note", "keep", "screens", "place")
+HTTP_COMMANDS = tuple(c for c in ORDER if COMMANDS[c]["http"])     # the others are of the command line alone
 
 
 # ---------------------------------------------------------------------- reading a request
@@ -959,7 +1106,16 @@ def rule_text(cmd, rule):
         return f"{f(names[0])} needs " + " or ".join(f(n) for n in names[1:]) + "."
     if kind == "apart":                         # (names: the two, and why)
         return f"{f(names[0])} does not go with {f(names[1])}: {names[2]}."
+    if kind == "not_with":                      # (names: one, and those it does not go with)
+        return f"{f(names[0])} does not go with " + _either([f(n) for n in names[1:]], "or") + "."
+    if kind == "group_needs":                   # (names: those that need, and those one of which they need)
+        return _either([f(n) for n in names[0]], "and") + " need " + _either([f(n) for n in names[1]], "or") + "."
     raise ValueError(kind)
+
+
+def _either(words, conj):
+    """`a`, `b` or `c`."""
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + f" {conj} {words[-1]}"
 
 
 def failure(code, message, camera=None, hint=None, **facts):
@@ -1038,6 +1194,25 @@ def _value(cmd, p, text, now):
             return None, _bad(cmd, f"{name} is rx,ry,rw,rh, fractions of the picture from 0 to 1 "
                                    f"(0.5,0.5,0.5,0.5 is the lower right quarter), not {text!r}.")
         return region_text(z), None
+    if p.type == "cells":
+        from util import parse_cells
+        cr = parse_cells(text)
+        if cr is None:
+            return None, _bad(cmd, f"{name} is CxR, columns x rows from 1 to 100 (`3x2`: three columns, two rows), "
+                                   f"not {text!r}.")
+        return f"{cr[0]}x{cr[1]}", None
+    if p.type == "geometry":
+        from util import parse_geom, geom_text
+        g = parse_geom(text)
+        if g is None:
+            return None, _bad(cmd, f"{name} is x,y,w,h in whole pixels, the width and height above 0 "
+                                   f"(`0,0,1280,720`), not {text!r}.")
+        return geom_text(g), None
+    if p.type == "screen":
+        if not re.fullmatch(r"[\w .:\\-]{1,64}", text):
+            return None, _bad(cmd, f"{name} is a screen's number from 1, its name or `primary` (`sara screens`), not "
+                                   f"{text[:40]!r}.")
+        return text, None
     if p.type == "path":
         if p.suffixes and not text.lower().endswith(tuple(p.suffixes)):
             return None, _bad(cmd, f"{name} names a {' or '.join(p.suffixes)} file, not {text!r}.")
@@ -1063,6 +1238,9 @@ def parse(cmd, pairs, now=None, door="cli", params=None):
     given, ids, texts = {}, [], {}
     for name, text in pairs:
         p = by_name.get(name)
+        if p is None and name == "camera" and door == "cli":
+            return None, _bad(cmd, f"sara {cmd} takes no camera id, not {str(text)[:40]!r}; it takes "
+                                   + ", ".join(f"`{flag_text(q)}`" for q in params) + ".")
         if p is None:
             if door != "cli":
                 known = ", ".join(f"`{q.name}`" for q in params if q.http) or "nothing"
@@ -1109,6 +1287,11 @@ def parse(cmd, pairs, now=None, door="cli", params=None):
             broken = a is not None and given.get("as", param(cmd, "as").default) not in names[1:]
         elif kind == "needs_any":
             broken = a is not None and all(given.get(n) is None for n in names[1:])
+        elif kind == "not_with":
+            broken = a is not None and any(given.get(n) is not None for n in names[1:])
+        elif kind == "group_needs":
+            broken = (any(given.get(n) is not None for n in names[0])
+                      and all(given.get(n) is None for n in names[1]))
         if broken:
             text = rule_text(cmd, rule)
             if kind == "order":
@@ -1204,6 +1387,8 @@ def http_request(cmd, words):
     """A command line's words of `cmd` -> the same request over HTTP, `GET /v1/...?...`; None where it has a part
     HTTP does not take."""
     from urllib.parse import quote
+    if not COMMANDS[cmd]["http"]:
+        return None                             # (a command of the command line alone)
     pairs = cli_pairs(cmd, words)
     ids = [v for n, v in pairs if n == "camera"]
     camera = None
@@ -1342,6 +1527,7 @@ def table():
         "vocabulary": [{"term": t, "meaning": m} for t, m in VOCABULARY],
         "envelope": [f.as_dict() for f in ENVELOPE],
         "failure": [f.as_dict() for f in FAILURE],
+        # (an error whose http is None comes from a command of the command line alone)
         "errors": [{"error": c, "exit": None if c in HTTP_ONLY else e, "http": h, "meaning": m}
                    for c, (e, h, m) in ERRORS.items()],
         "http": {"manual": f"GET {HTTP_PREFIX}/manual", "table": f"GET {HTTP_PREFIX}",
@@ -1350,7 +1536,8 @@ def table():
                  "at_once": HTTP_AT_ONCE},
         "objects": {k: [f.as_dict() for f in v] for k, v in OBJECTS.items()},
         "commands": {c: {"summary": COMMANDS[c]["summary"], "cli": synopsis(c),
-                         "http": f"{COMMANDS[c]['http'][0]} {HTTP_PREFIX}{COMMANDS[c]['http'][1]}",
+                         "http": (f"{COMMANDS[c]['http'][0]} {HTTP_PREFIX}{COMMANDS[c]['http'][1]}"
+                                  if COMMANDS[c]["http"] else None),
                          "params": [p.as_dict() for p in COMMANDS[c]["params"]],
                          "rules": [rule_text(c, r) for r in COMMANDS[c]["rules"]],
                          "reply": COMMANDS[c]["reply"],
@@ -1378,7 +1565,7 @@ def _synopsis_parts(cmd):
         if p.type == "camera":
             parts.append("ID" if p.required else "[ID ...]")
             continue
-        word = {"when": "WHEN", "int": p.name.upper(), "float": p.name.upper(), "region": "rx,ry,rw,rh",
+        word = p.word or {"when": "WHEN", "int": p.name.upper(), "float": p.name.upper(), "region": "rx,ry,rw,rh",
                 "path": "FILE" if p.name == "o" else "DIR", "kinds": "KIND,..." if p.many else "KIND",
                 "choice": "|".join(p.choices or []), "text": p.name.upper(), "json": "JSON"}.get(p.type)
         if p.name == "wait":
@@ -1405,7 +1592,7 @@ def usage(indent=2, width=118):
     out.append(" " * indent + "sara api [PAGE] [--all | --json | --openapi]  these commands' manual, for programs "
                               "and AI agents: its core, a command's page, all (docs/agents.md)")
     out.append(" " * indent + "sara serve [--bind ADDRESS] [--port PORT] [--cert FILE --key FILE] [--notes]  the same "
-                              "over HTTP (REST and MCP), for an agent elsewhere")
+                              "but screens and place, over HTTP (REST and MCP), for an agent elsewhere")
     out.append(" " * indent + "sara mcp [--notes]".ljust(41) + "the reading commands as MCP tools, for an AI app on "
                               "this computer")
     return "\n".join(out)
@@ -1454,7 +1641,7 @@ def _param_rows(cmd):
         if p.type == "camera" and p.many:
             opt = "ID ..."
         default = "required" if p.required else ("" if p.default is None else f"`{p.default}`")
-        door = "" if p.http or not HTTP else " (command line alone)"
+        door = "" if p.http or not HTTP or not COMMANDS[cmd]["http"] else " (command line alone)"
         rows.append(f"| {opt} | {_md(p.range_text())} | {default} | {_md(p.meaning)}{door} |")
     return rows + [""]
 
@@ -1553,7 +1740,8 @@ document, `sara api --json` the table they are made from."""
 COMMANDS_AFTER = """\
 No command starts, stops or changes a camera (the computer's owner does that), and no reply carries a camera's
 address or password. `note` only adds a record. Only a `keep` rule deletes: whole files older than it, and a rule
-that would delete files now is confirmed first."""
+that would delete files now is confirmed first. `screens` and `place` arrange the windows of running cameras on this
+computer's monitors: of its command line alone, not over HTTP or MCP."""
 
 WAY = """\
 ## A way of working, cheapest first
@@ -1573,6 +1761,10 @@ WAY = """\
 
 To be woken by what happens next: `sara events ID --wait S --json` in the background ends with the first new
 record (page `events`, "Being woken").
+
+To arrange windows: `sara screens --json` (the monitors), then
+`sara place ID ... --screen S --grid CxR --json`; its reply is where each window ended up, and `overlaps` empty
+everywhere means none covers another. Before changing a person's arrangement, `sara layout save NAME` (`sara layout apply NAME` brings it back).
 
 A JPEG or a video's picture of W x H pixels costs a model about W x H / 784 tokens (1280x720: about 1200;
 640x360: about 300; a sheet is one picture). Read the file a reply's `path` names (over HTTP: GET its `url`);
@@ -1717,8 +1909,9 @@ def core():
     out += _field_rows(shared_fields()) + ["", "A reply that has nothing has `ok: false` and:", ""]
     out += _field_rows(FAILURE) + [""]
     out += ["| error | exit | HTTP | meaning |", "|---|---|---|---|"]
-    out += [f"| `{c}` | {'' if c in HTTP_ONLY else e} | {h} | {_md(m)} |" for c, (e, h, m) in ERRORS.items()]
-    out += ["", "The exit code is 0 when every reply is ok, 2 when the request itself is wrong, else 1.", "",
+    out += [f"| `{c}` | {'' if c in HTTP_ONLY else e} | {h or ''} | {_md(m)} |" for c, (e, h, m) in ERRORS.items()]
+    out += ["", "The exit code is 0 when every reply is ok, 2 when the request itself is wrong, else 1. A code without "
+            "an exit code comes over HTTP alone, one without an HTTP status on the command line alone.", "",
             WAY, "", HTTP_CORE.format(prefix=HTTP_PREFIX), "", LIMITS, "", "## Version", "",
             f"`api: {API}`. Fields and options are added without changing it; one that is renamed or removed "
             f"raises it.", ""]
@@ -1778,7 +1971,7 @@ def _shell(word):
 
 def http_text():
     """The manual's part on `sara serve`."""
-    rows = [f"| `{COMMANDS[c]['http'][0]} {http_path(c)}` | `sara {c}` |" for c in ORDER]
+    rows = [f"| `{COMMANDS[c]['http'][0]} {http_path(c)}` | `sara {c}` |" for c in ORDER if COMMANDS[c]["http"]]
     rows += [f"| `GET {HTTP_FILES}NAME` | the JPEG or MP4 a reply's `url` names |",
              f"| `GET {HTTP_PREFIX}` | `sara api --json`: the table the manual is made from |",
              f"| `GET {HTTP_PREFIX}/manual` | `sara api`: the core; `/manual/CMD` a page (`sara api CMD`), "
@@ -1943,7 +2136,7 @@ def openapi():
     comps = {k: _object_schema(v) for k, v in OBJECTS.items()}
     comps["failure"] = _object_schema(ENVELOPE + FAILURE)
     paths = {}
-    for c in ORDER:
+    for c in HTTP_COMMANDS:
         spec = COMMANDS[c]
         method, path = spec["http"]
         params = []
@@ -2178,7 +2371,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                      '"2026-12-12 07:59:58.0"}], "columns": 2, '
                                                                      '"source_width": 640, "source_height": 360, '
                                                                      '"region": "0,0,1,1", "age_seconds": 2.0, '
-                                                                     '"decoded": 4, "ms": 13, "notes": []}\n',
+                                                                     '"decoded": 4, "ms": 11, "notes": []}\n',
                                                            'type': 'application/x-ndjson'},
  'GET /v1/cameras/gate/samples?from=02:13:20&to=02:13:21': {'status': 200,
                                                             'stdout': '{"ok": true, "camera": "gate", "from": '
@@ -2382,7 +2575,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                   '1797062398.04, "time": "2026-12-12 '
                                                                   '07:59:58.0"}], "columns": 2, "source_width": '
                                                                   '640, "source_height": 360, "region": "0,0,1,1", '
-                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 7, '
+                                                                  '"age_seconds": 2.0, "decoded": 4, "ms": 11, '
                                                                   '"notes": []}\n'},
  'look gate --json': {'exit': 0,
                       'stdout': '{"ok": true, "camera": "gate", "path": '
@@ -2390,14 +2583,14 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                 '"bytes": 5375, "width": 640, "height": 360, "stills": [{"t": 1797062399.94, '
                                 '"time": "2026-12-12 07:59:59.9"}], "columns": 1, "source_width": 640, '
                                 '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.1, "decoded": 20, '
-                                '"ms": 8, "notes": []}\n'},
+                                '"ms": 7, "notes": []}\n'},
  'look porch --json': {'exit': 0,
                        'stdout': '{"ok": true, "camera": "porch", "path": '
                                  '"/run/user/1000/sara/look/porch-20261212-080000-000.jpg", "source": "camera", '
                                  '"bytes": 5343, "width": 640, "height": 360, "stills": [{"t": 1797062400.0, '
                                  '"time": "2026-12-12 08:00:00.0"}], "columns": 1, "source_width": 640, '
                                  '"source_height": 360, "region": "0,0,1,1", "age_seconds": 0.0, "decoded": 1, '
-                                 '"ms": 42, "notes": ["porch is not running: connected for this still"]}\n'},
+                                 '"ms": 48, "notes": ["porch is not running: connected for this still"]}\n'},
  'note gate --kind animal --by assistant --from 1797041600.04 --to 1797041605.94 --region 0.06,0.64,0.8,0.17 --text "fox, going to the back yard"': {'exit': 0,
                                                                                                                                                      'stdout': 'written: '
                                                                                                                                                                'gate  '
@@ -2463,6 +2656,131 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                                    'event files, and a note goes into them: its '
                                                                    'owner turns them on with --events in its '
                                                                    'opts.", "hint": "sara cameras"}\n'},
+ 'place --json': {'exit': 0,
+                  'stdout': '{"ok": true, "camera": "kitchen", "step": "read", "geometry": "40,40,640,360", '
+                            '"zoom": "0,0,1,1", "screen": 1, "state": "normal", "grid": null, "cells": [], '
+                            '"overlaps": ["hall"], "notes": []}\n'
+                            '{"ok": true, "camera": "hall", "step": "read", "geometry": "600,200,640,360", "zoom": '
+                            '"0,0,1,1", "screen": 1, "state": "normal", "grid": null, "cells": [], "overlaps": '
+                            '["kitchen"], "notes": []}\n'
+                            '{"ok": true, "camera": "garden", "step": "read", "geometry": "1300,40,560,315", '
+                            '"zoom": "0,0,1,1", "screen": 1, "state": "normal", "grid": null, "cells": [], '
+                            '"overlaps": [], "notes": []}\n'
+                            '{"ok": true, "camera": "garage", "step": "read", "geometry": "2000,60,960,540", '
+                            '"zoom": "0,0,1,1", "screen": 2, "state": "normal", "grid": null, "cells": [], '
+                            '"overlaps": [], "notes": []}\n'
+                            '{"ok": true, "camera": "office", "step": "read", "geometry": "3000,60,640,480", '
+                            '"zoom": "0,0,1,1", "screen": 2, "state": "normal", "grid": null, "cells": [], '
+                            '"overlaps": [], "notes": []}\n'
+                            '{"ok": true, "camera": "entrance", "step": "read", "geometry": "2000,700,640,360", '
+                            '"zoom": "0.25,0.25,0.5,0.5", "screen": 2, "state": "normal", "grid": null, "cells": '
+                            '[], "overlaps": [], "notes": []}\n'},
+ 'place garage --zoom 0.5,0.4,0.5,0.6 --front --json': {'exit': 0,
+                                                        'stdout': '{"ok": true, "camera": "garage", "step": '
+                                                                  '"placed", "geometry": "0,540,640,360", "zoom": '
+                                                                  '"0.5,0.4,0.5,0.6", "screen": 1, "state": '
+                                                                  '"normal", "grid": null, "cells": [], '
+                                                                  '"overlaps": [], "notes": []}\n'},
+ 'place kitchen hall garden garage --screen 2 --grid 3x3 --span 2x2 --gap 8 --dry': {'exit': 0,
+                                                                                     'stdout': 'kitchen  screen 2  '
+                                                                                               'cells 1,2,4,5 of '
+                                                                                               '3x3  '
+                                                                                               '1976,10,1629,916  '
+                                                                                               '(dry: not moved)\n'
+                                                                                               'hall     screen 2  '
+                                                                                               'cell 3 of 3x3  '
+                                                                                               '3613,8,811,456  '
+                                                                                               '(dry: not moved)\n'
+                                                                                               'garden   screen 2  '
+                                                                                               'cell 6 of 3x3  '
+                                                                                               '3613,472,811,456  '
+                                                                                               '(dry: not moved)\n'
+                                                                                               'garage   screen 2  '
+                                                                                               'cell 7 of 3x3  '
+                                                                                               '1976,936,811,456  '
+                                                                                               '(dry: not '
+                                                                                               'moved)\n'},
+ 'place kitchen hall garden garage office entrance --screen 1 --grid 3x2 --json': {'exit': 0,
+                                                                                   'stdout': '{"ok": true, '
+                                                                                             '"camera": "kitchen", '
+                                                                                             '"step": "placed", '
+                                                                                             '"geometry": '
+                                                                                             '"0,180,640,360", '
+                                                                                             '"zoom": "0,0,1,1", '
+                                                                                             '"screen": 1, '
+                                                                                             '"state": "normal", '
+                                                                                             '"grid": "3x2", '
+                                                                                             '"cells": [1], '
+                                                                                             '"overlaps": [], '
+                                                                                             '"notes": []}\n'
+                                                                                             '{"ok": true, '
+                                                                                             '"camera": "hall", '
+                                                                                             '"step": "placed", '
+                                                                                             '"geometry": '
+                                                                                             '"640,180,640,360", '
+                                                                                             '"zoom": "0,0,1,1", '
+                                                                                             '"screen": 1, '
+                                                                                             '"state": "normal", '
+                                                                                             '"grid": "3x2", '
+                                                                                             '"cells": [2], '
+                                                                                             '"overlaps": [], '
+                                                                                             '"notes": []}\n'
+                                                                                             '{"ok": true, '
+                                                                                             '"camera": "garden", '
+                                                                                             '"step": "placed", '
+                                                                                             '"geometry": '
+                                                                                             '"1280,180,640,360", '
+                                                                                             '"zoom": "0,0,1,1", '
+                                                                                             '"screen": 1, '
+                                                                                             '"state": "normal", '
+                                                                                             '"grid": "3x2", '
+                                                                                             '"cells": [3], '
+                                                                                             '"overlaps": [], '
+                                                                                             '"notes": []}\n'
+                                                                                             '{"ok": true, '
+                                                                                             '"camera": "garage", '
+                                                                                             '"step": "placed", '
+                                                                                             '"geometry": '
+                                                                                             '"0,540,640,360", '
+                                                                                             '"zoom": "0,0,1,1", '
+                                                                                             '"screen": 1, '
+                                                                                             '"state": "normal", '
+                                                                                             '"grid": "3x2", '
+                                                                                             '"cells": [4], '
+                                                                                             '"overlaps": [], '
+                                                                                             '"notes": []}\n'
+                                                                                             '{"ok": true, '
+                                                                                             '"camera": "office", '
+                                                                                             '"step": "placed", '
+                                                                                             '"geometry": '
+                                                                                             '"720,540,480,360", '
+                                                                                             '"zoom": "0,0,1,1", '
+                                                                                             '"screen": 1, '
+                                                                                             '"state": "normal", '
+                                                                                             '"grid": "3x2", '
+                                                                                             '"cells": [5], '
+                                                                                             '"overlaps": [], '
+                                                                                             '"notes": []}\n'
+                                                                                             '{"ok": true, '
+                                                                                             '"camera": '
+                                                                                             '"entrance", "step": '
+                                                                                             '"placed", '
+                                                                                             '"geometry": '
+                                                                                             '"1280,540,640,360", '
+                                                                                             '"zoom": '
+                                                                                             '"0.25,0.25,0.5,0.5", '
+                                                                                             '"screen": 1, '
+                                                                                             '"state": "normal", '
+                                                                                             '"grid": "3x2", '
+                                                                                             '"cells": [6], '
+                                                                                             '"overlaps": [], '
+                                                                                             '"notes": []}\n'},
+ 'place porch gate': {'exit': 1,
+                      'stdout': 'porch  not_running: porch is not running: its window is placed once it runs.\n'
+                                '       hint: sara start porch\n'
+                                'gate  no_window: gate has no window (it runs headless, as `sara record` starts '
+                                'it): there is nothing to place; its owner opens one with `sara stop gate` and '
+                                '`sara start gate`.\n'},
  'samples gate --from 02:13:18 --to 02:13:24 --json': {'exit': 0,
                                                        'stdout': '{"ok": true, "camera": "gate", "from": {"t": '
                                                                  '1797041598.0, "time": "2026-12-12 02:13:18.0"}, '
@@ -2508,6 +2826,17 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                                                           '-20.3\n'
                                                           '07:19:42.0        10       9000         1907      250   '
                                                           '-50.2\n'},
+ 'screens': {'exit': 0,
+             'stdout': '1  HDMI-1  1920x1080 at 0,0  usable 0,0,1920,1080  cameras: kitchen, hall, garden\n'
+                       '2  DP-1  2560x1440 at 1920,0  primary  usable 1920,0,2560,1400  cameras: garage, office, '
+                       'entrance\n'},
+ 'screens --json': {'exit': 0,
+                    'stdout': '{"ok": true, "camera": null, "screen": 1, "name": "HDMI-1", "primary": false, "x": '
+                              '0, "y": 0, "width": 1920, "height": 1080, "area": "0,0,1920,1080", "scale": 1.0, '
+                              '"cameras": ["kitchen", "hall", "garden"]}\n'
+                              '{"ok": true, "camera": null, "screen": 2, "name": "DP-1", "primary": true, "x": '
+                              '1920, "y": 0, "width": 2560, "height": 1440, "area": "1920,0,2560,1400", "scale": '
+                              '1.0, "cameras": ["garage", "office", "entrance"]}\n'},
  'stream gate --from -10s --json > gate.mkv': {'exit': 0,
                                                'stderr': '{"ok": true, "camera": "gate", "start": {"t": '
                                                          '1797062388.04, "time": "2026-12-12 07:59:48.0"}, '

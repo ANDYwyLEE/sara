@@ -3015,8 +3015,354 @@ def keep_unattended(config, now=None, log=None):
     return out
 
 
+# ------------------------------------------------------------------ sara screens, sara place
+# The camera windows on this computer's monitors, of the command line alone (api.py: "http" None).  The launcher
+# asks the windows over their control channels (control.py: `window`, `screens`, `place`); the arithmetic of the
+# grids and the screens' numbering is util's, the same for the window and here.
+
+SCREENS_HELPER_S = 15.0     # the process that asks Qt for the screens while no window is open: this long at most
+PLACE_SETTLE_S = 0.15       # after a move, a window is asked again this long after, until two answers agree ...
+PLACE_SETTLE_MAX_S = 1.5    # ... or this long has passed (window managers move windows when they get to it)
+
+
+def _window_cameras(cams, running):
+    """Ids of the running cameras that were started with a window, in cameras.ini's order."""
+    return [c.id for c in cams if c.id in running and str(running[c.id].get("mode", "window")).startswith("window")]
+
+
+def _ask_window(cid, entry, request):
+    """A camera window's reply to one request; a camera started a moment ago that does not answer yet is waited
+    for until START_ANSWER_S after its start (`sara start a b c` and `sara place a b c` run one after the other)."""
+    reply = control(entry.get("control"), request)
+    started = entry.get("started")
+    if reply is None and isinstance(started, (int, float)):
+        deadline = time.monotonic() + START_ANSWER_S - (time.time() - started)
+        while reply is None and time.monotonic() < deadline:
+            time.sleep(0.25)
+            reply = control(entry.get("control"), request)
+    return reply
+
+
+def _ask_windows(entries, request):
+    """{id: reply or None} of each {id: pid-file entry}, asked side by side; `request` the same for each, or {id:
+    its own}."""
+    out = {}
+
+    def ask(cid, entry):
+        out[cid] = _ask_window(cid, entry, request.get(cid) if "cmd" not in request else request)
+
+    threads = [threading.Thread(target=ask, args=item, daemon=True) for item in entries.items()]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    return out
+
+
+def _no_answer(cmd, cid, reply):
+    """A window's reply that is no answer, as the command's failure."""
+    import api
+    if reply and reply.get("error") == "no_window":
+        return api.failure("no_window", f"{cid} has no window ({str(reply.get('message')).split(': ', 1)[-1]}): there "
+                                        f"is nothing to place; its owner opens one with `sara stop {cid}` and "
+                                        f"`sara start {cid}`.", cid)
+    return _from_camera(cmd, cid, reply, {}, 3)
+
+
+def _helper_screens(defaults, env):
+    """The screens from a process of its own that opens Qt on the display (util.print_screens): `sara screens`
+    while no window is open -> (screens, None) or (None, failure)."""
+    import api
+    from util import window_platform
+    e = child_env(env)
+    if no_display(e):
+        return None, api.failure("no_display", "No camera window is open, and this shell has no display to ask "
+                                               "(DISPLAY and WAYLAND_DISPLAY are not set): name the desktop's display "
+                                               "(`echo $DISPLAY` in its terminal), or open a window first.",
+                                 hint="DISPLAY=:0 sara screens")
+    platform, _ = window_platform(e)             # the platform a window would have: the same coordinates
+    if platform and e.get("QT_QPA_PLATFORM") != "offscreen":      # (the tests' screens are no display's)
+        e["QT_QPA_PLATFORM"] = platform
+    try:
+        r = subprocess.run([python_exe(defaults), "-c", "import util; util.print_screens()"], cwd=HERE, env=e,
+                           capture_output=True, text=True, timeout=SCREENS_HELPER_S, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return None, api.failure("timeout", f"Qt did not say what screens there are in {SCREENS_HELPER_S:.0f} s.",
+                                 hint="sara screens")
+    except OSError as e_:
+        return None, api.failure("failed", f"cannot run {python_exe(defaults)}: {e_}.")
+    for line in reversed(r.stdout.splitlines()):
+        try:
+            got = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(got, list) and got:
+            return got, None
+    why = " ".join((r.stderr or "").strip().splitlines()[-1:])[:200] or f"exit {r.returncode}"
+    return None, api.failure("failed", f"Qt could not say what screens there are: {why}.")
+
+
+def _screens_now(defaults, env, windows, running):
+    """The screens, asked of the first camera window that answers, else of a process of Qt's own -> (screens,
+    None) or (None, failure)."""
+    for cid in windows:
+        reply = control(running[cid].get("control"), {"cmd": "screens"})
+        if reply and reply.get("ok") and reply.get("screens"):
+            return reply["screens"], None
+    return _helper_screens(defaults, env)
+
+
+def _rect(text):
+    return parse_geom(text) if text else None
+
+
+def screens_line(r):
+    """What `sara screens` prints for one screen."""
+    head = f"{r['screen']}  {r['name'] or '?'}  {r['width']}x{r['height']} at {r['x']},{r['y']}"
+    tags = (["primary"] if r["primary"] else []) + [f"usable {r['area']}"] + \
+        ([f"scale {r['scale']:g}"] if r["scale"] != 1 else [])
+    return f"{head}  {'  '.join(tags)}  cameras: {', '.join(r['cameras']) or 'none'}"
+
+
+def cmd_screens(values, defaults, env, cams, as_json):
+    import api
+    running = _running()
+    windows = _window_cameras(cams, running)
+    screens, bad = _screens_now(defaults, env, windows, running)
+    if bad:
+        _put("screens", bad, as_json)
+        return api.exit_code([bad])
+    states = _ask_windows({c: running[c] for c in windows}, {"cmd": "window"})
+    from util import screen_at
+    on = {}
+    for cid in windows:
+        st = states.get(cid) or {}
+        n = screen_at(_rect(st.get("shown") or st.get("geometry")), screens) if st.get("ok") else None
+        on.setdefault(n, []).append(cid)
+    for s in screens:
+        reply = {"ok": True, "camera": None, **{k: s.get(k) for k in ("screen", "name", "primary", "x", "y", "width",
+                                                                       "height", "area", "scale")},
+                 "cameras": on.get(s["screen"], [])}
+        _put("screens", reply, as_json, screens_line)
+    return 0
+
+
+def _which_screen(text, screens):
+    """--screen's text -> the numbered screen it names, or None."""
+    t = str(text).strip()
+    if t.lower() == "primary":
+        return next((s for s in screens if s.get("primary")), screens[0])
+    if t.isdigit():
+        return next((s for s in screens if s["screen"] == int(t)), None)
+    return next((s for s in screens if str(s.get("name", "")).lower() == t.lower()), None)
+
+
+def _ratio(state, zoom=None):
+    """The shape (width / height) of what a window shows: its zoomed region of its picture; None before its first
+    picture."""
+    video = state.get("video")
+    z = parse_zoom(zoom or state.get("zoom") or "0,0,1,1") or (0.0, 0.0, 1.0, 1.0)
+    if not video or not video[0] or not video[1]:
+        return None
+    return (z[2] * video[0]) / (z[3] * video[1])
+
+
+def place_line(r, w):
+    """What `sara place` prints for one camera."""
+    parts = [f"{r['camera']:<{w}}", f"screen {r['screen'] if r['screen'] is not None else '-'}"]
+    if r["cells"]:
+        c = r["cells"]
+        parts.append(f"cell{'s' if len(c) > 1 else ''} {','.join(map(str, c))} of {r['grid']}")
+    parts.append(r["geometry"])
+    if r["state"] != "normal":
+        parts.append(r["state"])
+    if r["zoom"] not in ("0,0,1,1",):
+        parts.append(f"zoom {r['zoom']}")
+    if r["overlaps"]:
+        parts.append(f"overlaps {', '.join(r['overlaps'])}")
+    if r["step"] == "dry":
+        parts.append("(dry: not moved)")
+    return "  ".join(parts) + "".join(f"\n{'':<{w}}  note: {n}" for n in r["notes"])
+
+
+def _settled(entries, ids):
+    """{id: window reply} of the windows just moved, asked again until two answers in a row agree for each (or
+    PLACE_SETTLE_MAX_S passed) -> (replies, ids that were still moving)."""
+    last, t0 = {}, time.monotonic()
+    pending = list(ids)
+    while True:
+        time.sleep(PLACE_SETTLE_S)
+        got = _ask_windows({c: entries[c] for c in pending}, {"cmd": "window"})
+        keys = ("geometry", "shown", "zoom", "state")
+        still = []
+        for cid in pending:
+            now = got.get(cid)
+            if now is None or not now.get("ok") or cid not in last or \
+                    any(now.get(k) != last[cid].get(k) for k in keys):
+                still.append(cid)
+            if now is not None:
+                last[cid] = now
+        pending = still
+        if not pending or time.monotonic() - t0 >= PLACE_SETTLE_MAX_S:
+            return last, pending
+
+
+def cmd_place(values, defaults, env, cams, as_json):
+    import api
+    from util import screen_at, overlap, grid_cells, choose_grid, grid_rects, geom_text
+    running = _running()
+    windows = _window_cameras(cams, running)
+    named = list(dict.fromkeys(values["camera"]))
+    ids = named or windows
+    w = max([len(c) for c in ids] or [1])
+    if not ids:
+        bad = api.failure("not_running", "No camera has a window open: `sara cameras` says which run; a window is "
+                                         "placed once its camera runs (`sara start ID`).", hint="sara cameras")
+        _put("place", bad, as_json)
+        return api.exit_code([bad])
+    out = {}
+    for cid in ids:
+        if cid not in running:
+            out[cid] = api.failure("not_running", f"{cid} is not running: its window is placed once it runs.", cid,
+                                   hint=f"sara start {cid}")
+    asked = [c for c in ids if c not in out]
+    others = [c for c in windows if c not in asked]
+    states = _ask_windows({c: running[c] for c in asked + others}, {"cmd": "window"})
+    for cid in asked:
+        st = states.get(cid)
+        if not st or not st.get("ok"):
+            out[cid] = _no_answer("place", cid, st)
+    have = [c for c in asked if c not in out]             # the named windows that answered, in the order named
+    given = values.given
+    moving = bool(given & {"screen", "grid", "geometry", "zoom", "fullscreen", "front"})
+    screens = None
+    if have:
+        screens, bad = _screens_now(defaults, env, have, running)
+        if bad:
+            for cid in have:
+                out[cid] = dict(bad, camera=cid)
+            have = []
+    targets = {cid: {} for cid in have}       # id -> the request's parts
+    cells, grid, notes = {}, None, {cid: [] for cid in have}
+    target_screen = None
+    if have and moving:
+        if "screen" in given or "grid" in given:
+            target_screen = _which_screen(values["screen"], screens)
+            if target_screen is None:
+                listed = ", ".join(f"{s['screen']} ({s['name'] or '?'}, {s['width']}x{s['height']})" for s in screens)
+                bad = api.failure("bad_parameter", f"there is no screen {values['screen']!r}: there are {listed}.",
+                                  hint="sara screens")
+                _put("place", bad, as_json)
+                return 2
+        if values["fullscreen"] == "off" and "screen" in given:
+            bad = api.failure("bad_parameter", "`--fullscreen off` returns each window to its own geometry: `--screen` "
+                                               "does not go with it (to move windows to a screen: `--screen S` "
+                                               "alone).", hint="sara api place")
+            _put("place", bad, as_json)
+            return 2
+        laid = "grid" in given or ("screen" in given and values["fullscreen"] is None)
+        if laid:
+            ratios = []
+            for cid in have:
+                r = _ratio(states[cid], values["zoom"])
+                if r is None:
+                    r = 16 / 9
+                    notes[cid].append("its picture's size is not known yet (no picture has come): its window has the "
+                                      "shape 16:9")
+                ratios.append(r)
+            span = tuple(int(v) for v in values["span"].split("x")) if values["span"] else (1, 1)
+            ax, ay, aw, ah = parse_geom(target_screen["area"])
+            if "grid" in given:
+                cols, rows = (int(v) for v in values["grid"].split("x"))
+            else:
+                keys = [round(r, 2) for r in ratios]          # (the shape most of them have, as grid_rects takes it)
+                share = ratios[keys.index(max(set(keys), key=keys.count))]
+                cols, rows = choose_grid((ax, ay, aw, ah), len(have), share, values["fill"], values["gap"], span)
+            try:
+                blocks = grid_cells(cols, rows, len(have), values["cell"], span)
+            except ValueError as e:
+                bad = api.failure("bad_parameter", f"{e}: name fewer cameras, or give a larger `--grid` or another "
+                                                   f"`--cell`.", hint="sara api place")
+                _put("place", bad, as_json)
+                return 2
+            grid = f"{cols}x{rows}"
+            rects = grid_rects((ax, ay, aw, ah), cols, rows, blocks, ratios, values["fill"], values["gap"])
+            for cid, block, rect in zip(have, blocks, rects):
+                cells[cid] = block
+                targets[cid]["geometry"] = geom_text(rect)
+        if values["geometry"]:
+            targets[have[0]]["geometry"] = values["geometry"]
+        for cid in have:
+            if values["zoom"]:
+                targets[cid]["zoom"] = values["zoom"]
+            if values["fullscreen"]:
+                targets[cid]["fullscreen"] = values["fullscreen"]
+                if values["fullscreen"] == "on" and target_screen is not None:
+                    s = target_screen
+                    targets[cid]["screen"] = geom_text((s["x"], s["y"], s["width"], s["height"]))
+            if values["front"]:
+                targets[cid]["front"] = True
+    step = "read" if not moving else "dry" if values["dry"] else "placed"
+    after = {c: states[c] for c in asked + others if states.get(c) and states[c].get("ok")}
+    if step == "placed":
+        sent = _ask_windows({c: running[c] for c in have}, {c: {"cmd": "place", **targets[c]} for c in have})
+        for cid in have:                        # (all are asked first, then read back: six windows, one wait)
+            reply = sent.get(cid)
+            if not reply or not reply.get("ok"):
+                out[cid] = _no_answer("place", cid, reply)
+                continue
+            notes[cid] += reply.get("notes") or []
+        moved = [c for c in have if c not in out]
+        settled, unsettled = _settled(running, moved) if moved else ({}, [])
+        for cid in moved:
+            if settled.get(cid) and settled[cid].get("ok"):
+                after[cid] = settled[cid]
+            if cid in unsettled:
+                notes[cid].append(f"it was still moving {PLACE_SETTLE_MAX_S:g} s after the call: the reply is where it "
+                                  f"was then")
+            want = targets[cid].get("geometry")
+            got = after[cid].get("geometry")
+            if want and got != want and not any(f"put at {got} " in n for n in notes[cid]) and \
+                    after[cid].get("state") == "normal":
+                notes[cid].append(f"asked {want}, got {got}: the window manager's choice, or the window's smallest "
+                                  f"size (96x54)")
+    elif step == "dry":
+        for cid in have:
+            st = dict(after[cid])
+            if "geometry" in targets[cid]:
+                st["geometry"] = st["shown"] = targets[cid]["geometry"]
+                st["state"] = "normal"
+            if "zoom" in targets[cid]:
+                st["zoom"] = targets[cid]["zoom"]
+            if targets[cid].get("fullscreen") == "on":
+                s = target_screen or next((x for x in screens if x["screen"] == screen_at(_rect(st.get("shown")),
+                                                                                         screens)), None)
+                st["state"] = "fullscreen"
+                if s:
+                    st["shown"] = geom_text((s["x"], s["y"], s["width"], s["height"]))
+            elif targets[cid].get("fullscreen") == "off":
+                st["state"], st["shown"] = "normal", st["geometry"]
+            after[cid] = st
+    shown = {c: _rect(st.get("shown")) for c, st in after.items() if st.get("state") != "minimized"}
+    for cid in ids:
+        if cid in out:
+            _put("place", out[cid], as_json, lambda r: place_line(r, w))
+            continue
+        st = after[cid]
+        reply = {"ok": True, "camera": cid, "step": step, "geometry": st.get("geometry"),
+                 "zoom": st.get("zoom") or "0,0,1,1",
+                 "screen": screen_at(_rect(st.get("shown") or st.get("geometry")), screens),
+                 "state": st.get("state") or "normal", "grid": grid if cid in cells else None,
+                 "cells": cells.get(cid, []),
+                 "overlaps": [o for o in after if o != cid and overlap(shown.get(cid), shown.get(o))],
+                 "notes": notes[cid]}
+        _put("place", reply, as_json, lambda r: place_line(r, w))
+    return api.exit_code([out[c] for c in out])
+
+
 API_COMMANDS = {"cameras": cmd_cameras, "events": cmd_events, "samples": cmd_samples, "look": cmd_look,
-                "clip": cmd_clip, "stream": cmd_stream, "note": cmd_note, "keep": cmd_keep}
+                "clip": cmd_clip, "stream": cmd_stream, "note": cmd_note, "keep": cmd_keep, "screens": cmd_screens,
+                "place": cmd_place}
 WITH_CONFIG = ("note", "keep")          # (they read the rules of this cameras.ini: keep.py)
 
 
@@ -3040,7 +3386,7 @@ def answer(cmd, values, config, as_json=True):
     import api
     defaults, env, cams = load(config, quiet=True)
     known = {c.id for c in cams}
-    for cid in values["camera"]:
+    for cid in values.get("camera") or []:
         if cid not in known:
             _put(cmd, api.failure("unknown_camera", f"no camera has the id {cid!r}; there are: "
                                                     f"{', '.join(c.id for c in cams) or 'none'}.", cid,
@@ -3260,7 +3606,8 @@ def layout_apply(layout, name):
             print(f"  {cid:<20} {e.get('geometry')}")
         else:
             rc = 1
-            why = (reply or {}).get("error") or "no control channel (started by an older Sara: restart it)"
+            why = (reply or {}).get("message") or (reply or {}).get("error") or \
+                "no control channel (started by an older Sara: restart it)"
             print(f"  {cid:<20} not moved: {why}")
     print(f"layout {name!r}: {moved} window(s) moved")
     return rc

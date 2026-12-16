@@ -326,7 +326,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.not_found()
         rest = parts[1:]
         method = self.command
-        for cmd in api.ORDER:                   # a command's own method; any other path is a GET
+        for cmd in api.HTTP_COMMANDS:                   # a command's own method; any other path is a GET
             pattern = api.COMMANDS[cmd]["http"][1].strip("/").split("/")
             if len(pattern) == len(rest) and all(p == r or p == "{camera}" for p, r in zip(pattern, rest)):
                 want = api.COMMANDS[cmd]["http"][0]
@@ -355,7 +355,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_body(200, "application/json", json.dumps(api.openapi(), indent=1) + "\n")
         if len(rest) == 2 and rest[0] == "files":
             return self.send_file(rest[1])
-        for cmd in api.ORDER:
+        for cmd in api.HTTP_COMMANDS:
             pattern = api.COMMANDS[cmd]["http"][1].strip("/").split("/")
             if len(pattern) == len(rest) and all(p == r or p == "{camera}" for p, r in zip(pattern, rest)):
                 camera = rest[pattern.index("{camera}")] if "{camera}" in pattern else None
