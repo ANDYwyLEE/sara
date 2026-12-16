@@ -59,6 +59,7 @@ BURST_RUN = 3                   # packets in a row that come faster than their t
 WIDTH = 1280                    # of the JPEG, where none is asked for
 JPEG_Q = 3                      # FFmpeg's scale for a JPEG, 2 (best) to 31
 LABEL_GLYPH = 160               # a label's glyphs are scaled by the still's width over this (a 5x7 font)
+SAME_SHAPE = 0.01               # two pictures whose w/h differ by less than this part are of one shape (look --together)
 
 _FONT = {
     "0": ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
@@ -75,6 +76,35 @@ _FONT = {
     ".": ("00000", "00000", "00000", "00000", "00000", "00110", "00110"),
     "-": ("00000", "00000", "00000", "11111", "00000", "00000", "00000"),
     " ": ("00000",) * 7,
+    # capitals and `_`: a camera's id on a picture of several cameras (`look --together`), written in capitals (a
+    # 5x7 capital is read more surely than a small letter); 0 has its stroke, O none
+    "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "B": ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
+    "C": ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
+    "D": ("11100", "10010", "10001", "10001", "10001", "10010", "11100"),
+    "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
+    "F": ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
+    "G": ("01110", "10001", "10000", "10111", "10001", "10001", "01111"),
+    "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "I": ("01110", "00100", "00100", "00100", "00100", "00100", "01110"),
+    "J": ("00111", "00010", "00010", "00010", "00010", "10010", "01100"),
+    "K": ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
+    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
+    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
+    "N": ("10001", "10001", "11001", "10101", "10011", "10001", "10001"),
+    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
+    "Q": ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
+    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
+    "S": ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
+    "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
+    "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "V": ("10001", "10001", "10001", "10001", "10001", "01010", "00100"),
+    "W": ("10001", "10001", "10001", "10101", "10101", "10101", "01010"),
+    "X": ("10001", "10001", "01010", "00100", "01010", "10001", "10001"),
+    "Y": ("10001", "10001", "10001", "01010", "00100", "00100", "00100"),
+    "Z": ("11111", "00001", "00010", "00100", "01000", "10000", "11111"),
+    "_": ("00000", "00000", "00000", "00000", "00000", "00000", "11111"),
 }
 
 
@@ -612,10 +642,63 @@ def _sheet(tiles):
     return canvas, cols
 
 
+def same_shape(a, b):
+    """Are two pictures (w, h) of one shape: their w/h less than SAME_SHAPE apart?"""
+    ra, rb = a[0] / a[1], b[0] / b[1]
+    return abs(ra - rb) < SAME_SHAPE * max(ra, rb)
+
+
+def common_shape(sizes):
+    """The shape most of these pictures (w, h) have, as the size of one of them: with a tie, the wider shape."""
+    groups = []                                     # [the first picture of a shape, how many]
+    for size in sizes:
+        for g in groups:
+            if same_shape(g[0], size):
+                g[1] += 1
+                break
+        else:
+            groups.append([size, 1])
+    return max(groups, key=lambda g: (g[1], g[0][0] / g[0][1]))[0]
+
+
+def together(stills, width):
+    """One picture of several cameras' stills (`look --together`): stills [(rows of RGB, text)] -> (the picture,
+    its columns, (a cell's width, height)).  Side by side, row by row, as a sheet's (_columns); a cell is
+    width // columns wide and never wider than the widest still (a still is never larger than its camera's
+    pixels, so neither is the picture), and has the shape most of the stills have.  A still is as large as fits
+    its cell without being enlarged, centred in it, black around it; its text goes into the cell's lower left
+    corner (label: in capitals, left out where it does not fit)."""
+    cols = _columns(len(stills))
+    rows = math.ceil(len(stills) / cols)
+    sw, sh = common_shape([(rgb.shape[1], rgb.shape[0]) for rgb, _ in stills])
+    cw = max(2, min(width // cols, max(rgb.shape[1] for rgb, _ in stills))) & ~1
+    ch = max(2, round(cw * sh / sw)) & ~1
+    canvas = np.zeros((rows * ch, cols * cw, 3), np.uint8)
+    for i, (rgb, text) in enumerate(stills):
+        h, w = rgb.shape[:2]
+        f = min(cw / w, ch / h, 1.0)
+        ow, oh = min(cw, max(2, round(w * f))), min(ch, max(2, round(h * f)))
+        if (ow, oh) != (w, h):
+            rgb = (av.VideoFrame.from_ndarray(np.ascontiguousarray(rgb), format="rgb24")
+                   .reformat(ow, oh, "rgb24", interpolation="BICUBIC").to_ndarray())
+        y, x = (i // cols) * ch, (i % cols) * cw
+        canvas[y + (ch - oh) // 2:y + (ch - oh) // 2 + oh, x + (cw - ow) // 2:x + (cw - ow) // 2 + ow] = rgb
+        label(canvas[y:y + ch, x:x + cw], text.upper())
+    return canvas, cols, (cw, ch)
+
+
+def read_jpeg(path):
+    """A JPEG's picture as rows of RGB (PyAV's decoder: no Qt)."""
+    with av.open(path) as c:
+        for frame in c.decode(video=0):
+            return frame.to_ndarray(format="rgb24")
+    raise LookError(f"{os.path.basename(path)} holds no picture", "failed")
+
+
 def label(rgb, text):
-    """Write `text` (digits, ':', '.', '-') into the lower left corner of a still: white on black, in a
-    5x7 font of our own, as large as the still allows.  (FFmpeg's drawtext is not in every build, and Qt's
-    fonts are another set on every machine.)"""
+    """Write `text` (digits, ':', '.', '-'; capitals A to Z and '_'; anything else a blank) into the lower left
+    corner of a still: white on black, in a 5x7 font of our own, as large as the still allows, and nothing where
+    it does not fit.  (FFmpeg's drawtext is not in every build, and Qt's fonts are another set on every machine.)"""
     h, w = rgb.shape[:2]
     s = max(1, round(w / LABEL_GLYPH))
     while s > 1 and (len(text) * 6 + 1) * s > w:
