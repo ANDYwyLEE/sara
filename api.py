@@ -991,8 +991,9 @@ COMMANDS = {
             P("geometry", "geometry", "One window exactly there: its left edge, top edge, width and height, in "
                                       "the logical pixels of `sara screens`; the text of the reply's `geometry` "
                                       "and of a layout.", word="x,y,w,h"),
-            P("zoom", "region", "Each window shows this region of its picture (`0,0,1,1`: the whole): the text "
-                                "`look --zoom` takes, so a region chosen on a still goes here unchanged."),
+            P("zoom", "region", "Each window shows this region of its picture (`0,0,1,1`: the whole), keeping its "
+                                "place and size (the region fills it): the text `look --zoom` takes, so a region "
+                                "chosen on a still goes here unchanged."),
             P("fullscreen", "choice", "on: fullscreen on its screen (or `--screen`'s); off: back to its geometry. "
                                       "Never a toggle.", choices=["on", "off"]),
             P("front", "flag", "Raise the windows above other windows, where the desktop lets a program; no focus "
@@ -1042,8 +1043,8 @@ COMMANDS = {
             "with `sara layout save NAME` (the open windows' places and zooms, written to `layouts/NAME.json` in "
             "Sara's folder); `sara layout apply NAME` moves the open windows back there, `sara layout list` names "
             "the saved ones. These and `sara start ID ...` (opens a camera's window) and `sara stop ID ...` (ends "
-            "the camera) are the launcher's commands, for people: they print lines, take no `--json`, and have no "
-            "page here (`sara --help` lists them). Start a camera only when the person asked for that camera's "
+            "the camera) are the launcher's commands: run them as written here; they print lines for people, take "
+            "no `--json` (exit code 0 when done) and have no page of their own (`sara --help` lists them all). Start a camera only when the person asked for that camera's "
             "window, and stop only one they named. Windows also remember their own place and zoom across "
             "restarts.",
             "**The shape.** Without `--fill` a window has the shape of what it shows (its zoomed region, else the "
