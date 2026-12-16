@@ -3023,6 +3023,8 @@ def keep_unattended(config, now=None, log=None):
 SCREENS_HELPER_S = 15.0     # the process that asks Qt for the screens while no window is open: this long at most
 PLACE_SETTLE_S = 0.15       # after a move, a window is asked again this long after, until two answers agree ...
 PLACE_SETTLE_MAX_S = 1.5    # ... or this long has passed (window managers move windows when they get to it)
+PICTURE_WAIT_S = 5.0        # a grid of shapes waits this long at most for the first picture of a window ...
+PICTURE_WAIT_RECENT_S = 20.0    # ... whose camera started at most this long ago (one that ran longer has none to come)
 
 
 def _window_cameras(cams, running):
@@ -3041,6 +3043,24 @@ def _ask_window(cid, entry, request):
             time.sleep(0.25)
             reply = control(entry.get("control"), request)
     return reply
+
+
+def _wait_pictures(running, ids, states):
+    """`sara start a b c` then at once `sara place a b c --grid ...`: the windows of cameras started a moment ago
+    that have no picture yet are asked again, all together every quarter second, until each has its picture's size
+    or PICTURE_WAIT_S has passed; `states` gets their new answers."""
+    def lacking():
+        return [c for c in ids if (states.get(c) or {}).get("ok") and not states[c].get("video")
+                and isinstance(running[c].get("started"), (int, float))
+                and time.time() - running[c]["started"] < PICTURE_WAIT_RECENT_S]
+    deadline = time.monotonic() + PICTURE_WAIT_S
+    waiting = lacking()
+    while waiting and time.monotonic() < deadline:
+        time.sleep(0.25)
+        for cid, reply in _ask_windows({c: running[c] for c in waiting}, {"cmd": "window"}).items():
+            if reply and reply.get("ok"):
+                states[cid] = reply
+        waiting = lacking()
 
 
 def _ask_windows(entries, request):
@@ -3279,6 +3299,8 @@ def cmd_place(values, defaults, env, cams, as_json):
             return 2
         laid = "grid" in given or ("screen" in given and values["fullscreen"] is None)
         if laid:
+            if not values["fill"]:              # (the shapes are needed: the first pictures of new windows)
+                _wait_pictures(running, have, states)
             ratios = []
             for cid in have:
                 r = _ratio(states[cid], values["zoom"])

@@ -1062,7 +1062,9 @@ COMMANDS = {
             "**From any shell.** Running windows are reached from any shell of the same user, also an ssh login or "
             "an agent's shell without the desktop's variables; only opening a window needs the display "
             "(`DISPLAY=:0 sara start ID` on X11). A camera that does not run answers `not_running`: its window is "
-            "placed once it runs (`sara start ID`). One started a moment ago is waited for until it answers.",
+            "placed once it runs (`sara start ID`). One started a moment ago is waited for until it answers, and "
+            "for a grid until its first picture has come (5 s at most), so that its window has its picture's "
+            "shape.",
         ],
         "examples": [("--json", "Where the windows are: as a person left them, two of them over each other."),
                      ("kitchen hall garden garage office entrance --screen 1 --grid 3x2 --json",

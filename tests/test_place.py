@@ -193,6 +193,34 @@ def test_a_camera_started_a_moment_ago_is_waited_for(windows, monkeypatch):
     assert got[0]["error"] == "timeout" and time.monotonic() - t0 < 2
 
 
+def test_a_grid_right_after_the_start_waits_for_the_first_pictures(windows, monkeypatch):
+    """`sara start ...` then at once `sara place ... --grid 3x2`: a new window without a picture is asked again
+    until its picture has come, so that it has its shape; one whose picture does not come gets the note, after
+    PICTURE_WAIT_S; one of a camera that ran long is not waited for."""
+    import api_world
+    import threading
+    office = windows.windows["office"]
+    office.video = None
+    windows.pids["office"]["started"] = api_world.NOW - 1
+    threading.Timer(0.6, lambda: setattr(office, "video", [1280, 960])).start()
+    t0 = time.monotonic()
+    got, out = run(windows, "place kitchen hall garden garage office entrance --screen 1 --grid 3x2 --dry --json")
+    assert out["exit"] == 0 and time.monotonic() - t0 >= 0.5
+    assert got[4]["geometry"] == "720,540,480,360" and all(r["notes"] == ["(dry: not moved)"] or r["notes"] == []
+                                                           for r in got)
+    office.video = None
+    monkeypatch.setattr(cams, "PICTURE_WAIT_S", 1.0)
+    t0 = time.monotonic()
+    got, _ = run(windows, "place office --screen 1 --grid 3x2 --cell 5 --dry --json")
+    assert 0.9 <= time.monotonic() - t0 < 3 and got[0]["geometry"] == "640,540,640,360"
+    assert got[0]["notes"][0].startswith("its picture's size is not known yet")
+    windows.pids["office"]["started"] = api_world.NOW - 600
+    t0 = time.monotonic()
+    got, _ = run(windows, "place office --screen 1 --grid 3x2 --cell 5 --fill --dry --json")
+    run(windows, "place office --screen 1 --grid 3x2 --cell 5 --dry --json")
+    assert time.monotonic() - t0 < 0.8
+
+
 def test_screens_without_a_window_ask_qt_in_a_process_of_its_own(windows):
     """With no window open, a process of Qt's says what screens there are: here the offscreen platform's one."""
     for cid in windows.windows:
