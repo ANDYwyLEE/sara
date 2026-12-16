@@ -253,6 +253,7 @@ class _Window:
         from util import parse_geom
         self.normal, self.video, self.zoom, self.state = parse_geom(geometry), list(video), zoom, "normal"
         self.full = None                # the screen it is fullscreen on
+        self.away = False               # on another workspace: state hidden, whatever is asked
 
     def screens(self):
         from util import number_screens
@@ -261,12 +262,12 @@ class _Window:
     def window_state(self):
         from util import geom_text
         shown = self.full if self.state == "fullscreen" else self.normal
-        return {"geometry": geom_text(self.normal), "shown": geom_text(shown), "zoom": self.zoom,
-                "state": self.state, "video": self.video}
+        return {"geometry": geom_text(self.normal), "shown": None if self.away else geom_text(shown),
+                "zoom": self.zoom, "state": "hidden" if self.away else self.state, "video": self.video}
 
     def place(self, geometry=None, zoom=None, fullscreen=None, screen=None, front=False):
         from api import region_text
-        from util import parse_geom, parse_zoom, screen_at
+        from util import parse_geom, parse_zoom, screen_at, geom_text
         notes = []
         if geometry:
             if self.state == "fullscreen":
@@ -282,6 +283,8 @@ class _Window:
             if screen_at(self.normal, scr) != s["screen"]:      # onto that screen first, as view.py does
                 w, h = min(self.normal[2], s["width"]), min(self.normal[3], s["height"])
                 self.normal = (s["x"] + (s["width"] - w) // 2, s["y"] + (s["height"] - h) // 2, w, h)
+                notes.append(f"its place was moved onto that screen, to {geom_text(self.normal)}, to be fullscreen "
+                             f"there: `--fullscreen off` returns it there")
             self.full, self.state = (s["x"], s["y"], s["width"], s["height"]), "fullscreen"
         if zoom:
             self.zoom = region_text(parse_zoom(zoom))

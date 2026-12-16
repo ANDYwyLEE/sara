@@ -1050,17 +1050,141 @@ def grid_rects(area, cols, rows, cells, ratios, fill=False, gap=0, ratio=None):
     return out
 
 
+def _cut(r, s):
+    """The part of rectangle r (x, y, w, h) inside s, or None where they do not overlap."""
+    x0, y0 = max(r[0], s[0]), max(r[1], s[1])
+    x1, y1 = min(r[0] + r[2], s[0] + s[2]), min(r[1] + r[3], s[1] + s[3])
+    return (x0, y0, x1 - x0, y1 - y0) if x1 > x0 and y1 > y0 else None
+
+
+def pick_workareas(wholes, gtk=None, net=None, desktop=0):
+    """The usable part of each screen (wholes: [(x, y, w, h)]) from the X root window's properties: `gtk` the
+    values of _GTK_WORKAREAS_D<desktop> (x, y, w, h a monitor, as Mutter and Muffin write them), else `net` those
+    of _NET_WORKAREA (x, y, w, h a desktop: one rectangle for all monitors), cut to each screen -> [(x, y, w, h)
+    or None where neither says it]."""
+    out = []
+    for whole in wholes:
+        found = None
+        if gtk and len(gtk) >= 4:
+            cuts = [c for c in (_cut(tuple(gtk[i:i + 4]), whole) for i in range(0, len(gtk) - 3, 4)) if c]
+            found = max(cuts, key=lambda c: c[2] * c[3]) if cuts else None
+        if found is None and net and len(net) >= 4 * (desktop + 1):
+            found = _cut(tuple(net[4 * desktop:4 * desktop + 4]), whole)
+        out.append(found)
+    return out
+
+
+def x11_root_cardinals(names, window=None):
+    """CARDINAL properties of the X display's root window ($DISPLAY), or of `window` (an X window id), through
+    libxcb with ctypes (Qt's xcb platform loads it anyway) -> {name: [int, ...]} for those that are there; {} on
+    any failure."""
+    import ctypes
+    import ctypes.util
+
+    class Cookie(ctypes.Structure):
+        _fields_ = [("sequence", ctypes.c_uint)]
+
+    class ScreenIter(ctypes.Structure):
+        _fields_ = [("data", ctypes.POINTER(ctypes.c_uint32)), ("rem", ctypes.c_int), ("index", ctypes.c_int)]
+
+    try:
+        xcb = ctypes.CDLL(ctypes.util.find_library("xcb") or "libxcb.so.1")
+        libc = ctypes.CDLL(None)
+    except OSError:
+        return {}
+    vp, ui = ctypes.c_void_p, ctypes.c_uint32
+    xcb.xcb_connect.restype, xcb.xcb_connect.argtypes = vp, [ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)]
+    xcb.xcb_connection_has_error.argtypes = [vp]
+    xcb.xcb_disconnect.argtypes = [vp]
+    xcb.xcb_get_setup.restype, xcb.xcb_get_setup.argtypes = vp, [vp]
+    xcb.xcb_setup_roots_iterator.restype, xcb.xcb_setup_roots_iterator.argtypes = ScreenIter, [vp]
+    xcb.xcb_screen_next.argtypes = [ctypes.POINTER(ScreenIter)]
+    xcb.xcb_intern_atom.restype = Cookie
+    xcb.xcb_intern_atom.argtypes = [vp, ctypes.c_uint8, ctypes.c_uint16, ctypes.c_char_p]
+    xcb.xcb_intern_atom_reply.restype = ctypes.POINTER(ctypes.c_uint32)
+    xcb.xcb_intern_atom_reply.argtypes = [vp, Cookie, vp]
+    xcb.xcb_get_property.restype = Cookie
+    xcb.xcb_get_property.argtypes = [vp, ctypes.c_uint8, ui, ui, ui, ui, ui]
+    xcb.xcb_get_property_reply.restype, xcb.xcb_get_property_reply.argtypes = vp, [vp, Cookie, vp]
+    xcb.xcb_get_property_value.restype, xcb.xcb_get_property_value.argtypes = vp, [vp]
+    xcb.xcb_get_property_value_length.argtypes = [vp]
+    libc.free.argtypes = [vp]
+    num = ctypes.c_int(0)
+    conn = xcb.xcb_connect(None, ctypes.byref(num))
+    out = {}
+    try:
+        if not conn or xcb.xcb_connection_has_error(conn):
+            return {}
+        it = xcb.xcb_setup_roots_iterator(xcb.xcb_get_setup(conn))
+        for _ in range(max(0, num.value)):
+            xcb.xcb_screen_next(ctypes.byref(it))
+        if not it.data:
+            return {}
+        root = int(window) if window else it.data[0]       # (xcb_screen_t begins with its root window)
+        for name in names:
+            raw = name.encode()
+            atom_reply = xcb.xcb_intern_atom_reply(conn, xcb.xcb_intern_atom(conn, 1, len(raw), raw), None)
+            if not atom_reply:
+                continue
+            atom = atom_reply[2]                # (type, pad, sequence: 4 bytes; length; atom)
+            libc.free(atom_reply)
+            if not atom:
+                continue
+            reply = xcb.xcb_get_property_reply(conn, xcb.xcb_get_property(conn, 0, root, atom, 6, 0, 4096), None)
+            if not reply:
+                continue
+            try:
+                n = xcb.xcb_get_property_value_length(reply) // 4
+                if n > 0:
+                    values = ctypes.cast(xcb.xcb_get_property_value(reply), ctypes.POINTER(ctypes.c_uint32))
+                    out[name] = [values[i] if name == "_NET_WM_DESKTOP" else ctypes.c_int32(values[i]).value
+                                 for i in range(n)]
+            finally:
+                libc.free(reply)
+        return out
+    except Exception:                           # (whatever it is, Qt's own value stands)
+        return {}
+    finally:
+        if conn:
+            xcb.xcb_disconnect(conn)
+
+
+def x11_workareas(wholes):
+    """The usable part of each screen on X11 with several monitors, where Qt's xcb platform gives the whole
+    screen (the desktop's one _NET_WORKAREA cannot say it per monitor): pick_workareas from the root window ->
+    [(x, y, w, h) or None]."""
+    desktop = (x11_root_cardinals(["_NET_CURRENT_DESKTOP"]).get("_NET_CURRENT_DESKTOP") or [0])[0]
+    gtk = f"_GTK_WORKAREAS_D{max(0, desktop)}"
+    props = x11_root_cardinals([gtk, "_NET_WORKAREA"])
+    return pick_workareas(wholes, props.get(gtk), props.get("_NET_WORKAREA"), max(0, desktop))
+
+
+def x11_other_workspace(window):
+    """Whether the X window `window` is on another workspace than the one in view (_NET_WM_DESKTOP against the
+    root's _NET_CURRENT_DESKTOP; a window on all of them is not); False where that is not known."""
+    mine = x11_root_cardinals(["_NET_WM_DESKTOP"], window).get("_NET_WM_DESKTOP")
+    now = x11_root_cardinals(["_NET_CURRENT_DESKTOP"]).get("_NET_CURRENT_DESKTOP")
+    return bool(mine and now) and mine[0] != 0xFFFFFFFF and mine[0] != now[0]
+
+
 def qt_screens():
     """The screens as Qt sees them in this process (a QGuiApplication runs), numbered (number_screens): name,
     primary, the whole screen (x, y, width, height), the usable part (`area`, "x,y,w,h": without panels, the
     Dock, the menu bar, the task bar) and the scale (device pixels per logical pixel), in Qt's logical pixels."""
     from PySide6.QtGui import QGuiApplication
     primary = QGuiApplication.primaryScreen()
+    screens = QGuiApplication.screens()
+    areas = [None] * len(screens)
+    if QGuiApplication.platformName() == "xcb" and len(screens) > 1 and \
+            all(s.devicePixelRatio() == 1 for s in screens):     # (X's numbers are device pixels: where they are
+        g = [s.geometry() for s in screens]                       # Qt's own, else Qt's value stands)
+        areas = x11_workareas([(r.x(), r.y(), r.width(), r.height()) for r in g])
     out = []
-    for s in QGuiApplication.screens():
+    for s, x_area in zip(screens, areas):
         g, a = s.geometry(), s.availableGeometry()
+        area = x_area or (a.x(), a.y(), a.width(), a.height())
         out.append({"name": s.name() or s.model() or "", "primary": s is primary, "x": g.x(), "y": g.y(),
-                    "width": g.width(), "height": g.height(), "area": geom_text((a.x(), a.y(), a.width(), a.height())),
+                    "width": g.width(), "height": g.height(), "area": geom_text(area),
                     "scale": round(float(s.devicePixelRatio()), 3)})
     return number_screens(out)
 

@@ -158,6 +158,8 @@ def test_a_dry_run_moves_nothing_and_says_what_would_overlap(windows):
 def test_fullscreen_on_another_screen_and_back(windows):
     got, _ = run(windows, "place kitchen --fullscreen on --screen 2 --json")
     r = got[0]
+    assert r["notes"] == [f"its place was moved onto that screen, to {r['geometry']}, to be fullscreen there: "
+                          f"`--fullscreen off` returns it there"]
     assert r["state"] == "fullscreen" and r["screen"] == 2
     assert set(r["overlaps"]) == {"garage", "office", "entrance"}           # it covers the whole right monitor
     assert util.screen_at(util.parse_geom(r["geometry"]), windows.windows["kitchen"].screens()) == 2
@@ -207,8 +209,84 @@ def test_these_commands_are_in_the_core_and_have_pages_and_no_other_door():
         assert cmd not in api.MCP_TOOLS and cmd not in api.HTTP_COMMANDS
         assert api.table()["commands"][cmd]["http"] is None
     assert "sara screens --json" in core and "sara layout save NAME" in core
+    assert "| screen |" not in core and "| geometry |" not in core          # (the pages say what they are)
     assert {e["error"]: e["http"] for e in api.table()["errors"]}["no_window"] is None
     assert "| `no_window` | 1 |  |" in core
+
+
+def test_a_door_serves_the_manual_and_the_table_without_the_command_line_s_own():
+    """`sara serve` (GET /v1, /v1/manual...) and `sara mcp` (sara_manual) serve the manual and the table as they
+    are without `screens` and `place`: the core is the command line's with exactly their parts taken out, the pages
+    are the others, the table has neither them nor their errors; `sara api` keeps everything."""
+    cli, remote = api.core(), api.core(remote=True)
+    cut = cli.replace(api.COMMANDS_AFTER_CLI, api.COMMANDS_AFTER).replace("\n\n" + api.ARRANGE, "")
+    cut = cut.replace(" A code without an exit code comes over HTTP alone, one without an HTTP status on the command "
+                      "line alone.", "")
+    cut = "".join(line for line in cut.splitlines(keepends=True)
+                  if not line.startswith(("- `sara screens ", "- `sara place ", "| `no_window` ", "| `no_display` ")))
+    assert remote == cut and len(remote) < len(cli)
+    assert api.manual(remote=True) == remote + "".join("\n" + api.page(p, remote=True) for p in api.REMOTE_PAGES)
+    assert api.REMOTE_PAGES == tuple(p for p in api.PAGES if p not in ("screens", "place"))
+    t, full = api.table(remote=True), api.table()
+    assert list(t["commands"]) == [c for c in full["commands"] if c not in ("screens", "place")]
+    assert [e["error"] for e in t["errors"]] == [e["error"] for e in full["errors"]
+                                                 if e["error"] not in ("no_window", "no_display")]
+    assert {k: v for k, v in t.items() if k not in ("commands", "errors")} == \
+        {k: v for k, v in full.items() if k not in ("commands", "errors")}
+    for text in (api.manual(remote=True), json.dumps(t), json.dumps(api.openapi()), json.dumps(api.tools(True))):
+        assert "sara place" not in text and "sara screens" not in text and "no_window" not in text
+    import mcp
+    got = mcp.manual_result({"page": "place"})
+    assert got["isError"] and got["structuredContent"]["error"] == "not_found"
+    assert mcp.manual_result({})["content"][0]["text"] == remote
+    assert mcp.manual_result({"page": "look"})["content"][0]["text"] == api.page("look")
+
+
+def test_a_launcher_command_asked_as_a_page_is_named_the_launcher_s():
+    got = api.no_page("layout")
+    assert "`sara layout` is the launcher's" in got["message"] and got["hint"] == "sara --help"
+    assert "launcher" not in api.no_page("layout", remote=True)["message"]
+    assert "launcher" not in api.no_page("lok")["message"] and api.no_page("lok")["hint"] == "sara api look"
+    page = api.page("place")
+    for words in ("sara layout save NAME", "sara layout list", "sara start ID ...", "sara stop ID ...",
+                  "take no `--json`", "`layouts/NAME.json`", "`sara --help`"):
+        assert words in page, words
+
+
+def test_the_usable_part_of_each_monitor_from_the_root_window(monkeypatch):
+    left, right = (0, 0, 1920, 1080), (1920, 0, 2560, 1440)
+    # Mutter and Muffin: one rectangle a monitor, in any order
+    gtk = [1920, 0, 2560, 1400, 0, 32, 1920, 1048]
+    assert util.pick_workareas([left, right], gtk=gtk) == [(0, 32, 1920, 1048), (1920, 0, 2560, 1400)]
+    # one rectangle for the desktop (of the current one), cut to each monitor
+    net = [0, 0, 4480, 1440, 0, 0, 4480, 1400]
+    assert util.pick_workareas([left, right], net=net, desktop=1) == [(0, 0, 1920, 1080), (1920, 0, 2560, 1400)]
+    assert util.pick_workareas([left, right], gtk=[5000, 0, 10, 10], net=net) == [left, right]
+    assert util.pick_workareas([left, right]) == [None, None]
+    assert util.pick_workareas([left], net=[0, 0, 100, 100], desktop=3) == [None]       # (no such desktop)
+    monkeypatch.delenv("DISPLAY", raising=False)                      # (no display reached: nothing, no error)
+    assert util.x11_root_cardinals(["_NET_WORKAREA"]) == {}
+
+
+def test_a_window_on_another_workspace_is_hidden_and_covers_nothing(windows):
+    windows.windows["hall"].away = True
+    got, _ = run(windows, "place kitchen hall --json")
+    assert got[1]["state"] == "hidden" and got[0]["overlaps"] == [] and got[1]["overlaps"] == []
+    got, _ = run(windows, "place hall --geometry 100,100,640,360 --dry --json")
+    assert got[0]["state"] == "hidden" and got[0]["geometry"] == "100,100,640,360" and got[0]["overlaps"] == []
+
+
+def test_a_window_put_in_another_shape_than_its_picture_says_so(windows, monkeypatch):
+    monkeypatch.setattr(cams, "PLACE_SETTLE_S", 0.01)
+    got, _ = run(windows, "place kitchen --geometry 100,100,1136,708 --json")
+    assert got[0]["notes"] == ["its picture is 1920x1080: in 1136x708 it has bars above and below, the picture is "
+                               "no larger; 1136x639 fits it"]
+    got, _ = run(windows, "place office --geometry 2000,100,1000,480 --json")         # a 4:3 picture
+    assert got[0]["notes"] == ["its picture is 1280x960: in 1000x480 it has bars left and right, the picture is "
+                               "no larger; 640x480 fits it"]
+    for line in ("kitchen --geometry 100,100,1136,640", "entrance --geometry 2000,700,1000,360"):
+        got, _ = run(windows, f"place {line} --json")                                    # fits; a zoomed region
+        assert got[0]["notes"] == [], line
 
 
 # ---------------------------------------------------------------- the window itself, on two offscreen screens

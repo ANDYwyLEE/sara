@@ -3167,6 +3167,23 @@ def _ratio(state, zoom=None):
     return (z[2] * video[0]) / (z[3] * video[1])
 
 
+def _bars(state):
+    """The note for a window put by `--geometry` in another shape than its whole picture: which bars it shows and
+    the size that fits; None where it fits (to two pixels), shows a zoomed region, or has no picture yet."""
+    g, video = parse_geom(state.get("geometry") or ""), state.get("video")
+    if not g or not video or not video[0] or not video[1] or (state.get("zoom") or "0,0,1,1") != "0,0,1,1":
+        return None
+    w, h, r = g[2], g[3], video[0] / video[1]
+    if abs(round(w / r) - h) > 2 and h > w / r:
+        where, fit = "above and below", f"{w}x{round(w / r)}"
+    elif abs(round(h * r) - w) > 2 and w > h * r:
+        where, fit = "left and right", f"{round(h * r)}x{h}"
+    else:
+        return None
+    return (f"its picture is {video[0]}x{video[1]}: in {w}x{h} it has bars {where}, the picture is no larger; "
+            f"{fit} fits it")
+
+
 def place_line(r, w):
     """What `sara place` prints for one camera."""
     parts = [f"{r['camera']:<{w}}", f"screen {r['screen'] if r['screen'] is not None else '-'}"]
@@ -3330,8 +3347,9 @@ def cmd_place(values, defaults, env, cams, as_json):
         for cid in have:
             st = dict(after[cid])
             if "geometry" in targets[cid]:
-                st["geometry"] = st["shown"] = targets[cid]["geometry"]
-                st["state"] = "normal"
+                st["geometry"] = targets[cid]["geometry"]
+                if st.get("state") != "hidden":         # (on another workspace it stays there)
+                    st["shown"], st["state"] = targets[cid]["geometry"], "normal"
             if "zoom" in targets[cid]:
                 st["zoom"] = targets[cid]["zoom"]
             if targets[cid].get("fullscreen") == "on":
@@ -3343,7 +3361,12 @@ def cmd_place(values, defaults, env, cams, as_json):
             elif targets[cid].get("fullscreen") == "off":
                 st["state"], st["shown"] = "normal", st["geometry"]
             after[cid] = st
-    shown = {c: _rect(st.get("shown")) for c, st in after.items() if st.get("state") != "minimized"}
+    if values["geometry"] and not values["fill"] and have[0] not in out:
+        bars = _bars(after.get(have[0]) or {})
+        if bars:
+            notes[have[0]].append(bars)
+    shown = {c: _rect(st.get("shown")) for c, st in after.items()
+             if st.get("state") not in ("minimized", "hidden")}
     for cid in ids:
         if cid in out:
             _put("place", out[cid], as_json, lambda r: place_line(r, w))

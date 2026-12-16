@@ -568,8 +568,8 @@ class Sara(QOpenGLWindow):
                 raise ValueError(f"zoom {str(zoom)[:60]!r} is not rx,ry,rw,rh inside the picture")
         target = _parse_geom(screen or "")
         self._placed_by_user()
-        if (g is not None or fullscreen) and (self.windowState() & Qt.WindowMinimized or
-                                              self.visibility() == QWindow.Visibility.Minimized):
+        if (g is not None or fullscreen) and (self.windowState() & Qt.WindowMinimized or self.visibility() ==
+                                              QWindow.Visibility.Minimized) and not self._away():
             notes.append("it was minimized: it is shown again")
             self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
             self.show()
@@ -594,7 +594,10 @@ class Sara(QOpenGLWindow):
                 if self.is_fullscreen(): self.show_normal()
                 n = self._normal_geometry()          # onto that screen first: fullscreen is on the screen it is on
                 w, h = min(n.width(), target.width()), min(n.height(), target.height())
-                self._geom(target.x() + (target.width() - w) // 2, target.y() + (target.height() - h) // 2, w, h)
+                x, y = target.x() + (target.width() - w) // 2, target.y() + (target.height() - h) // 2
+                self._geom(x, y, w, h)
+                notes.append(f"its place was moved onto that screen, to {x},{y},{w},{h}, to be fullscreen there: "
+                             f"`--fullscreen off` returns it there")
                 for s in QGuiApplication.screens():
                     if s.geometry() == target:
                         self.setScreen(s)
@@ -618,13 +621,26 @@ class Sara(QOpenGLWindow):
         self.update()
         return notes
 
+    def _away(self):
+        """On another workspace than the one in view (`sara place`'s state hidden): Qt says hidden, or on X11 the
+        window's workspace is not the current one (a window manager may call it minimized there, or say nothing)."""
+        if self.visibility() == QWindow.Visibility.Hidden:
+            return True
+        if QGuiApplication.platformName() == "xcb":
+            from util import x11_other_workspace
+            return x11_other_workspace(int(self.winId()))
+        return False
+
     def window_state(self):
         """Where the window is, for `sara place` (control.py's `window`): `geometry` the place on record
-        ("x,y,w,h": its normal geometry also while it is fullscreen, maximized or minimized, where it returns
-        to), `shown` the rectangle it covers now (null while minimized or hidden), `zoom` the region it shows,
-        `state` normal, fullscreen, maximized or minimized, `video` the picture's width and height (null before
+        ("x,y,w,h": its normal geometry also while it is fullscreen, maximized, minimized or hidden, where it
+        returns to), `shown` the rectangle it covers now (null while minimized or hidden), `zoom` the region it
+        shows, `state` normal, fullscreen, maximized, minimized or hidden (not shown and not minimized: on another
+        workspace, where the window manager unmaps it), `video` the picture's width and height (null before
         the first picture)."""
-        state = ("minimized" if self._hidden() or self.windowState() & Qt.WindowMinimized else
+        vis = self.visibility()
+        state = ("hidden" if self._away() else
+                 "minimized" if vis == QWindow.Visibility.Minimized or self.windowState() & Qt.WindowMinimized else
                  "fullscreen" if self.is_fullscreen() else "maximized" if self._isMaximized() else "normal")
         g = self.geometry()
         if self.wm and self._is_normal_state():
@@ -634,7 +650,7 @@ class Sara(QOpenGLWindow):
         vw, vh = self._vid_wh()
         from api import region_text
         return {"geometry": self._state_strings()[0],
-                "shown": None if state == "minimized" else _geom_str(g),
+                "shown": None if state in ("minimized", "hidden") else _geom_str(g),
                 "zoom": region_text(self._zoom_ratio()), "state": state,
                 "video": [vw, vh] if vw > 0 and vh > 0 else None}
 
@@ -812,6 +828,11 @@ class Sara(QOpenGLWindow):
         return [whole for whole, _ in self._screens()]
 
     def _primary_rect(self) -> QRect:
+        if QGuiApplication.platformName() == "xcb" and len(QGuiApplication.screens()) > 1:
+            from util import qt_screens       # (Qt gives the whole screen there: the root window's work areas)
+            area = next((parse_geom(d["area"]) for d in qt_screens() if d["primary"]), None)
+            if area:
+                return QRect(*area)
         return QGuiApplication.primaryScreen().availableGeometry()
 
     @staticmethod
