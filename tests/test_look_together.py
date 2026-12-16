@@ -3,6 +3,7 @@ line (recent.together, cams._together).  Of the command line alone: what the doo
 import json
 import os
 import re
+import shlex
 
 import av
 import numpy as np
@@ -121,16 +122,17 @@ def test_one_jpeg_one_reply_line_and_the_stills_removed(world):
 
 
 def test_o_takes_the_picture_of_several_cameras_and_dir_gets_the_picture_alone(world, tmp_path):
-    out = world.run(f"look gate yard --together -o {tmp_path / 'all.jpg'} --json")
+    out = world.run(f"look gate yard --together -o {shlex.quote(str(tmp_path / 'all.jpg'))} --json")   # (Windows' \\)
     r = json.loads(out["stdout"])
     assert out["exit"] == 0 and r["path"] == str(tmp_path / "all.jpg") and os.listdir(tmp_path) == ["all.jpg"]
     assert jpeg_size(r["path"]) == (1280, 360)
-    out = world.run(f"look gate yard --together --dir {tmp_path / 'd'} --width 640 --json")
+    out = world.run(f"look gate yard --together --dir {shlex.quote(str(tmp_path / 'd'))} --width 640 --json")
     r = json.loads(out["stdout"])
     assert [re.fullmatch(NAME, n) is not None for n in os.listdir(tmp_path / "d")] == [True] and r["width"] == 640
     assert all(re.fullmatch(NAME, n) for n in os.listdir(look_folder(world)))      # the stills removed
     bad = world.run("look gate yard -o x.jpg --json")                              # without --together: as before
-    assert bad["exit"] == 2 and json.loads(bad["stdout"])["message"] == api.rule_text("look", ("one_camera", "o", "together"))
+    assert bad["exit"] == 2
+    assert json.loads(bad["stdout"])["message"] == api.rule_text("look", ("one_camera", "o", "together"))
 
 
 def test_a_camera_without_a_still_is_missing_and_none_at_all_is_a_failure(world):
@@ -140,7 +142,8 @@ def test_a_camera_without_a_still_is_missing_and_none_at_all_is_a_failure(world)
     assert [(m["camera"], m["error"]) for m in r["missing"]] == [("porch", "not_running"), ("door", "no_pictures")]
     assert r["notes"][-2:] == ["porch: not_running", "door: no_pictures"] and r["columns"] == 1
     person = world.run("look gate porch --together --at -30s")["stdout"].splitlines()
-    assert re.fullmatch(r"1 camera  \d\d:\d\d:29\.9  640x360  \d+ kB  /run/user/1000/sara/look/" + NAME, person[0])
+    assert re.fullmatch(r"1 camera  \d\d:\d\d:29\.9  640x360  \d+ kB  /run/user/1000/sara[/\\]look[/\\]" + NAME,
+                        person[0])
     assert person[1].startswith("! porch: not_running: porch is not running") and len(person) == 2
     out = world.run("look porch door --together --at -30s --json")
     r = json.loads(out["stdout"])
