@@ -436,7 +436,7 @@ class World:
         saved = (cams.read_pids, cams.alive, cams.control, time.time,
                  *(os.environ.get(k) for k in ENV_KEYS))
         saved_stream, saved_wait, saved_cache = cams.control_stream, relay.WAIT_KEY_S, cams.cache_dir
-        saved_runtime = cams.runtime_dir
+        saved_runtime, saved_names = cams.runtime_dir, dict(cams._NAMES)
         import camsource
         saved_source = camsource.open_input, camsource.probe
         camsource.open_input, camsource.probe = self.open_input, lambda file, budget: (None, None)
@@ -444,6 +444,9 @@ class World:
         # the stills' folder too: on Windows it is %TEMP%\\sara-USER whatever XDG_RUNTIME_DIR says, the user's own)
         cams.cache_dir = lambda: os.path.join(self.cache, "sara")
         cams.runtime_dir = lambda: os.path.join(self.run_dir, "sara")
+        # (the world's clock stands still: its first file's name is its moment, as the manual's examples show it,
+        # and the next ones a millisecond later each, as two asked in the same millisecond are named)
+        cams._NAMES["last"] = 0
         cams.read_pids, cams.alive, cams.control = (lambda: dict(self.pids)), (lambda pid: True), self.control
         cams.control_stream, relay.WAIT_KEY_S = self.control_stream, 0.3      # (door has no key picture: not 10 s)
         os.environ.update(XDG_RUNTIME_DIR=self.run_dir, XDG_CACHE_HOME=self.cache, LOCALAPPDATA=self.cache,
@@ -457,6 +460,7 @@ class World:
             cams.read_pids, cams.alive, cams.control, time.time = saved[:4]
             cams.control_stream, relay.WAIT_KEY_S, cams.cache_dir = saved_stream, saved_wait, saved_cache
             cams.runtime_dir = saved_runtime
+            cams._NAMES.update(saved_names)
             camsource.open_input, camsource.probe = saved_source
             for k, v in zip(ENV_KEYS, saved[4:]):
                 if k != "TZ":
@@ -519,6 +523,8 @@ class World:
         import urllib.error
         import urllib.parse
         import urllib.request
+        import cams
+        cams._NAMES["last"] = 0         # (each request names its files from the world's moment, as a command line does)
         data = None
         if form is not None:
             data = form if isinstance(form, bytes) else urllib.parse.urlencode(form).encode()

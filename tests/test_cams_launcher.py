@@ -456,3 +456,26 @@ def test_a_headless_camera_that_keeps_its_last_pictures_is_started(home, capsys)
     assert run(home, "start", "b", "--headless", "--recent", "5m") == 0
     entry = cams.read_pids()["b"]
     assert entry["mode"] == "headless" and "--recent 5m" in (home / "logs" / "b.log").read_text()
+
+
+def test_a_file_name_is_never_given_twice_by_one_process():
+    """Two stills of one camera asked in the same millisecond (threads of `sara serve`, `sara mcp`) had one name,
+    and one file replaced the other: names of one process are all different and increasing, as fast as they are
+    asked and from several threads at once, in the format they always had."""
+    import re
+    import threading
+    names = [cams._name_now() for _ in range(3000)]
+    got = {}
+
+    def ask(k):
+        got[k] = [cams._name_now() for _ in range(1500)]
+    threads = [threading.Thread(target=ask, args=(k,)) for k in range(6)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    every = names + [n for k in got for n in got[k]]
+    assert len(set(every)) == len(every) == 3000 + 6 * 1500
+    assert all(re.fullmatch(r"\d{8}-\d{6}-\d{3}", n) for n in every)
+    assert names == sorted(names) and all(got[k] == sorted(got[k]) for k in got)
+    assert min(n for k in got for n in got[k]) > names[-1]

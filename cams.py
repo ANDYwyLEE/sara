@@ -1671,9 +1671,24 @@ def _running():
     return {k: v for k, v in read_pids().items() if alive(v["pid"])}
 
 
+_NAMES = {"last": 0}                # the last moment _name_now gave, in milliseconds since 1970
+_NAMES_LOCK = threading.Lock()
+
+
+def _clock_name(ms):
+    """'YYYYmmdd-HHMMSS-mmm' of a moment in milliseconds since 1970 (this computer's clock)."""
+    return time.strftime("%Y%m%d-%H%M%S", time.localtime(ms / 1000)) + f"-{ms % 1000:03d}"
+
+
 def _name_now():
-    t = time.time()
-    return time.strftime("%Y%m%d-%H%M%S", time.localtime(t)) + f"-{int(t * 1000) % 1000:03d}"
+    """The name of a file made now: 'YYYYmmdd-HHMMSS-mmm', never given twice by this process, the names
+    increasing: where the clock gives a moment not later than the last name's, one millisecond after that (two
+    stills of one camera asked in the same millisecond, threads of `sara serve` or `sara mcp`, had one name and one
+    file).  Two processes of the command line in the same millisecond are not told apart."""
+    with _NAMES_LOCK:
+        ms = max(int(time.time() * 1000), _NAMES["last"] + 1)
+        _NAMES["last"] = ms
+    return _clock_name(ms)
 
 
 def _folder(values, default):
