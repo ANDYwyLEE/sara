@@ -984,13 +984,17 @@ def stop_entries(pids, targets, timeout):
 
 
 def restart_groups(ids, entries, layout):
-    """How to launch each camera again, (record, layout) -> ids: a camera that `record` started stays
-    headless, a window keeps its layout unless one is given now, one never launched opens as a window."""
+    """How to launch each camera again, (record, layout, headless) -> ids: a camera that `record` started
+    stays headless and recording, one that `start --headless` started stays headless, a window keeps its
+    layout unless one is given now, one never launched opens as a window."""
     groups = {}
     for cid in ids:
         e = entries.get(cid) or {}
-        record = str(e.get("mode", "")).startswith("headless+rec")
-        groups.setdefault((record, None if record else (layout or e.get("layout"))), []).append(cid)
+        mode = str(e.get("mode", ""))
+        record = mode.startswith("headless+rec")
+        headless = mode.startswith("headless") and not record
+        window_layout = None if (record or headless) else (layout or e.get("layout"))
+        groups.setdefault((record, window_layout, headless), []).append(cid)
     return groups
 
 
@@ -1296,7 +1300,7 @@ def cmd_restart(defaults, env, cams, args):
         return 1
     select(cams, ids, only_enabled=False)                   # unknown ids end here
     targets = {cid: pids[cid] for cid in ids if cid in pids}
-    for _, layout in restart_groups(ids, targets, args.layout):
+    for _, layout, _ in restart_groups(ids, targets, args.layout):
         if layout:
             load_layout(layout)                             # a missing layout ends here, before any stop
     stuck = stop_entries(pids, targets, default_timeout(args, env, targets)) if targets else []
@@ -1310,9 +1314,12 @@ def cmd_restart(defaults, env, cams, args):
             print(f"on standby again without the options given ({' '.join(map(mask_url, args.extra))}): "
                   f"{', '.join(on_standby)}")
         rc = cmd_start(defaults, env, cams, Args(on_standby, [], config=args.config), standby=True) or rc
-    for (record, layout), group in restart_groups([i for i in again if i not in on_standby], targets,
-                                                  args.layout).items():
-        rc = cmd_start(defaults, env, cams, Args(group, args.extra, layout, config=args.config), record=record) or rc
+    for (record, layout, headless), group in restart_groups([i for i in again if i not in on_standby], targets,
+                                                            args.layout).items():
+        extra = list(args.extra)
+        if headless and not has_flag(extra, HEADLESS_FLAGS):
+            extra.append("--headless")                      # launched headless: stays headless
+        rc = cmd_start(defaults, env, cams, Args(group, extra, layout, config=args.config), record=record) or rc
     if notes:
         print("\n".join(notes))
     return rc

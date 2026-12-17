@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-17 — `sara restart` keeps a headless camera headless
+
+`sara restart ID` started a camera again as it had been launched, but knew only two ways: recording without a window (`sara record`) and a window. A camera started with `sara start ID --headless` (no window, holding its memory for stills, clips and events) came back as a window on the desktop. It happened on a wall of twelve such cameras: `sara restart` of the twelve opened twelve windows until they were restarted again with `--headless`.
+
+- **The fix**: the launcher reads the mode it wrote at the start (`headless`, `headless+rec`, a window with its layout) and launches each camera again the same way; `--headless` is added only where the camera's own options do not already say it. A window keeps its layout as before, and `sara restart ID --layout NAME` still applies only to windows.
+- Runs: the suite passes on the Linux PC (1310 passed, 12 skipped); `tests/test_cams_launcher.py` has a new test that starts a camera with `--headless`, restarts it and reads its mode (it fails without the fix), and `tests/test_cams.py` checks the three ways of restarting.
+
 ## 2026-12-16 — `sara look --together`: every camera in one picture
 
 "Is anything going on anywhere?" on a wall of cameras was one JPEG per camera: as many files to read and pictures for the model, a small model reading them one turn at a time. `sara look [ID ...] --together` makes one JPEG with a still of each camera side by side, each with its camera's id in its corner, and answers with one line. In tokens it costs what the same stills made small cost; what it saves is the round trips, and the id of each still is in the picture itself.

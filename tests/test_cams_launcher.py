@@ -257,6 +257,16 @@ def test_restart_with_a_missing_layout_stops_nothing(home):
     run(home, "stop", "a")
 
 
+@posix_only
+def test_restart_keeps_a_headless_camera_headless(home):
+    """`start --headless` then `restart` (no options): headless again, not a window."""
+    assert run(home, "start", "a", "--headless", "--recent", "1m") == 0
+    assert cams.read_pids()["a"]["mode"].startswith("headless")
+    assert run(home, "restart", "a") == 0
+    assert cams.read_pids()["a"]["mode"].startswith("headless")
+    run(home, "stop", "a")
+
+
 def test_list_masks_options(home, capsys):
     run(home, "list")
     out = capsys.readouterr().out

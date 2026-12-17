@@ -165,10 +165,12 @@ def test_window_title_and_export(cfg):
 def test_uptime_and_restart_groups():
     assert cams.fmt_uptime(5) == "0:00:05" and cams.fmt_uptime(26 * 3600 + 61) == "1d 2:01:01"
     pids = {"a": {"pid": 1, "mode": "window", "layout": "work"}, "b": {"pid": 2, "mode": "headless+rec+stream"},
-            "c": {"pid": 3, "mode": "window+rec"}}
-    assert cams.restart_groups(["a", "b", "c", "d"], pids, None) == {
-        (False, "work"): ["a"], (True, None): ["b"], (False, None): ["c", "d"]}
-    assert cams.restart_groups(["a", "b"], pids, "night") == {(False, "night"): ["a"], (True, None): ["b"]}
+            "c": {"pid": 3, "mode": "window+rec"}, "e": {"pid": 4, "mode": "headless"}}
+    assert cams.restart_groups(["a", "b", "c", "d", "e"], pids, None) == {
+        (False, "work", False): ["a"], (True, None, False): ["b"], (False, None, False): ["c", "d"],
+        (False, None, True): ["e"]}
+    assert cams.restart_groups(["a", "b", "e"], pids, "night") == {
+        (False, "night", False): ["a"], (True, None, False): ["b"], (False, None, True): ["e"]}
     a = cams.Args(["x"], ["-r"], "work")
     assert (a.ids, a.extra, a.layout, a.timeout, a.id) == (["x"], ["-r"], "work", None, None)
     assert cams.stop_timeout({"SARA_TIMEOUT": "10000000"}) == 25.0       # 2 x a stalled stream's deadline
