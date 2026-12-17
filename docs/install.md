@@ -199,7 +199,7 @@ git clone https://github.com/ANDYwyLEE/sara.git
 cd sara
 py -3.13 -m venv venv
 venv\Scripts\activate
-pip install -U pip
+python -m pip install -U pip
 pip install -r requirements.txt
 python sara.py --help
 copy cameras.example.ini cameras.ini
@@ -210,6 +210,7 @@ sara start
 - Accel: `cuda` (NVIDIA: decodes and records, `h264_nvenc`; run on an RTX 4090, November 2026), `qsv` (Intel: Quick Sync decodes and records, `h264_qsv`; run on a UHD 620 laptop, November 2026), `d3d11va` or `dxva2` (any GPU through the standard decoder; with them an NVIDIA card records through `h264_nvenc`, an AMD GPU through `h264_amf`, an Intel one through `h264_qsv`), `amf` (AMD's own decoder). `d3d12va` falls back to software decoding where FFmpeg lacks the GPU's decode tier (an AMD Ryzen 5900HX, November 2026).
 - **On an NVIDIA card take `cuda` (or `dxva2`), not `d3d11va`.** All of them decode on the card, but NVIDIA's Direct3D 11 driver keeps the CPU busy while each decoded picture is copied to system memory: 18 ms of CPU a picture, where `cuda` took 3 ms and `dxva2` 0.4 ms for the same pictures (RTX 4090, driver 621.24, November 2026). One 1080p window at 10 fps cost 20 % of a core with `d3d11va` and 4 to 7 % with `cuda`, `dxva2` or `d3d12va`; six live windows together 143 % with `d3d11va`, 34 % with `cuda`, 42 % with `dxva2`. The Radeon in the same PC shows no such difference (8.4 % with `d3d11va`). `sara doctor` has a line where a `cameras.ini` asks for `d3d11va` on an NVIDIA card.
 - **Two GPUs in one PC** (that RTX 4090 beside the processor's Radeon): without `--gpu`, `d3d11va`, `dxva2` and `d3d12va` decode on the GPU of the main display. `--gpu N` names another: for `d3d11va` and `d3d12va` N counts the GPUs in the order `sara doctor` lists them (`--accel d3d11va --gpu 1` decoded on the Radeon while the NVIDIA card drew the window), for `dxva2` it counts the monitors, for `cuda` and NVENC the NVIDIA cards. An index that does not open is answered with GPU 0, and the log says so. `--accel amf` decodes and `-e h264_amf` records on the Radeon also when no monitor hangs on it; `-e h264_mf` took the NVIDIA card's encoder there.
+- **`python -m pip`, not `pip`, for pip itself**: on Windows `pip install -U pip` stops with `ERROR: To modify pip, please run the following command: ...python.exe -m pip install -U pip` (a running `pip.exe` cannot replace itself; Windows 11, Python 3.13.17, 2026-12-17), and in a script that ends the install there.
 - `sara.bat` uses `venv\Scripts\python.exe` automatically, so `sara start` works from a plain command prompt without activating the venv.
 - Intel Quick Sync needs nothing but Intel's graphics driver: run with the laptop maker's driver of 2020 and Intel's of 2022 on a UHD Graphics 620, with the same results. Without a desktop (ssh, a service) `qsv`, `d3d11va` and `d3d12va` still decode and Quick Sync and AMF still record; `dxva2` needs a desktop session.
 
