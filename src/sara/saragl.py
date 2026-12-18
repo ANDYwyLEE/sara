@@ -243,7 +243,7 @@ class SaraGL(Sara):
 
     def initializeGL(self):
         if not self._init_gl():
-            # fatal: sara.py exits non-zero, so `sara start` reports a failure, not "exited with code 0"
+            # fatal: camera.py exits non-zero, so `sara start` reports a failure, not "exited with code 0"
             self.gl_init_failed = True
             # CRITICAL: `sara start` runs cameras at that level, and the cause belongs in logs/ID.log
             logging.critical(f"[SaraGL] OpenGL could not be initialised, the window closes: "

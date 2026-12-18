@@ -765,7 +765,7 @@ class Sara(QOpenGLWindow):
         if self.is_running:
             self.is_running = False
             if self.helper.is_on(): self.helper.off()
-            #self.core.stop() # check sara.py
+            #self.core.stop() # check camera.py
             self._persist_timer.stop()
             self._screen_timer.stop()
             self._persist(force=True)

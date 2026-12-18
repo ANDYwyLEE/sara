@@ -209,7 +209,7 @@ def qt_modules_check(errors):
 
 
 def gl_probe():
-    """The platform plugin and the OpenGL driver a Sara window would get, with the format sara.py
+    """The platform plugin and the OpenGL driver a Sara window would get, with the format camera.py
     asks for (OpenGL 3.3 core).  Run as a child process (python doctor.py --gl)."""
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") or WINDOWS or MAC):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

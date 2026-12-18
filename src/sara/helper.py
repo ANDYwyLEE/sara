@@ -7,7 +7,7 @@ from .util import MAC
 from PySide6.QtCore import Signal
 
 
-ARG_DESCRIPTIONS = option_table()       # sara.py's options, as --help describes them (saraargs.py)
+ARG_DESCRIPTIONS = option_table()       # camera.py's options, as --help describes them (saraargs.py)
 
 CONTROL_DESCRIPTIONS = {
     'H / F1': 'Show or hide the help/controls overlay.',

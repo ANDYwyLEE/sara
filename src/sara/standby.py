@@ -1,6 +1,6 @@
 """`sara standby ID`: a camera process that holds no connection to its camera until a picture is asked of it.
 
-The process is the camera's own (sara.py --standby, headless): its control channel, its memory of packets
+The process is the camera's own (camera.py --standby, headless): its control channel, its memory of packets
 (recent.py), the launcher's commands for programs.  It records nothing, streams nothing to a target, writes no
 events, detects no motion, decodes nothing for itself and uses no GPU, whatever the camera's options in
 cameras.ini say.

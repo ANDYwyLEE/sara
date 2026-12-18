@@ -153,7 +153,7 @@ def keys_of(cp, sec, known, quiet=False):
 
 
 def load(path, quiet=False):
-    """(defaults, env, cameras) from cameras.ini; quiet: no warnings (sara.py reads it again)."""
+    """(defaults, env, cameras) from cameras.ini; quiet: no warnings (camera.py reads it again)."""
     if not os.path.exists(path):
         copy = "copy" if WINDOWS else "cp"
         sys.exit(f"{os.path.basename(path)} not found.\n"
@@ -229,7 +229,7 @@ def python_exe(defaults):
 
 
 def url_hash(url):
-    return hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]     # the key sara.py uses in QSettings
+    return hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]     # the key camera.py uses in QSettings
 
 
 def window_settings():
@@ -333,7 +333,7 @@ def camera_args(cam, defaults):
 
 
 def command(cam, defaults, extra, record=False, layout=None):
-    """The complete sara.py command line: what the camera runs with. The launcher reads mode and
+    """The complete camera.py command line: what the camera runs with. The launcher reads mode and
     GPU from it; the process itself gets launch_argv(), which carries no URL or stream key."""
     argv = [python_exe(defaults), "-u", *CAMERA] + camera_args(cam, defaults)
     if record:
@@ -344,7 +344,7 @@ def command(cam, defaults, extra, record=False, layout=None):
 
 
 def launch_argv(cam, defaults, extra, config, control, record=False, layout=None):
-    """What the camera process is started with: its id, and sara.py reads URL, name and options from
+    """What the camera process is started with: its id, and camera.py reads URL, name and options from
     the config itself, because a process's command line is visible to every local user (ps)."""
     argv = [python_exe(defaults), "-u", *CAMERA,
             "--camera", cam.id, "--config", os.path.abspath(config), "--control", control]
@@ -557,7 +557,7 @@ def mode_of(argv):
 def child_env(env):
     e = os.environ.copy()
     e.update({k: str(v) for k, v in env.items()})
-    # On a Wayland session sara.py picks the window's Qt platform itself and ignores a QT_QPA_PLATFORM the
+    # On a Wayland session camera.py picks the window's Qt platform itself and ignores a QT_QPA_PLATFORM the
     # desktop exports for every application (util.window_platform); one set in cameras.ini [env] is the user's.
     if "QT_QPA_PLATFORM" in env and "SARA_QT_PLATFORM" not in env:
         e["SARA_QT_PLATFORM"] = str(env["QT_QPA_PLATFORM"])
@@ -950,7 +950,7 @@ def fmt_uptime(seconds):
 
 
 class Args:
-    """A parsed command line: camera ids, extra options for sara.py, --layout, --timeout, run's id."""
+    """A parsed command line: camera ids, extra options for camera.py, --layout, --timeout, run's id."""
     def __init__(self, ids=(), extra=(), layout=None, timeout=None, id=None, config=INI):
         self.ids, self.extra, self.layout, self.timeout, self.id = list(ids), list(extra), layout, timeout, id
         self.config = config
@@ -1562,7 +1562,7 @@ def _from_source(cid, cam, defaults, env, values, path):
 
 def recordings_folder(cam, defaults, st=None):
     """The folder of a camera's recordings: the one the running camera says it records into, else the one its
-    options in cameras.ini name (sara.py: --recording-dir, else --output-dir, else videos/, and in it the
+    options in cameras.ini name (camera.py: --recording-dir, else --output-dir, else videos/, and in it the
     folder of its name, as SaraCore makes it); None where there is none."""
     from .activity import folder_name
     if st and st.get("recordings"):
@@ -2126,7 +2126,7 @@ def option_value(tokens, name):
 
 def events_folder(cam, defaults, st=None):
     """The folder of a camera's event files: what the running camera says it writes to, else what its options
-    in cameras.ini say (sara.py: --events-dir, or events/ under --output-dir or Sara's folder), else the
+    in cameras.ini say (camera.py: --events-dir, or events/ under --output-dir or Sara's folder), else the
     default folder where one is there from an earlier run; None where there is none."""
     from .activity import folder_name
     act = (st or {}).get("activity") or {}
@@ -2923,7 +2923,7 @@ def cmd_note(values, defaults, env, cams, as_json, config=None):
 
 def keep_folders(cam, defaults, st=None):
     """{"recording folder": path, "events folder": path or None} of a camera, absolute, there or not yet: what the
-    running camera says it uses, else what sara.py makes of its options in cameras.ini (recordings_folder,
+    running camera says it uses, else what camera.py makes of its options in cameras.ini (recordings_folder,
     events_folder).  What `sara keep` and its rule act on (keep.py)."""
     from .activity import folder_name
     rec = (st or {}).get("recordings")
@@ -3565,12 +3565,12 @@ def cmd_run(defaults, env, cams, args):
                          cwd=HERE, env=process_env(env, gpu))
     try:
         code = p.wait()
-        if code < 0 or code == ILLEGAL_INSTRUCTION:       # a signal: sara.py could not say anything itself
+        if code < 0 or code == ILLEGAL_INSTRUCTION:       # a signal: camera.py could not say anything itself
             print(f"{cam.id}: {how_it_ended(code)}", file=sys.stderr)
         return code
     except KeyboardInterrupt:
-        # Ctrl-C from the terminal reaches sara.py as well; a SIGINT aimed only at the launcher is
-        # forwarded.  Either way sara.py gets time to save its state (subprocess.call would kill it
+        # Ctrl-C from the terminal reaches camera.py as well; a SIGINT aimed only at the launcher is
+        # forwarded.  Either way camera.py gets time to save its state (subprocess.call would kill it
         # after 0.25 s).
         if p.poll() is None:
             try:
@@ -3588,7 +3588,7 @@ def cmd_run(defaults, env, cams, args):
 # A window hands its icon to an X11 panel itself.  The task bar of a Wayland desktop (and GNOME's dash) is
 # told an application id and looks the icon up in a desktop entry of that name: without one Sara's windows
 # had a blank icon on a Raspberry Pi's desktop, and Qt logged "Failed to register with host portal ... App
-# info not found for 'sara'" at every start.  The ids are those of sara.py (util.NATIVE_APP_ID).
+# info not found for 'sara'" at every start.  The ids are those of camera.py (util.NATIVE_APP_ID).
 DESKTOP_IDS = (("sara", False), ("sara.wayland", True))      # (application id, hidden from the menu)
 DESKTOP_ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)          # icons/sara-N.png
 
@@ -3765,7 +3765,7 @@ COMMANDS = {"list": cmd_list, "start": cmd_start, "record": cmd_record, "stop": 
 
 
 def take_option(extra, name):
-    """Remove `--name VALUE` / `--name=VALUE` from extra (launcher option, not for sara.py); return VALUE or None."""
+    """Remove `--name VALUE` / `--name=VALUE` from extra (launcher option, not for camera.py); return VALUE or None."""
     for i, t in enumerate(extra):
         if t == name:
             if i + 1 >= len(extra):
@@ -3779,7 +3779,7 @@ def take_option(extra, name):
 
 def split_ids(tokens):
     """Leading words that do not start with '-' are camera ids; the rest (or everything after a
-    literal --) is passed to sara.py untouched."""
+    literal --) is passed to camera.py untouched."""
     ids, extra = [], []
     for i, t in enumerate(tokens):
         if t == "--":
@@ -3795,7 +3795,7 @@ def main(argv=None):
     util.utf8_stdio()        # log tails and `sara doctor` print emoji and check marks, also into a file or pipe
     adopt_old_pids()
     if not WINDOWS:
-        os.umask(umask())        # logs, pid file and layouts are the user's own (sara.py does the same)
+        os.umask(umask())        # logs, pid file and layouts are the user's own (camera.py does the same)
     argv = list(sys.argv[1:] if argv is None else argv)
     config = INI
     while argv and argv[0] in ("-c", "--config"):
@@ -3847,8 +3847,8 @@ def main(argv=None):
         sys.exit("sara: " + util.cpu_message())
     head = tokens[:tokens.index("--")] if "--" in tokens else tokens
     if "-h" in head or "--help" in head:
-        # `sara record --help` used to hand --help to every camera: each one printed sara.py's help into
-        # its log and exited. Help is asked of the launcher here; sara.py --help lists the camera options.
+        # `sara record --help` used to hand --help to every camera: each one printed camera.py's help into
+        # its log and exited. Help is asked of the launcher here; camera.py --help lists the camera options.
         print(USAGE.rstrip()); return 0
 
     args = Args(*split_ids(tokens), config=config)

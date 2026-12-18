@@ -96,7 +96,7 @@ class SaraCore(QObject):
             from .activity import Activity
             self.vid_worker.activity = Activity(os.path.join(events_dir, self.camera_name))
         areas, ignores = motion_regions or ((), ())
-        if areas or ignores:            # --motion-area, --motion-ignore (sara.py checked them)
+        if areas or ignores:            # --motion-area, --motion-ignore (camera.py checked them)
             if self.vid_worker.key_pictures is not None:
                 self.vid_worker.key_pictures.regions(areas, ignores, self.camera_name)
             elif standby is not None:

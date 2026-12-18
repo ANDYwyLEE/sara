@@ -1,5 +1,5 @@
 # saraargs.py
-"""sara.py's command line, in one place: sara.py parses it, the help overlay (helper.py) and the manual
+"""camera.py's command line, in one place: camera.py parses it, the help overlay (helper.py) and the manual
 (docs/gen_keys.py) list the same options with the same words, so the manual cannot drift from --help."""
 import argparse
 
