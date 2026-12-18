@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-import api
-import cams
+from sara import api
+from sara import cams
 from api_world import NOW
 
 
@@ -118,7 +118,7 @@ def test_count_through_mcp_and_http(world):
 def _two_cameras(tmp_path, monkeypatch):
     """Two cameras that do not run and write event files (empty ones of today) -> cameras.ini's path."""
     import time
-    import activity
+    from sara import activity
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setattr(cams, "read_pids", lambda: {})
     ini = tmp_path / "cameras.ini"
@@ -162,7 +162,7 @@ def test_over_mcp_a_wait_that_ends_with_nothing_is_no_error_and_other_failures_a
 
 def test_a_timeout_that_is_no_wait_stays_an_error_over_mcp(tmp_path_factory):
     import api_world
-    import mcp
+    from sara import mcp
     from test_mcp import call, stdio
     world = api_world.World(tmp_path_factory.mktemp("world"), extra=True)    # `lane` runs and does not answer
     got, _ = stdio(world, [call("sara_events", {"camera": ["lane"]})])
@@ -172,7 +172,7 @@ def test_a_timeout_that_is_no_wait_stays_an_error_over_mcp(tmp_path_factory):
 
 
 def test_a_when_takes_days():
-    from util import parse_when
+    from sara.util import parse_when
     now = 1_797_000_000.0
     assert parse_when("-3d", now) == now - 3 * 86400 and parse_when("-0.5d", now) == now - 43200
     with pytest.raises(ValueError):

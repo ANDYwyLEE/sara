@@ -33,8 +33,8 @@ if app.platformName().startswith("wayland"):
 elif app.platformName() == "xcb":
     os.environ.setdefault("PYOPENGL_PLATFORM", "egl" if os.environ.get("QT_XCB_GL_INTEGRATION", "") == "xcb_egl" else "glx")
 
-import saragl                                                # noqa: E402
-from dispframe import DisplayFrame                           # noqa: E402
+from sara import saragl                                                # noqa: E402
+from sara.dispframe import DisplayFrame                           # noqa: E402
 from test_gui_window import FakeCore                         # noqa: E402
 
 if os.environ.get("GL_PIXELS_NO_VAO"):                      # a 2.x driver without vertex array objects

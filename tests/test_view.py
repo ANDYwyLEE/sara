@@ -10,7 +10,7 @@ sys.path.insert(0, ROOT)
 
 
 def _stub():
-    from view import Sara
+    from sara.view import Sara
     repaints = []
     stub = SimpleNamespace(is_running=True, osd_hlp=QImage(8, 8, QImage.Format_RGBA8888_Premultiplied),
                            _widget_wh=lambda: (320, 180), update=lambda: repaints.append(1),
@@ -22,7 +22,7 @@ def _stub():
 def test_help_off_clears_the_dimming_layer():
     # Helper.off() emits None through a Signal(str); PySide6 delivers "" to the slot. Both must mean "off",
     # or the dark layer is rebuilt without any text and the window just looks darker (seen on a camera wall).
-    from view import Sara
+    from sara.view import Sara
     for off in ("", None):
         stub, repaints = _stub()
         Sara.set_hlp(stub, off)
@@ -31,7 +31,7 @@ def test_help_off_clears_the_dimming_layer():
 
 def test_help_on_draws_text_over_a_dimming_layer():
     app = QGuiApplication.instance() or QGuiApplication([])
-    from view import Sara
+    from sara.view import Sara
     stub, _ = _stub()
     Sara.set_hlp(stub, "H : help\nS : snapshot")
     img = stub.osd_hlp
@@ -50,9 +50,9 @@ def test_overlay_text_shrinks_until_it_fits():
     app = QGuiApplication.instance() or QGuiApplication([])
     from PySide6.QtCore import QRect, Qt
     from PySide6.QtGui import QPainter
-    import helper
-    from fonts import MONO
-    from view import _fit_font
+    from sara import helper
+    from sara.fonts import MONO
+    from sara.view import _fit_font
     text = helper.generate_help_text(helper.ARG_DESCRIPTIONS, helper.control_descriptions())
     flags = Qt.AlignLeft | Qt.TextWordWrap
     for w, h in ((1920, 1080), (1280, 720), (960, 540)):
@@ -79,8 +79,8 @@ def test_a_picture_in_lines_longer_than_itself_is_painted_as_the_picture():
     app = QGuiApplication.instance() or QGuiApplication([])
     import numpy as np
     from PySide6.QtGui import QPainter
-    from dispframe import DisplayFrame
-    from view import Sara
+    from sara.dispframe import DisplayFrame
+    from sara.view import Sara
     rng = np.random.default_rng(5)
     exact = rng.integers(0, 255, (180, 300, 4), dtype=np.uint8)
     exact[..., 3] = 255

@@ -9,10 +9,10 @@ from types import SimpleNamespace
 import av
 import pytest
 
-import cams
-import clip
-import recent
-from recent import Recent, LookError
+from sara import cams
+from sara import clip
+from sara import recent
+from sara.recent import Recent, LookError
 from test_copy import has_encoder
 from test_recent import GOP, H, T0, W, camera, which
 
@@ -300,7 +300,7 @@ def test_a_request_that_cannot_be_answered_says_why(cam, tmp_path):
 # ---------------------------------------------------------------- the launcher
 
 def test_the_launcher_s_options_become_the_request():
-    import api
+    from sara import api
     values, bad = api.parse_cli("clip", ["gate", "--from", "-5m", "--as", "video", "--fps", "5", "--width", "320",
                                          "--json", "-o", "x.mp4"], now=T0)
     assert bad is None and cams.clip_request(values) == {"cmd": "clip", "from": T0 - 300, "as": "video", "fps": 5.0,
@@ -324,7 +324,7 @@ def test_the_launcher_s_options_become_the_request():
     (["--from", "-1m", "--loud"], "does not know `--loud`"),
 ])
 def test_the_launcher_refuses_what_a_clip_cannot_be(words, said):
-    import api
+    from sara import api
     values, bad = api.parse_cli("clip", ["gate"] + words, now=T0)
     assert values is None and bad["error"] == "bad_parameter" and said in bad["message"]
 
@@ -388,7 +388,7 @@ def test_sara_clip_gets_a_file_from_a_running_camera(tmp_path, monkeypatch):
     address = cams.control_address("clipped")
     src = camera(tmp_path, n=100)
     log = tmp_path / "out.log"
-    cmd = [sys.executable, "-u", os.path.join(root, "sara.py"), "--headless", "--recent", "30s", "-i", src, "-n", "clipped",
+    cmd = [sys.executable, "-u", "-m", "sara.camera", "--headless", "--recent", "30s", "-i", src, "-n", "clipped",
            "--snapshot-dir", str(tmp_path / "snap"), "--control", address, "-l", "INFO"]
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if windows else {}
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=root)

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PySide6.QtGui import QGuiApplication
 
-from videoworker import VideoWorker, _copy_frame
+from sara.videoworker import VideoWorker, _copy_frame
 
 
 def _filled(frame, seed=0):

@@ -1,4 +1,4 @@
-"""The `sara` shell script: it starts cams.py with the venv's Python, and says what is needed when
+"""The `sara` shell script: it starts the package (python -m sara, src on the path) with the venv's Python, and says what is needed when
 that venv was made with a Python older than Sara's."""
 import os
 import shutil
@@ -19,7 +19,7 @@ def _tree(tmp_path, version):
     if version:
         (tmp_path / "venv" / "lib" / f"python{version}" / "site-packages").mkdir(parents=True)
     py = tmp_path / "venv" / "bin" / "python"
-    py.write_text('#!/bin/sh\necho "python ran: $*"\n')
+    py.write_text('#!/bin/sh\necho "python ran: $*"\necho "path: $PYTHONPATH"\n')
     py.chmod(0o755)
     return subprocess.run(["sh", str(tmp_path / "sara"), "status"], capture_output=True, text=True)
 
@@ -33,7 +33,9 @@ def test_a_venv_of_an_older_python_is_named_and_not_started(tmp_path, version):
 
 
 @pytest.mark.parametrize("version", ["3.12", "3.15", None])
-def test_a_venv_of_a_python_that_fits_runs_cams(tmp_path, version):
+def test_a_venv_of_a_python_that_fits_runs_sara(tmp_path, version):
     r = _tree(tmp_path, version)               # None: a venv without a lib/python3.N folder is not judged
     assert r.returncode == 0 and r.stderr == ""
-    assert r.stdout.strip() == f"python ran: {os.path.realpath(tmp_path)}/cams.py status"     # realpath: macOS' /private
+    ran, path = r.stdout.strip().split("\n")
+    assert ran == "python ran: -m sara status"
+    assert path.removeprefix("path: ").split(":")[0] == f"{os.path.realpath(tmp_path)}/src"     # the package, installed or not (macOS' /private)

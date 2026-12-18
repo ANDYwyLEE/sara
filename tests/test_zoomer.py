@@ -2,8 +2,8 @@
 import pytest
 from PySide6.QtCore import QRect
 
-import logsync  # noqa: F401  (installs logging.trace before zoomer logs)
-from zoomer import Zoomer
+from sara import logsync  # noqa: F401  (installs logging.trace before zoomer logs)
+from sara.zoomer import Zoomer
 
 REGION = (768, 108, 384, 864)      # a tall region of a 1920x1080 frame, the shape of a 400x900 window
 

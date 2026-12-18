@@ -13,7 +13,7 @@ import time
 import pytest
 from PySide6.QtGui import QGuiApplication
 
-from util import LINUX
+from sara.util import LINUX
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -26,13 +26,13 @@ def qapp():
 def test_the_question_has_an_answer_on_every_machine(qapp):
     """None where a context for the shaders is there, and where no context can be made at all (the offscreen
     platform of a runner): never an exception before the window."""
-    from saragl import opengl_offered
+    from sara.saragl import opengl_offered
     have = opengl_offered()
     assert have is None or have.startswith("OpenGL "), have
 
 
 def test_the_shaders_in_glsl_1_40_are_the_same_shaders():
-    import saragl
+    from sara import saragl
     for source in (saragl.VERTEX_SHADER, saragl.FRAGMENT_SHADER):
         older = saragl.glsl_140(source)
         assert older.strip().startswith("#version 140") and "layout" not in older and "330" not in older
@@ -45,7 +45,7 @@ def test_the_shaders_in_glsl_1_40_are_the_same_shaders():
 def test_the_shaders_in_glsl_1_20_are_the_same_shaders():
     """OpenGL 2.1 (a Raspberry Pi 3's GPU): no `in`/`out`, no texture(), no output variable, and no
     two-channel texture, so NV12's chroma is read from luminance and alpha."""
-    import saragl
+    from sara import saragl
     vertex, fragment = saragl.glsl_120(saragl.VERTEX_SHADER), saragl.glsl_120(saragl.FRAGMENT_SHADER)
     for older in (vertex, fragment):
         assert older.strip().startswith("#version 120") and "layout" not in older
@@ -77,7 +77,7 @@ def _mesa(tmp_path, version, glsl):
         env.update(DISPLAY=f":{number}", QT_QPA_PLATFORM="xcb", XDG_CONFIG_HOME=str(tmp_path / "config"),
                    LIBGL_ALWAYS_SOFTWARE="1", __GLX_VENDOR_LIBRARY_NAME="mesa",
                    MESA_GL_VERSION_OVERRIDE=version, MESA_GLSL_VERSION_OVERRIDE=glsl)
-        probe = subprocess.run([sys.executable, os.path.join(ROOT, "doctor.py"), "--gl"], env=env, cwd=ROOT,
+        probe = subprocess.run([sys.executable, "-m", "sara.doctor", "--gl"], env=env, cwd=ROOT,
                                capture_output=True, text=True, timeout=60)
         if f"(context {version})" not in probe.stdout:
             pytest.skip(f"no Mesa OpenGL on an X display here: {(probe.stdout or probe.stderr).strip()[-200:]}")
@@ -110,7 +110,7 @@ def mesa_2_0(tmp_path):
 def _a_window(env, test_clip, tmp_path):
     """What sara.py --opengl says while it shows the clip for a second or two in that environment."""
     log = tmp_path / "sara.log"
-    cmd = [sys.executable, "-u", os.path.join(ROOT, "sara.py"), "-i", str(test_clip), "-n", "gl", "--opengl",
+    cmd = [sys.executable, "-u", "-m", "sara.camera", "-i", str(test_clip), "-n", "gl", "--opengl",
            "-l", "DEBUG"]
     with open(log, "w") as f:
         p = subprocess.Popen(cmd, cwd=tmp_path, env=env, stdout=f, stderr=subprocess.STDOUT)

@@ -17,8 +17,8 @@ import time
 
 import pytest
 
-import api
-import serve
+from sara import api
+from sara import serve
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIVE = api.HTTP_COMMANDS            # (screens and place are of the command line alone)
@@ -44,7 +44,7 @@ def lines(got):
 @contextlib.contextmanager
 def camera_trouble(world, line):
     """--failed and --busy of test_api's cases: the gate camera fails, or is making a clip."""
-    import activity
+    from sara import activity
     gate = world.servers["gate"].core.vid_worker.recent
     saved = gate.look, gate.clip, activity._rate_ok, activity.append_line
     if " --failed" in line:
@@ -365,7 +365,7 @@ def test_the_openapi_document_is_what_the_server_takes_and_answers(world):
 def test_keep_only_reads_over_http_and_the_server_enforces_rules_of_cameras_that_do_not_run(world, tmp_path):
     """A request that would set a rule (days, gb, none, yes) is `forbidden` and changes nothing; `dry=1` reads what
     it would delete.  The server's hourly run (serve.keep_rules) enforces a rule of a camera that does not run."""
-    import keep
+    from sara import keep
     drive = os.path.join(world.folder, "videos", "drive")
     with world.serving():                       # (the world's clock and its own settings folder, while it serves)
         before, rules = sorted(os.listdir(drive)), keep.read_rules()
@@ -445,7 +445,7 @@ def test_the_server_listens_on_this_computer_alone_unless_told_and_warns_beyond_
     env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path / "cfg"), APPDATA=str(tmp_path / "cfg"))
     tokens = []
     for _ in range(2):
-        p = subprocess.Popen([sys.executable, os.path.join(ROOT, "cams.py"), "-c", str(ini), "serve", "--port", "0"],
+        p = subprocess.Popen([sys.executable, "-m", "sara", "-c", str(ini), "serve", "--port", "0"],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=str(tmp_path))
         try:
             out = [p.stdout.readline() for _ in range(3)]
@@ -545,7 +545,7 @@ def test_requests_beyond_the_limit_are_told_busy_and_a_caller_that_leaves_frees_
 
 
 def test_follow_sends_each_new_record_as_a_line_until_the_caller_leaves(world):
-    import activity
+    from sara import activity
     folder = os.path.join(world.folder, "events", "Front_gate")
     with world.serving() as server:
         c = _open(world, "/v1/events?camera=gate&follow=1")
@@ -573,7 +573,7 @@ def test_the_server_imports_neither_qt_nor_pyav(tmp_path):
     script = textwrap.dedent(f"""
         import sys, threading, urllib.request
         sys.path.insert(0, {ROOT!r})
-        import serve
+        from sara import serve
         s = serve.Server(("127.0.0.1", 0), {str(ini)!r}, "t" * 32)
         threading.Thread(target=s.serve_forever, daemon=True).start()
         for p in ("/v1/cameras", "/v1/events", "/v1/cameras/gate/look", "/v1/manual", "/v1/openapi.json"):
@@ -650,7 +650,7 @@ def test_a_stream_over_http_has_its_first_line_in_a_header_and_its_last_in_the_t
 def test_a_caller_that_leaves_a_stream_over_http_leaves_no_trace_in_the_server_s_log(world, capfd):
     """It closes its connection mid-stream: the server logs no error (no traceback, no line), the camera forgets the
     reader, and the server answers the next request."""
-    import relay
+    from sara import relay
     gate = world.servers["gate"].core.vid_worker.recent
     world.stop_streams = False                  # (the stream stays open: the world's camera sends nothing new)
     logged = []

@@ -47,10 +47,10 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import activity                 # noqa: E402
-import api                      # noqa: E402
-import keypictures as kp        # noqa: E402
-import util                     # noqa: E402
+from sara import activity                 # noqa: E402
+from sara import api                      # noqa: E402
+from sara import keypictures as kp        # noqa: E402
+from sara import util                     # noqa: E402
 
 
 GAP_S = 30.0        # (several files) a key picture this soon after the last of the file before is compared with it
@@ -58,7 +58,7 @@ GAP_S = 30.0        # (several files) a key picture this soon after the last of 
 
 def file_start(path):
     """The moment of a file's timestamp 0 as its `date` tag says it (Sara's recordings), or None."""
-    import recordings
+    from sara import recordings
     return recordings.head_start(path)
 
 

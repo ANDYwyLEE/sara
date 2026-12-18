@@ -8,12 +8,12 @@ on:
   push:
     branches: [main]
     paths:
-      - requirements.txt
+      - pyproject.toml
       - requirements-dev.txt
-      - cams.py
-      - control.py
-      - activity.py               # the event files: notes and the camera's records appended together (the Windows lock)
-      - serve.py
+      - src/sara/cams.py
+      - src/sara/control.py
+      - src/sara/activity.py               # the event files: notes and the camera's records appended together (the Windows lock)
+      - src/sara/serve.py
       - sara.bat
       - .github/workflows/cross-platform.yml
 
@@ -36,7 +36,9 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-          cache-dependency-path: requirements*.txt
+          cache-dependency-path: |
+            pyproject.toml
+            requirements-dev.txt
       - name: PortAudio (macOS, PyAudio is built from source; Homebrew only because the runner ships it, the install guide uses MacPorts)
         if: runner.os == 'macOS'
         run: brew install portaudio
@@ -47,12 +49,12 @@ jobs:
           LDFLAGS: -L/opt/homebrew/lib
         run: |
           python -m pip install -U pip
-          pip install -r requirements-dev.txt
+          pip install -e . -r requirements-dev.txt
       - name: Python dependencies (Windows)
         if: runner.os == 'Windows'
         run: |
           python -m pip install -U pip
-          pip install -r requirements-dev.txt
+          pip install -e . -r requirements-dev.txt
       - name: FFmpeg build inside the av wheel
         shell: python
         run: |

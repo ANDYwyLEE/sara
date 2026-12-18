@@ -36,9 +36,9 @@ Python · PySide6 (Qt 6) · PyAV (FFmpeg) · PyOpenGL · PyAudio — Linux, Wind
 ```bash
 git clone https://github.com/ANDYwyLEE/sara.git && cd sara
 python3 -m venv venv && . venv/bin/activate        # Windows: py -3.13 -m venv venv && venv\Scripts\activate
-pip install -U pip && pip install -r requirements.txt   # Linux first: your distribution's package line in docs/install.md
+pip install -U pip && pip install -e .                    # Linux first: your distribution's package line in docs/install.md
 
-python sara.py --opengl --accel cuda -b -i "rtsp://user:pass@192.168.1.10:554/stream_0"
+python -m sara.camera --opengl --accel cuda -b -i "rtsp://user:pass@192.168.1.10:554/stream_0"
 ```
 
 Press **H** in the window for the key map, **R** to record, **A** for audio, **S** for a snapshot. Add `-t rtmp://a.rtmp.youtube.com/live2/YOUR-KEY` and the camera goes live with its first frame; **T** switches the stream off and on.
@@ -50,7 +50,7 @@ More than one camera: put them in `cameras.ini` (git-ignored, so passwords stay 
 cp cameras.example.ini cameras.ini && chmod 600 cameras.ini   # or by hand: one [section] per camera (it holds passwords)
 ./sara start                            # a window per enabled camera (Windows: sara start)
 ./sara record                           # the same without windows, recording from the first frame
-./sara run frontdoor -r                 # one camera in this terminal; extra args go to sara.py
+./sara run frontdoor -r                 # one camera in this terminal; extra args go to the camera
 ./sara layout save work                 # remember the whole wall; ./sara start --layout work brings it back
 ./sara place a b c d e f --screen 1 --grid 3x2   # six windows three by two on the left monitor (sara screens: the monitors)
 ./sara status                           # what every camera is doing now (recording, stream, picture)
@@ -141,12 +141,14 @@ flowchart LR
     CORE --> REC & STR & AUD
 ```
 
-One `sara.py` process is one camera. The decoder thread hands frames to the GUI through a one-slot queue (always the newest frame, never a backlog) and to the recorder/streamer queues without copying. Encoders run on their own threads, so a slow disk or a stalled RTMP server never blocks decoding or the window.
+One camera process (`python -m sara.camera`) is one camera. The decoder thread hands frames to the GUI through a one-slot queue (always the newest frame, never a backlog) and to the recorder/streamer queues without copying. Encoders run on their own threads, so a slow disk or a stalled RTMP server never blocks decoding or the window.
+
+The code is the package `sara` in `src/sara/` (`pip install -e .` installs it from `pyproject.toml` and makes the command `sara`, the same as `./sara` in the checkout); the files below are in that folder, except the launcher scripts and the template.
 
 | File | Role |
 |---|---|
-| `sara.py` | command line, logging, Qt application, shutdown |
-| `sara`, `sara.bat`, `cams.py`, `cameras.example.ini` | the launcher (`sara start / record / run / stop / restart / status / list / find / layout`), its implementation and the camera-list template (`cameras.ini` is git-ignored) |
+| `camera.py` | one camera's process: command line, logging, Qt application, shutdown |
+| `cams.py`, and `sara`, `sara.bat`, `cameras.example.ini` in the checkout | the `sara` command (`sara start / record / run / stop / restart / status / list / find / layout`), its implementation and the camera-list template (`cameras.ini` is git-ignored) |
 | `saracore.py` | per-camera controller: worker, recorder, streamer, audio, snapshots |
 | `awake.py` | the computer does not go to sleep by itself while a camera records or streams (macOS, Windows, Linux) |
 | `control.py` | the camera's control channel (`sara stop / status / layout apply` talk to a running camera through it) |
@@ -165,7 +167,7 @@ One `sara.py` process is one camera. The decoder thread hands frames to the GUI 
 ## Development notes
 
 - Any file FFmpeg can open works as `-i`, so a test clip replaces a camera. For realistic timing feed it at real time: `ffmpeg -re -stream_loop -1 -i clip.mp4 -c copy -f mpegts udp://127.0.0.1:5004` and `-i udp://127.0.0.1:5004`.
-- GUI tests without a desktop: `Xvfb :99 -screen 0 1280x800x24 &` then `DISPLAY=:99 python sara.py --opengl …`. `--headless` runs the full decode/record/stream pipeline with no window.
+- GUI tests without a desktop: `Xvfb :99 -screen 0 1280x800x24 &` then `DISPLAY=:99 python -m sara.camera --opengl …`. `--headless` runs the full decode/record/stream pipeline with no window.
 - After editing the key descriptions in `helper.py` or the command-line options in `saraargs.py`, run `python docs/gen_keys.py` to refresh the manual (`--check` only verifies; CI runs it). `python tools/gen_ffopts.py --ffmpeg PATH --source FFMPEG_SRC > ffopts_tables.py` regenerates the `--ffmpeg` routing tables from another FFmpeg.
 - Tests: `pip install -r requirements-dev.txt` then `pytest`. They need no camera and no GPU: option parsing, URL masking, the launcher's logic, the timestamp mapper, and a headless decode → libx264 → fragmented-MP4 recording of a generated clip. GitHub Actions runs them on Linux for every push and on Windows and macOS weekly (`.github/workflows/`). `pytest --cov=. --cov-report=term-missing` shows what they leave out (about 30 %: the Qt window, the OpenGL renderer, the hardware decoders and the process entry points, which are checked by hand on a desktop).
 - `git config core.hooksPath .githooks` enables the pre-commit guard against committed credentials.

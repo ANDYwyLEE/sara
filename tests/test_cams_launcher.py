@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-import cams
+from sara import cams
 
 FAKE_SARA = r'''
 import json, os, signal, socket, sys, threading, time
@@ -64,6 +64,7 @@ posix_only = pytest.mark.skipif(os.name == "nt", reason="the fake camera serves 
 def home(tmp_path, monkeypatch):
     """A launcher directory of its own: fake sara.py, cameras.ini, pid file, logs, sockets."""
     (tmp_path / "sara.py").write_text(FAKE_SARA)
+    monkeypatch.setattr(cams, "CAMERA", [str(tmp_path / "sara.py")])
     ini = tmp_path / "cameras.ini"
     ini.write_text(INI)
     if os.name != "nt":
@@ -118,7 +119,7 @@ def test_start_refuses_xmeye_without_python_dvr(home, capsys, monkeypatch):
 def test_start_without_a_display_says_so_and_record_still_runs(home, capsys, monkeypatch):
     """`sara start` over ssh on a server: every camera aborted inside Qt, and the log tail advised
     installing libxcb-cursor0 (which was there) and reinstalling the application."""
-    import util
+    from sara import util
     monkeypatch.setattr(cams, "no_display", lambda env: util.no_display(env))
     monkeypatch.setattr(util, "LINUX", True)
     monkeypatch.delenv("DISPLAY"); monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)

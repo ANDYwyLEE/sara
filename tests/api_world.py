@@ -92,7 +92,7 @@ def _encode_gop():
 def _memory(packets, clock):
     """A Recent holding the last HELD_S of a camera that sent the GOP again and again, with times."""
     import av
-    from recent import Recent
+    from sara.recent import Recent
     r = Recent(HELD_S, clock=clock)
     with av.open(io.BytesIO(b"".join(p for p, _ in packets)), format="h264") as c:
         r.begin(c.streams.video[0])
@@ -110,9 +110,9 @@ def _recording(folder, packets, start, seconds):
     import queue
     from types import SimpleNamespace
     import av
-    import recorder
-    from campacket import CamStream, CamPacket, PACKET
-    from recent import Recent
+    from sara import recorder
+    from sara.campacket import CamStream, CamPacket, PACKET
+    from sara.recent import Recent
     clock = SimpleNamespace(t=start)
     with av.open(io.BytesIO(b"".join(p for p, _ in packets)), format="h264") as c:
         cam = CamStream(c.streams.video[0])
@@ -163,7 +163,7 @@ DRIVE_BYTES = 1_900_000_000
 def _days_recorded(folder):
     """drive's recordings as the recorder names them, a day each, sparse (their size, no room on the disk:
     tests/sparsefile.py, which is what makes that true on Windows)."""
-    from recordings import segment_stem
+    from sara.recordings import segment_stem
     import sparsefile
     os.makedirs(folder, exist_ok=True)
     midnight = NOW - 8 * 3600
@@ -193,7 +193,7 @@ def _still(a, start, seconds, seed=1):
 def _moving(a, start, seconds):
     """Something crosses the lower part of the picture from left to right: large pictures, and the key pictures
     find the cells it passed (keypictures.py's verdict, 4 ms after each: the region one cell wider than the cells)."""
-    import keypictures
+    from sara import keypictures
     for i in range(int(seconds * FPS)):
         key = i % GOP == 0
         t = start + i / FPS + 0.04
@@ -212,7 +212,7 @@ class _Core:
     recorder = streamer = audio = None
 
     def __init__(self, name, recent=None, activity=None, audio=None, playing=True, status="", ignore=()):
-        import keypictures
+        from sara import keypictures
         self.display_name = name
         self.vid_worker = type("W", (), {})()
         self.vid_worker.recent, self.vid_worker.activity, self.vid_worker.audio_codec = recent, activity, audio
@@ -250,24 +250,24 @@ class _Window:
     render_error = curr_txt = None
 
     def __init__(self, geometry, video, zoom):
-        from util import parse_geom
+        from sara.util import parse_geom
         self.normal, self.video, self.zoom, self.state = parse_geom(geometry), list(video), zoom, "normal"
         self.full = None                # the screen it is fullscreen on
         self.away = False               # on another workspace: state hidden, whatever is asked
 
     def screens(self):
-        from util import number_screens
+        from sara.util import number_screens
         return number_screens(SCREENS)
 
     def window_state(self):
-        from util import geom_text
+        from sara.util import geom_text
         shown = self.full if self.state == "fullscreen" else self.normal
         return {"geometry": geom_text(self.normal), "shown": None if self.away else geom_text(shown),
                 "zoom": self.zoom, "state": "hidden" if self.away else self.state, "video": self.video}
 
     def place(self, geometry=None, zoom=None, fullscreen=None, screen=None, front=False):
-        from api import region_text
-        from util import parse_geom, parse_zoom, screen_at, geom_text
+        from sara.api import region_text
+        from sara.util import parse_geom, parse_zoom, screen_at, geom_text
         notes = []
         if geometry:
             if self.state == "fullscreen":
@@ -293,8 +293,8 @@ class _Window:
 
 class World:
     def __init__(self, folder, extra=False, windows=False):
-        import activity
-        from control import ControlServer
+        from sara import activity
+        from sara.control import ControlServer
         from PySide6.QtCore import QCoreApplication
         self.app = QCoreApplication.instance() or QCoreApplication([])
         self.folder = str(folder)
@@ -351,7 +351,7 @@ class World:
         cores = {"gate": _Core("Front gate", _memory(packets, clock), gate, ignore=[GATE_CLOCK]),
                  "yard": _Core("yard", _memory(packets, clock), yard, audio="aac 16000 Hz mono")}
         if extra:
-            from recent import Recent
+            from sara.recent import Recent
             cores["door"] = _Core("door", Recent(60.0, clock=clock), activity.Activity(None, clock=clock),
                                   playing=False, status=f"Connecting...\nrtsp://***:***@192.0.2.13/{SECRET}")
         self.servers = {cid: ControlServer(cid, cid, core, None, lambda: None) for cid, core in cores.items()}
@@ -385,8 +385,8 @@ class World:
         memory holds, the camera is stopped by its owner, as it were (the stream's end line says so)."""
         import socket
         import threading
-        import cams
-        import relay
+        from sara import cams
+        from sara import relay
         server = self.servers.get(address)
         if server is None:
             return None, None                                                     # (lane: does not answer)
@@ -431,13 +431,13 @@ class World:
 
     @contextlib.contextmanager
     def patched(self):
-        import cams
-        import relay
+        from sara import cams
+        from sara import relay
         saved = (cams.read_pids, cams.alive, cams.control, time.time,
                  *(os.environ.get(k) for k in ENV_KEYS))
         saved_stream, saved_wait, saved_cache = cams.control_stream, relay.WAIT_KEY_S, cams.cache_dir
         saved_runtime, saved_names = cams.runtime_dir, dict(cams._NAMES)
-        import camsource
+        from sara import camsource
         saved_source = camsource.open_input, camsource.probe
         camsource.open_input, camsource.probe = self.open_input, lambda file, budget: (None, None)
         # (the clips' folder as on Linux everywhere: a Mac's is ~/Library/Caches/sara whatever XDG says, the user's own;
@@ -473,7 +473,7 @@ class World:
         """`sara LINE` against the world -> {"stdout": what it printed, "exit": its exit code}, with the world's
         folders written as a user's would be.  A line with `> FILE` (sara stream) writes its standard output's
         bytes there, in the world's folder, and gives {"stderr": what it printed there, "exit", "file": path}."""
-        import cams
+        from sara import cams
         words, target = shlex.split(line), None
         if ">" in words:
             words, target = words[:words.index(">")], os.path.join(self.folder, words[words.index(">") + 1])
@@ -503,7 +503,7 @@ class World:
         """A real `sara serve` (serve.Server) on a free port of 127.0.0.1 in front of the world, while the block
         runs; `self.address` its address.  `notes`: started with --notes."""
         import threading
-        import serve
+        from sara import serve
         with self.patched():
             server = serve.Server(("127.0.0.1", 0), self.ini, TOKEN, tls=tls, notes=notes)
             th = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
@@ -523,7 +523,7 @@ class World:
         import urllib.error
         import urllib.parse
         import urllib.request
-        import cams
+        from sara import cams
         cams._NAMES["last"] = 0         # (each request names its files from the world's moment, as a command line does)
         data = None
         if form is not None:

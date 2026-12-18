@@ -3,7 +3,7 @@ the video dts guard."""
 import logging
 from types import SimpleNamespace
 
-import avwriter
+from sara import avwriter
 
 
 def test_parse_bitrate():

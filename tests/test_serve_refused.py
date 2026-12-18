@@ -12,8 +12,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
-import api
-import serve
+from sara import api
+from sara import serve
 from api_world import TOKEN
 
 

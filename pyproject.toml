@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sara"
+version = "2.0"
+description = "AI-friendly IP camera viewer and recorder"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.12"
+# Lowest versions, not pins: pip takes for each system the newest release that has a wheel for it (PySide6 6.12 on
+# macOS 14 and glibc 2.34, 6.9 on an older C library, 6.8 on arm64 before glibc 2.39, 6.7 on macOS 11), so one line
+# installs everywhere a wheel exists. The lowest named here are those that have run (docs/install.md).
+dependencies = [
+    "PySide6_Essentials>=6.4",
+    "av>=19.0.2",                   # the first that hands output options to the protocol; newer releases are welcome
+    "numpy>=2.3",
+    "PyOpenGL>=3.1",
+    "PyOpenGL-accelerate>=3.1",
+    "PyAudio>=0.2.14",              # compiled on Linux and macOS: PortAudio and a compiler first (docs/install.md)
+    "requests",
+    "xmltodict",
+    "filelock",
+    "python-dvr",                   # xmeye:// cameras
+]
+
+[project.urls]
+Homepage = "https://github.com/ANDYwyLEE/sara"
+
+[project.scripts]
+sara = "sara.cams:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+sara = ["icons/*", "*.png"]

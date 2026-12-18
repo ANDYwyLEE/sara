@@ -1,9 +1,9 @@
 """--ffmpeg routing: every key goes where FFmpeg defines an option of that name."""
 import pytest
 
-import ffopts_tables as T
-import ffparser
-from ffparser import FFmpegParser, PREFER, destinations, codec_index, for_codec
+from sara import ffopts_tables as T
+from sara import ffparser
+from sara.ffparser import FFmpegParser, PREFER, destinations, codec_index, for_codec
 
 
 @pytest.fixture(autouse=True)
@@ -164,7 +164,7 @@ def test_static_codec_tables_match_the_pyav_build():
     av = pytest.importorskip("av")
     if tuple(av.library_versions.get("libavcodec", ())) != tuple(T.LIBAVCODEC):
         pytest.skip(f"PyAV has libavcodec {av.library_versions.get('libavcodec')}, the tables {T.LIBAVCODEC}")
-    import doctor
+    from sara import doctor
     if "PyPI wheel" not in dict(doctor.ffmpeg_lines()).get("PyAV", ""):
         # a PyAV built against an FFmpeg of one's own (docs/custom-ffmpeg.md) has that build's options, which
         # are read at run time: Raspberry Pi's branch of 9.0.2 gives its V4L2 decoders a pixel_format option
@@ -201,7 +201,7 @@ def test_asking_a_codec_for_its_options_does_not_make_ffmpeg_warn(caplog):
     import logging
     import av
     import av.logging
-    from ffparser import for_codec
+    from sara.ffparser import for_codec
     before = av.logging.get_level()
     av.logging.set_level(av.logging.WARNING)
     try:

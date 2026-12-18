@@ -17,12 +17,12 @@ import av
 import numpy as np
 import pytest
 
-import logsync  # noqa: F401  (logging.verbose)
-import avwriter
-import recorder
-import streamer
-from avwriter import AVWriter, CopyRefused
-from campacket import AUDIO, FRAME, PACKET, CamPacket, CamStream, param_sets, wants_copy
+from sara import logsync  # noqa: F401  (logging.verbose)
+from sara import avwriter
+from sara import recorder
+from sara import streamer
+from sara.avwriter import AVWriter, CopyRefused
+from sara.campacket import AUDIO, FRAME, PACKET, CamPacket, CamStream, param_sets, wants_copy
 from test_output_recorder import Clock, app, local, segments  # noqa: F401  (app: fixture)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -543,7 +543,7 @@ def test_a_stream_the_server_s_container_cannot_carry_is_encoded_and_says_so(app
 # ---------------------------------------------------------------- the decoder's thread
 
 def a_worker(tmp_path):
-    from videoworker import VideoWorker
+    from sara.videoworker import VideoWorker
     return VideoWorker(str(tmp_path / "none.ts"), 30, False, None, True, None)
 
 
@@ -588,7 +588,7 @@ def connection(w, pkts, cam, rec_on_at=None, early=None, at_once=1):
     packet, `_hand_on` hands them on; the recording is switched on before packet `rec_on_at`.  The first
     `at_once` packets come out at once (what FFmpeg read while it opened the stream), the others as a
     camera sends them, 0.2 s apart: a key picture every 2 s."""
-    from videoworker import _Early
+    from sara.videoworker import _Early
     early = _Early() if early is None else early
     handed = {"recorder": False, "streamer": False}
     for i, p in enumerate(pkts):
@@ -640,7 +640,7 @@ def test_a_key_picture_that_comes_out_with_the_first_does_not_end_its_interval(a
     assert got[0].data == bytes(pkts[3 * GOP]) and len(got) == 5
     # and it stays within its bounds whatever comes out at once
     w.set_rec_on(False)
-    import videoworker
+    from sara import videoworker
     early = videoworker._Early()
     for p in pkts[:60]:
         for _ in range(2):
@@ -650,7 +650,7 @@ def test_a_key_picture_that_comes_out_with_the_first_does_not_end_its_interval(a
 
 
 def test_the_first_interval_is_kept_within_bounds(app, tmp_path, monkeypatch):
-    import videoworker
+    from sara import videoworker
     c, vs, pkts = raw_packets(camera_file(tmp_path))
     w = a_worker(tmp_path)
     w.codec_name = "h264"
@@ -749,7 +749,7 @@ def test_sara_records_a_camera_as_it_sends(tmp_path):
     src = camera_file(tmp_path, n=75)
     _, pkts = packets(src)
     outdir = tmp_path / "rec"
-    cmd = [sys.executable, "-u", os.path.join(ROOT, "sara.py"), "--headless", "-r", "-i", src, "-n", "copied",
+    cmd = [sys.executable, "-u", "-m", "sara.camera", "--headless", "-r", "-i", src, "-n", "copied",
            "--recording-dir", str(outdir), "-e", "copy", "--ffmpeg", "-b:v 4M", "-l", "INFO"]
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {}
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=ROOT)

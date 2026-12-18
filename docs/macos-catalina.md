@@ -21,7 +21,7 @@ supports any more: a bug report with the script's last lines and `./sara doctor`
 
 1. builds NASM, x264, PortAudio 19.7 and **FFmpeg 9.0.2** (VideoToolbox, AudioToolbox, x264; https and rtmps through
    macOS's own TLS) into `~/sara-deps` (`SARA_DEPS=...` for another place), with pkg-config from its wheel;
-2. installs Sara's packages as `requirements.txt` pins them, with **PyAV and PyAudio built from source** against the
+2. installs Sara's packages as `pyproject.toml` names them, with **PyAV and PyAudio built from source** against the
    libraries of step 1, and **PySide6 6.4.3**;
 3. builds PySide 6.4.3's two runtime libraries (`libshiboken6`, `libpyside6`) again from Qt's source with
    `tools/catalina/pyside-6.4.3-python-3.12.patch`: Qt's own Python 3.12 fixes from PySide 6.6, backported (the
@@ -42,13 +42,14 @@ sudo port install portaudio python312                    # the install guide's l
 git clone https://github.com/ANDYwyLEE/sara.git && cd sara
 python3.12 -m venv venv && . venv/bin/activate
 tools/catalina/macos-catalina.sh                         # 10 to 14 minutes on the Macs below, 650 MB in ~/sara-deps
-python sara.py --opengl --accel videotoolbox -i rtsp://...
+python -m sara.camera --opengl --accel videotoolbox -i rtsp://...
 ./sara find                                              # writes cameras.ini, with the macOS preset in use
 ./sara start
 ```
 
-The tests: `pip install pytest`, then `python -m pytest`. `pip install -r requirements-dev.txt` stops with `No matching
-distribution found for PySide6_Essentials==6.12.0`: it names `requirements.txt`, whose PySide6 has no wheel for 10.15.
+The tests: `pip install -r requirements-dev.txt`, then `python -m pytest`. A plain `pip install -e .` would stop with
+`No matching distribution found for PySide6_Essentials`: no PySide6 wheel is built for 10.15, which is why the script
+installs Sara with `--no-deps` after its own packages.
 
 `xcode-select --install` has macOS's installer of the tools (Install Command Line Developer Tools) download Command
 Line Tools for Xcode 12.4 (440 MB) from Apple's Software Update and install them (on the iMac below: under three
@@ -61,8 +62,8 @@ first); the script still builds its own PortAudio, which a Python from elsewhere
 well and needs no `sudo` (run on the same iMac on 2026-12-07): `curl -LsSf https://astral.sh/uv/install.sh | sh` and
 `~/.local/bin/uv python install 3.12` in place of the MacPorts lines, and the venv made with `~/.local/bin/python3.12`.
 
-After a `git pull` that changes `requirements.txt` (a new pin of any package), run the script again: it installs the
-pins as they are now and skips what it has built.
+After a `git pull` that changes `pyproject.toml` (a package more, or a newer lowest version), run the script again:
+it installs what is named now and skips what it has built.
 
 ## Run on
 

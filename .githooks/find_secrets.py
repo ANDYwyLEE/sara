@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Find real-looking passwords and stream keys, with the patterns Sara masks its logs with (util.py).
+"""Find real-looking passwords and stream keys, with the patterns Sara masks its logs with (src/sara/util.py).
 
   git diff --cached -U0 | find_secrets.py     the pre-commit hook: added lines only
   find_secrets.py --tracked                    CI: every tracked file
@@ -11,12 +11,12 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
-import util   # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "src"))
+from sara import util   # noqa: E402
 
 PLACEHOLDER = re.compile(r"(?i)(password|pass|pw|pwd|secret|key|your-key|your-stream-key|"
                          r"[a-z_-]*x{3,}[x-]*|\**|\$\{?\w+\}?|%\w+%|<[^>]*>|\{\w*\}|\.\.\.|…)")
-SKIP = ("tests/", ".githooks/", "util.py")      # synthetic credentials, and the patterns themselves
+SKIP = ("tests/", ".githooks/", "src/sara/util.py")      # synthetic credentials, and the patterns themselves
 # the dict/argv forms only matter in log lines, where option names follow option names
 PATTERNS = [p for p in util._SECRET_PATTERNS if p not in (util._RE_DICT_PWD, util._RE_OPT_PWD)]
 

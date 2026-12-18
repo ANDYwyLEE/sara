@@ -4,9 +4,9 @@ import time
 
 import pytest
 
-import logsync  # noqa: F401  (logging.verbose)
-import recorder
-from avwriter import OutputOpenError
+from sara import logsync  # noqa: F401  (logging.verbose)
+from sara import recorder
+from sara.avwriter import OutputOpenError
 from test_output_recorder import FPS, Clock, app, frame, make_recorder, segments  # noqa: F401  (app: fixture)
 
 pytestmark = pytest.mark.skipif(not hasattr(time, "tzset"), reason="needs time.tzset() to switch time zones")

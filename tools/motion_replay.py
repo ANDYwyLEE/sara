@@ -24,8 +24,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import activity                 # noqa: E402
-import util                     # noqa: E402
+from sara import activity                 # noqa: E402
+from sara import util                     # noqa: E402
 
 
 def replay(folder, rule, start=None, end=None):

@@ -8,7 +8,7 @@ import sys
 import pytest
 from PySide6.QtGui import QColor, QGuiApplication, QImage
 
-import sara
+from sara import camera as sara
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORANGE, GREEN, TILE = "#F0851A", "#1FA83A", "#15171C"

@@ -5,8 +5,8 @@ import av
 import numpy as np
 import pytest
 
-import dispframe
-import util
+from sara import dispframe
+from sara import util
 
 
 def _picture(fmt="yuv420p", width=1920, height=1080):

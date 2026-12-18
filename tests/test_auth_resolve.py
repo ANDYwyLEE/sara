@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import auth
+from sara import auth
 
 
 @pytest.fixture(autouse=True)
@@ -291,7 +291,7 @@ def reolink_device(device, rtsp_port=554, rtsp_enable=1, channels=1, rtsp_url=Tr
 
 
 def test_reolink_url_from_the_device(device, cache_file, caplog):
-    import logsync
+    from sara import logsync
     mask = logsync.CredentialMaskFilter()                          # Sara's handlers mask every record, urllib3's too
     caplog.handler.addFilter(mask)
     d = reolink_device(device, rtsp_port=8554)
@@ -339,7 +339,7 @@ def test_reolink_login_refused_and_rtsp_off(device, caplog):
 
 
 def test_reolink_token_is_masked_in_urls():
-    from util import mask_url
+    from sara.util import mask_url
     assert mask_url("http://10.0.0.5/cgi-bin/api.cgi?cmd=GetNetPort&token=T0kenValue") == \
         "http://10.0.0.5/cgi-bin/api.cgi?cmd=GetNetPort&token=***"
 

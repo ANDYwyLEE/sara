@@ -13,24 +13,33 @@ WINDOWS = os.name == "nt"
 
 
 def test_help_lists_the_options():
-    out = subprocess.run([sys.executable, os.path.join(ROOT, "sara.py"), "--help"],
+    out = subprocess.run([sys.executable, "-m", "sara.camera", "--help"],
                          capture_output=True, text=True, cwd=ROOT, timeout=120)
     assert out.returncode == 0, out.stderr
     for opt in ("--opengl", "--accel", "--gpu", "--headless", "--geometry", "--zoom", "--ffmpeg", "--record-interval"):
         assert opt in out.stdout
-    out = subprocess.run([sys.executable, os.path.join(ROOT, "cams.py"), "-h"],
+    out = subprocess.run([sys.executable, "-m", "sara", "-h"],
                          capture_output=True, text=True, cwd=ROOT, timeout=60)
     assert out.returncode == 0 and "sara record" in out.stdout
 
 
 def test_modules_import():
     sys.path.insert(0, ROOT)
-    import saracore, view, saragl, videoworker, avwriter, recorder, streamer, audioworker, auth, logsync  # noqa: F401
+    from sara import saracore
+    from sara import view
+    from sara import saragl
+    from sara import videoworker
+    from sara import avwriter
+    from sara import recorder
+    from sara import streamer
+    from sara import audioworker
+    from sara import auth
+    from sara import logsync  # noqa: F401
 
 
 def test_headless_recording(test_clip, tmp_path):
     outdir = tmp_path / "rec"
-    cmd = [sys.executable, "-u", os.path.join(ROOT, "sara.py"), "--headless", "-r", "-i", str(test_clip),
+    cmd = [sys.executable, "-u", "-m", "sara.camera", "--headless", "-r", "-i", str(test_clip),
            "-n", "smoke", "--recording-dir", str(outdir), "--record-interval", "4s",
            "-e", "libx264", "--ffmpeg", "-preset ultrafast", "-l", "INFO"]
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {}
@@ -80,7 +89,7 @@ def test_frame_threads_survive_the_end_of_a_connection(test_clip, tmp_path):
     process stood still at the first or second end of a connection, deaf to SIGINT.  A file is a
     connection that ends at once, so a few seconds are several of them (_VideoDecode.release)."""
     log = tmp_path / "out.log"
-    cmd = [sys.executable, "-u", os.path.join(ROOT, "sara.py"), "--headless", "-i", str(test_clip), "-n", "threads",
+    cmd = [sys.executable, "-u", "-m", "sara.camera", "--headless", "-i", str(test_clip), "-n", "threads",
            "--ffmpeg", "-thread_type frame -threads 4", "-l", "INFO"]
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {}
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=ROOT)

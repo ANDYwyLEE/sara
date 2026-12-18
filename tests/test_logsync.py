@@ -8,7 +8,7 @@ import threading
 import av.logging
 import pytest
 
-import logsync
+from sara import logsync
 
 
 def capture(fn):
@@ -143,7 +143,7 @@ def test_the_scaler_s_line_about_a_full_range_picture_is_debug(root_handler):
     --opengl left `deprecated pixel format used, make sure you did set range correctly` in the log of every
     start, as a warning (a 25 fps HEVC camera on the MacBook Pro, December 2026)."""
     import av
-    import dispframe
+    from sara import dispframe
     records, h = root_handler
     root = logging.getLogger()
     skip = av.logging.get_skip_repeated()

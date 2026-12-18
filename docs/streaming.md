@@ -36,9 +36,9 @@ Sara adapts to the target on its own:
 2. Start Sara with the primary ingest URL and the key:
 
 ```bash
-python sara.py -i rtsp://... -t rtmp://a.rtmp.youtube.com/live2/xxxx-xxxx-xxxx-xxxx-xxxx
+python -m sara.camera -i rtsp://... -t rtmp://a.rtmp.youtube.com/live2/xxxx-xxxx-xxxx-xxxx-xxxx
 # backup ingest (optional, second process or later retry)
-python sara.py -i rtsp://... -t "rtmp://b.rtmp.youtube.com/live2?backup=1/xxxx-xxxx-xxxx-xxxx-xxxx"
+python -m sara.camera -i rtsp://... -t "rtmp://b.rtmp.youtube.com/live2?backup=1/xxxx-xxxx-xxxx-xxxx-xxxx"
 ```
 
 In `cameras.ini`:
@@ -62,7 +62,7 @@ Stream keys are secrets: keep them in `cameras.ini` (git-ignored). The pre-commi
 YouTube's HLS ingest accepts HEVC, which halves the bitrate for the same quality:
 
 ```bash
-python sara.py -i rtsp://... --headless -e hevc_nvenc \
+python -m sara.camera -i rtsp://... --headless -e hevc_nvenc \
   -t "https://a.upload.youtube.com/http_upload_hls?cid=xxxx-xxxx-xxxx-xxxx-xxxx&copy=0&file=temp.m3u8" \
   --ffmpeg "-f hls -hls_time 2 -hls_list_size 4 -method PUT -vtag hvc1"
 ```
@@ -72,8 +72,8 @@ python sara.py -i rtsp://... --headless -e hevc_nvenc \
 ## Twitch and other RTMP servers
 
 ```bash
-python sara.py -i rtsp://... -t rtmp://live.twitch.tv/app/live_xxxxxxxxx     # Twitch (H.264, ≤ 6 Mbit/s)
-python sara.py -i rtsp://... -t rtmp://192.168.1.7:1935/live/cam1           # nginx-rtmp, MediaMTX, OBS, …
+python -m sara.camera -i rtsp://... -t rtmp://live.twitch.tv/app/live_xxxxxxxxx     # Twitch (H.264, ≤ 6 Mbit/s)
+python -m sara.camera -i rtsp://... -t rtmp://192.168.1.7:1935/live/cam1           # nginx-rtmp, MediaMTX, OBS, …
 ```
 
 Any RTMP server works. `--ffmpeg "-flvflags no_duration_filesize"` helps some servers that dislike the FLV header Sara writes for files.
@@ -81,10 +81,10 @@ Any RTMP server works. `--ffmpeg "-flvflags no_duration_filesize"` helps some se
 ## SRT, MPEG-TS over UDP, files
 
 ```bash
-python sara.py -i rtsp://... -t "srt://relay.example.com:9000?mode=caller&passphrase=secret&pbkeylen=32"   # custom FFmpeg build only
-python sara.py -i rtsp://... -t udp://239.0.0.1:5004                         # multicast MPEG-TS on the LAN
-python sara.py -i rtsp://... -t udp://192.168.1.50:5004                      # unicast to a player (VLC: udp://@:5004)
-python sara.py -i rtsp://... -t /mnt/nas/lobby.mkv                           # a file, with the live encoder settings
+python -m sara.camera -i rtsp://... -t "srt://relay.example.com:9000?mode=caller&passphrase=secret&pbkeylen=32"   # custom FFmpeg build only
+python -m sara.camera -i rtsp://... -t udp://239.0.0.1:5004                         # multicast MPEG-TS on the LAN
+python -m sara.camera -i rtsp://... -t udp://192.168.1.50:5004                      # unicast to a player (VLC: udp://@:5004)
+python -m sara.camera -i rtsp://... -t /mnt/nas/lobby.mkv                           # a file, with the live encoder settings
 ```
 
 SRT options (`latency`, `mode`, `passphrase`, `pbkeylen`, `streamid`) go into the URL query (`srt://host:port?latency=200000&passphrase=…`); `--ffmpeg` cannot reach the output protocol, see [ffmpeg-options.md](ffmpeg-options.md). The PyPI wheel does not include SRT; see [custom-ffmpeg.md](custom-ffmpeg.md).

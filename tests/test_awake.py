@@ -9,8 +9,8 @@ import time
 
 import pytest
 
-import awake
-import util
+from sara import awake
+from sara import util
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WINDOWS = os.name == "nt"
@@ -94,7 +94,7 @@ def test_a_system_that_cannot_be_asked_is_one_line_and_the_recording_goes_on(mon
 
 def test_a_camera_asks_while_it_records_or_streams(asked, qapp, monkeypatch):
     """SaraCore: the recorder's and the streamer's switches are what the computer is held awake by."""
-    import saracore
+    from sara import saracore
     core = saracore.SaraCore("rtsp://127.0.0.1:9/none", 0, False, None, True, False, None, False, "Front door", None, None,
                     None, None, None)
     on = {"rec": False, "stream": False}
@@ -451,7 +451,7 @@ def test_this_system_is_asked_and_let_go(monkeypatch):
 def test_a_recording_sara_holds_the_computer_awake_and_lets_go_at_its_end(test_clip, tmp_path):
     """End to end: `sara.py --headless -r` is in the system's list while it runs, and out of it after."""
     word = f"awake-e2e-{os.getpid()}"
-    cmd = [sys.executable, "-u", os.path.join(ROOT, "sara.py"), "--headless", "-r", "-i", str(test_clip), "-n", word,
+    cmd = [sys.executable, "-u", "-m", "sara.camera", "--headless", "-r", "-i", str(test_clip), "-n", word,
            "--recording-dir", str(tmp_path / "rec"), "-e", "libx264", "--ffmpeg", "-preset ultrafast", "-l", "INFO"]
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {}
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=ROOT)

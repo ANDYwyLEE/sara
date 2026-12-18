@@ -53,7 +53,7 @@ enabled = no
 |---|---|
 | `url` | anything FFmpeg can open: `rtsp://`, `rtmp://`, `srt://`, `http(s)://`, `udp://`, a file; a brand shortcut that finds the RTSP URL for you: `onvif://user:pw@ip[:port][/N]`, `hik://`, `dahua://`, `xmeye://`, `reolink://`, `axis://`, `tapo://`, `unv://` ([Camera brands](#camera-brands)); `0` / `v4l2:///dev/video2` / `dshow://video=NAME` / `avfoundation://0` for capture devices |
 | `name` | window title, the folder under `videos/` and the start of snapshot file names (default: the section name; characters other than letters, digits, `.`, `_`, `-` become `_`) |
-| `opts` | any `sara.py` options; appended to `[defaults] opts` |
+| `opts` | any camera options (`python -m sara.camera --help`); appended to `[defaults] opts` |
 | `enabled` | `no` keeps the camera out of `start` (it can still be started by id) |
 | `description` | your one line on where the camera is and what it is for (`Drive gate, seen from the house: who comes in`); `sara cameras` shows it, and an AI agent reads it before it picks a camera. Blanks are tidied, control characters dropped, 300 characters at most |
 
@@ -133,7 +133,7 @@ What a device answers is checked before the password is attached: the stream mus
 
 ## The launcher: sara
 
-`./sara` on Linux and macOS, `sara` on Windows (`sara.bat`). Both use the project `venv` automatically, so nothing needs activating; `cams.py` is the implementation.
+`./sara` on Linux and macOS, `sara` on Windows (`sara.bat`). Both use the project `venv` automatically, so nothing needs activating; `pip install -e .` makes the same command in the venv (`venv/bin/sara`, Windows `venv\Scripts\sara`), to link where the shell finds it (`ln -s "$PWD/venv/bin/sara" ~/.local/bin/sara`). `src/sara/cams.py` is the implementation.
 
 ```
 sara start  [ID ...] [options]       a window per camera: every enabled camera, or the given ids
@@ -158,15 +158,15 @@ sara find [NETWORK | ADDRESS ...]    look for cameras on the network and add the
 sara doctor                          versions, drivers, the FFmpeg build, cameras.ini summary: paste it into a bug report
 sara desktop install                 Linux: a desktop entry and Sara's icon in ~/.local/share (the icon on a Wayland task bar)
 sara desktop remove                  take them away again
-sara -h                              help; `python sara.py --help` lists the camera options
+sara -h                              help; `python -m sara.camera --help` lists the camera options
 sara -c FILE <command>               use FILE instead of cameras.ini
 ```
 
-- Words that do not start with `-` are camera ids; everything from the first option on is passed to `sara.py`: `sara start frontdoor -r` shows the window and records, `sara record yard -t rtmp://…` records without a window and streams.
+- Words that do not start with `-` are camera ids; everything from the first option on is passed to the camera: `sara start frontdoor -r` shows the window and records, `sara record yard -t rtmp://…` records without a window and streams.
 - Options a camera should always get belong in its `cameras.ini` section (`opts = -r`), so a plain `sara start` does the right thing per camera.
 - **The icon on the task bar (Linux)**: an X11 panel is handed the icon by the window itself. The task bar of a Wayland desktop is told an application id and looks for a desktop entry of that name; without one Sara's windows have a blank icon there (seen on the Raspberry Pi's desktop). `sara desktop install` writes `sara.desktop`, `sara.wayland.desktop` (the id of a native Wayland window) and the icon into `~/.local/share` (`$XDG_DATA_HOME`). Windows opened after that have the icon, and the desktop's menu has Sara, which runs `sara start`. The entry names this folder: run the command again after moving it. `sara desktop remove` deletes those files and nothing else; `sara doctor` names the command on a Wayland desktop that has no entry.
 - `start` and `record` detach from the terminal, write each camera's output to `logs/ID.log` (moved to `ID.log.1` at a start once it passes 50 MB) and remember the process ids in `.sara-pids.json`. A camera that exits within the first seconds is reported with the end of its log instead of being called "running".
-- A launched camera gets only its id on the command line (`sara.py --camera ID --config cameras.ini`) and reads URL, name and options from `cameras.ini` itself: a process's command line is visible to every user of the machine (`ps`), its passwords and stream keys are not.
+- A launched camera gets only its id on the command line (`python -m sara.camera --camera ID --config cameras.ini`) and reads URL, name and options from `cameras.ini` itself: a process's command line is visible to every user of the machine (`ps`), its passwords and stream keys are not.
 - Each camera has a **control channel**, a socket only you can open (in `$XDG_RUNTIME_DIR/sara/`; a named pipe on Windows). `stop`, `status` and `layout apply` use it; cameras started by an older Sara are still stopped with a signal. A camera removes its socket when it ends. One that was killed cannot (`kill -9`, the kernel when memory ran out): `sara status` lists it as `exited`, and the next `sara start` or `sara stop` removes every socket there that nobody listens on.
 - `sara status` also says when a camera does not run on what it was given: under the camera, a line that begins with `!` for an `--accel` that is not in use (`! --accel cuda is not in use (h264_cuvid: …): decoded on the CPU`) and for an encoder that is not the one named by `-e` or the one that goes with `--accel` (`! recording with libx264 on the CPU in place of -e h264_nvenc (…)`; the same for `-e copy` where the camera's stream cannot be written as it comes), each with the reason. Sara falls back where what was asked for does not open or gives no picture, so that the camera shows and records; the log's line about it is a warning, which a camera started with `-l ERROR` or `-l CRITICAL` does not write. `sara status` shows it whatever the camera's `-l` is, for as long as it is so.
 - With more than one configuration file (`-c`), `stop` and `restart` without ids are about the cameras that were launched with the file in use, and say which others they left alone; `status` lists those under the file that launched them, and an id given by name is stopped whichever file launched it. (Until November 2026 `sara -c test.ini stop` stopped every launched camera.)
@@ -197,8 +197,8 @@ sara layout export NAME FORMAT   window rules that place the layout on a Wayland
 - Arrange the windows, then `sara layout save work`. The cameras can stay open: every window writes its geometry and zoom to Sara's settings within 2 s of a change, and `save` reads them from there. With no camera open, the enabled cameras' last positions are used.
 - `sara start --layout away` opens the cameras listed in the layout (`enabled` does not apply) and gives each its saved `--geometry` / `--zoom`. From then on the windows remember their places as usual, so a plain `sara start` afterwards brings the `away` arrangement back; `sara start --layout work` switches again.
 - The file is plain JSON, camera id → `"geometry": "x,y,w,h"` and `"zoom": "rx,ry,rw,rh"` (fractions of the picture; `0,0,1,1` is the whole picture). Edit it by hand if you like: an entry that is not `x,y,w,h` with a positive size, or a zoom that is not inside the picture, is ignored with a warning. `layouts/` is git-ignored, like `cameras.ini`.
-- `--geometry x,y,w,h` and `--zoom rx,ry,rw,rh` also work directly on `sara.py`.
-- **Wayland**: a compositor does not let a window place itself, so on a Wayland session Sara runs under XWayland (it sets `QT_QPA_PLATFORM=xcb` when both `WAYLAND_DISPLAY` and `DISPLAY` are set, also over a `QT_QPA_PLATFORM` the desktop exports for every application, as Xfce's Wayland session does). GNOME, KDE and Xfce (labwc) honour X11 positions, so there everything works as on X11 without further setup. `QT_QPA_PLATFORM = wayland` in `[env]` gives native Wayland windows (`SARA_QT_PLATFORM=wayland` when running `sara.py` directly); on GNOME and KDE `--geometry` then sets only the size and the compositor decides the place (it centres the window); on sway and Hyprland Sara places native windows like XWayland ones (below). Checked with nested compositors on Ubuntu 26.04, and in real logins:
+- `--geometry x,y,w,h` and `--zoom rx,ry,rw,rh` also work directly on `python -m sara.camera`.
+- **Wayland**: a compositor does not let a window place itself, so on a Wayland session Sara runs under XWayland (it sets `QT_QPA_PLATFORM=xcb` when both `WAYLAND_DISPLAY` and `DISPLAY` are set, also over a `QT_QPA_PLATFORM` the desktop exports for every application, as Xfce's Wayland session does). GNOME, KDE and Xfce (labwc) honour X11 positions, so there everything works as on X11 without further setup. `QT_QPA_PLATFORM = wayland` in `[env]` gives native Wayland windows (`SARA_QT_PLATFORM=wayland` when running `python -m sara.camera` directly); on GNOME and KDE `--geometry` then sets only the size and the compositor decides the place (it centres the window); on sway and Hyprland Sara places native windows like XWayland ones (below). Checked with nested compositors on Ubuntu 26.04, and in real logins:
   - **GNOME** (Mutter 50): no window rules; XWayland, the default, places and moves windows exactly as on X11 (also checked in a real GNOME Wayland login, two monitors, NVIDIA: every window at its saved place to the pixel).
   - **KDE Plasma** (KWin 6.6): XWayland works the same way; `sara layout export work kwin` additionally gives a `.kwinrule` file (System Settings › Window Management › Window Rules › Import) that places native Wayland windows too (also checked in a real Plasma 6.6 Wayland login). The rules match only native windows (window class `sara.wayland`; an XWayland window's class is `sara`), so the default XWayland windows keep placing themselves: at their remembered place with `sara start`, at the layout's with `--layout NAME`.
   - **Xfce** (4.20, Wayland session on labwc 0.9): XWayland windows open and move exactly as on X11, labwc's own maximize leaves the remembered place alone; checked in a real login (two monitors). The session needs the `labwc` package (without it, it returns to the login screen). A native window is placed by labwc itself.
@@ -230,7 +230,7 @@ $ sara place kitchen --fullscreen on --screen 2
 
 ## Command-line options
 
-`python sara.py -i URL [options]`. Generated from the in-app help:
+`python -m sara.camera -i URL [options]`. Generated from the in-app help:
 
 <!-- generated:args -->
 | Option | Meaning |
@@ -613,7 +613,7 @@ Per camera (keyed by a hash of the `-i` URL): window geometry and the zoom regio
 
 One file per window, because windows that close at the same moment (`sara stop`, a logout) must not wait for one another: Qt retries a shared settings file's lock with sleeps doubling from 0.1 s to 5 s, and thirteen windows closing on one file took up to 45 s to exit.
 
-Resolved shortcut URLs (`onvif://`, `hik://`, `dahua://`, `xmeye://`, `reolink://`, `axis://`: [Camera brands](#camera-brands)) are cached for one day in `.uri_cache.json` next to `sara.py`, without the password. Only URLs built from the device's own answer are cached (`tapo://` and `unv://` need no cache), and a camera that gives no picture three times in a row is asked again. A password may contain `@` (`user:pa@ss@ip` works) or be percent-encoded.
+Resolved shortcut URLs (`onvif://`, `hik://`, `dahua://`, `xmeye://`, `reolink://`, `axis://`: [Camera brands](#camera-brands)) are cached for one day in `.uri_cache.json` in Sara's folder, without the password. Only URLs built from the device's own answer are cached (`tapo://` and `unv://` need no cache), and a camera that gives no picture three times in a row is asked again. A password may contain `@` (`user:pa@ss@ip` works) or be percent-encoded.
 
 Everything Sara and the launcher write (recordings, snapshots, logs, layouts, the pid file, the settings file) is created readable by you only (umask 077 on Linux and macOS): footage and logs are private on a shared machine. Files from older versions keep their permissions; `chmod -R go-rwx videos snapshots logs layouts` tightens them. If another account or a service (Samba, a media server, backups) reads `videos/`, set `SARA_UMASK = 022` in `[env]` (and in the shell that runs `./sara`). Keep `cameras.ini` at `chmod 600`; the launcher warns when others can read it.
 
@@ -637,7 +637,7 @@ Everything Sara and the launcher write (recordings, snapshots, logs, layouts, th
 | `SARA_AV_LOG` | FFmpeg's own log threshold, raw: `panic fatal error warning info verbose debug trace quiet` (default: matched to `-l`, with known noise demoted; see Logs) |
 | `SARA_WM_IPC` | `0`: on sway and Hyprland do not place the window through the compositor's IPC; the compositor then tiles it unless window rules place it |
 | `QT_QPA_PLATFORM` | `offscreen` is set automatically for `--headless`; on a Wayland session Sara sets `xcb` (XWayland) itself, over any value the desktop exports; in `[env]`, `wayland` asks for a native window |
-| `SARA_QT_PLATFORM` | the window's Qt platform on a Wayland session (`wayland` = native); the launcher sets it from `QT_QPA_PLATFORM` in `[env]`, set it yourself when running `sara.py` directly |
+| `SARA_QT_PLATFORM` | the window's Qt platform on a Wayland session (`wayland` = native); the launcher sets it from `QT_QPA_PLATFORM` in `[env]`, set it yourself when running `python -m sara.camera` directly |
 
 ## Logs
 

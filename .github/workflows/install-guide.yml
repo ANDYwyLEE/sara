@@ -4,7 +4,7 @@ name: Install guide
 # installed yet (the runners themselves come with a compiler, Python and half of the libraries, so CI
 # cannot tell when the guide forgets a package: it had forgotten the compiler PyAudio needs, and on
 # openSUSE two libraries Qt loads). Every distribution the guide names has a job; each reads its own
-# package lines from the guide. By hand, weekly, and when the guide, the requirements or the launcher change.
+# package lines from the guide. By hand, weekly, and when the guide, the package's list or the launcher change.
 on:
   schedule:
     - cron: "30 3 * * 1"          # Mondays 03:30 UTC
@@ -13,7 +13,7 @@ on:
     branches: [main]
     paths:
       - docs/install.md
-      - requirements.txt
+      - pyproject.toml
       - requirements-dev.txt
       - tools/ci_clip.py
       - sara
@@ -98,18 +98,14 @@ jobs:
             fi
             python --version
             pip install -U pip
+            pip install -e .
             if [ -n "$PYSIDE" ]; then
-              # the sed line of the guide for a C library older than the PySide6 of requirements.txt is built for
+              # a C library older than the newest PySide6 is built for: pip took by itself the one the guide names
               grep -q "$PYSIDE" docs/install.md
-              now=$(grep -m1 "^PySide6_Essentials==" requirements.txt | cut -d= -f3)
-              sed "s/==$now\$/==$PYSIDE/" requirements.txt > requirements-old.txt        # shiboken6 as well
-              grep -c "==$PYSIDE\$" requirements-old.txt
-              ! pip install -r requirements.txt > /dev/null 2>&1 || { echo "requirements.txt installs here: this job no longer tests anything"; exit 1; }
-              pip install -r requirements-old.txt
-            else
-              pip install -r requirements.txt
+              pip show PySide6_Essentials | grep -x "Version: $PYSIDE"
             fi
-            python sara.py --help > /dev/null
+            sara -h > /dev/null
+            python -m sara.camera --help > /dev/null
             cp cameras.example.ini cameras.ini && chmod 600 cameras.ini
             ./sara -h > /dev/null
             ./sara list
@@ -120,7 +116,7 @@ jobs:
           runuser -u tester -- bash -ec '
             . venv/bin/activate
             python tools/ci_clip.py clip.mp4
-            timeout -s INT 14 python sara.py -i clip.mp4 --headless -r --recording-dir rec --snapshot-dir snap -l INFO > sara.log 2>&1 || true
+            timeout -s INT 14 python -m sara.camera -i clip.mp4 --headless -r --recording-dir rec --snapshot-dir snap -l INFO > sara.log 2>&1 || true
             grep -E "First frame|AVWriter|saved" sara.log
             python tools/ci_clip.py --check rec'
       - name: The same through the launcher (record, status, stop over the control channel = Qt's network module)
@@ -150,7 +146,7 @@ jobs:
           fi
           WRAP="$wrap" runuser -u tester -- bash -ec '
             . venv/bin/activate
-            eval "$WRAP timeout -s INT 12 python sara.py -i clip.mp4 --snapshot-dir snap -l INFO" > win.log 2>&1 || true
+            eval "$WRAP timeout -s INT 12 python -m sara.camera -i clip.mp4 --snapshot-dir snap -l INFO" > win.log 2>&1 || true
             tail -4 win.log
             grep -q "First frame" win.log
             ! grep -qE "Could not load the Qt platform plugin|Traceback|CRITICAL" win.log'
@@ -158,6 +154,5 @@ jobs:
         run: |
           runuser -u tester -- bash -ec '
             . venv/bin/activate
-            if [ -n "$PYSIDE" ]; then grep -v "^-r " requirements-dev.txt > dev-old.txt; pip install -r dev-old.txt
-            else pip install -r requirements-dev.txt; fi
+            pip install -r requirements-dev.txt
             pytest -q'

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import cams
+from sara import cams
 
 INI = """\
 [defaults]
@@ -80,8 +80,8 @@ def test_command_and_mode(cfg):
     defaults, env, cs = cfg
     a, b = cs[0], cs[1]
     argv = cams.command(a, defaults, ["-t", "rtmp://x/live2/k"])
-    assert argv[:2] == [sys.executable, "-u"] and argv[2].endswith("sara.py")
-    assert argv[3:7] == ["--opengl", "-f", "30", "-l"]
+    assert argv[:4] == [sys.executable, "-u", "-m", "sara.camera"]
+    assert argv[4:8] == ["--opengl", "-f", "30", "-l"]
     assert argv[-6:] == ["-n", "a", "-i", a.url, "-t", "rtmp://x/live2/k"]
     assert cams.mode_of(argv) == "window+stream"
     assert cams.mode_of(cams.command(a, defaults, [])) == "window"
@@ -182,7 +182,7 @@ def test_uptime_and_restart_groups():
 
 
 def test_url_hash_matches_the_view_key():
-    import saracore
+    from sara import saracore
     url = "rtsp://admin:pw@10.0.0.1:554/s"
     assert cams.url_hash(url) == saracore.settings_key(url) == hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
 
@@ -263,7 +263,7 @@ def test_a_camera_that_a_signal_ended_is_put_in_words():
 def test_commands_that_need_qt_say_so_on_a_cpu_that_cannot_run_it(monkeypatch, capsys):
     """`sara record` on a CPU without SSE4.2 with the pinned PySide6: the launcher itself was ended by an
     illegal instruction when it read the window places, and printed nothing."""
-    import util
+    from sara import util
     monkeypatch.setattr(util, "cpu_message", lambda wheels=None: "this CPU has no SSE4.2, and PySide6 6.12.0 is built for it")
     for cmd in ("start", "record", "run", "restart", "layout"):
         with pytest.raises(SystemExit) as e:
@@ -384,7 +384,7 @@ def sara(monkeypatch, listed):
 
 
 def test_look_s_options_become_a_request():
-    import api
+    from sara import api
     now = 1_797_000_000.0
     look = lambda *w: cams.look_request(api.parse_cli("look", list(w), now)[0])       # noqa: E731
     assert look() == {"cmd": "look", "width": 1280}
@@ -466,8 +466,8 @@ def test_look_asks_every_running_camera_or_the_ones_named(tmp_path, monkeypatch,
 
     # a named camera that does not run, a still of now: the launcher connects to it itself (camsource.still; here
     # a camera that refuses), one asked for a moment gets what it got before
-    import camsource
-    from recent import LookError
+    from sara import camsource
+    from sara.recent import LookError
     connected = []
 
     def still(cid, url, ffmpeg="", **kw):
@@ -517,7 +517,7 @@ def test_old_stills_leave_the_launcher_s_folder(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- sara events, sara samples
 
 def test_events_s_options():
-    import api
+    from sara import api
     now = 1_797_000_000.0
     o, _ = api.parse_cli("events", [], now)
     assert (o["from"], o["to"], o["kind"], o["follow"], o["wait"], o["json"]) == (now - 3600, None, None, False, None,
@@ -543,8 +543,8 @@ def test_events_s_options():
 
 
 def test_events_s_line_for_each_kind_of_record():
-    from activity import stamp
-    from api import moment
+    from sara.activity import stamp
+    from sara.api import moment
     t = 1_797_000_000.0
     today = stamp(t)[:10]
     motion = {"kind": "motion", "state": "end", "t": t + 9.4, "time": stamp(t + 9.4), "from": moment(t),
@@ -586,7 +586,7 @@ def test_a_camera_s_event_folder_comes_from_what_it_runs_with(tmp_path, monkeypa
 
 def events_setup(tmp_path, monkeypatch):
     """Two cameras: gate wrote event files and is not running, yard runs without --events."""
-    import activity
+    from sara import activity
     from test_activity import fresh, still_scene, moving
     monkeypatch.setattr(cams, "HERE", str(tmp_path))
     folder = tmp_path / "events" / "gate"
@@ -627,7 +627,7 @@ def test_events_come_from_the_files_and_from_a_running_camera_s_memory(tmp_path,
 
 
 def test_wait_prints_the_first_new_record_and_follow_every_one(tmp_path, monkeypatch, capsys):
-    import activity
+    from sara import activity
     from test_activity import T0
     folder = str(tmp_path)
     path = os.path.join(folder, f"{activity.day_of(time.time())}.events.jsonl")

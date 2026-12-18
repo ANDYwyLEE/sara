@@ -23,7 +23,9 @@ jobs:
         with:
           python-version: "3.14"
           cache: pip
-          cache-dependency-path: requirements*.txt
+          cache-dependency-path: |
+            pyproject.toml
+            requirements-dev.txt
       - name: No credentials or stream keys in tracked files
         run: python .githooks/find_secrets.py --tracked
       - name: System libraries (PortAudio for PyAudio, Qt offscreen runtime)
@@ -33,7 +35,7 @@ jobs:
       - name: Python dependencies
         run: |
           python -m pip install -U pip
-          pip install -r requirements-dev.txt
+          pip install -e . -r requirements-dev.txt
       - name: FFmpeg build inside the av wheel
         shell: python
         run: |

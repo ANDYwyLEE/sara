@@ -8,8 +8,8 @@ import av
 import numpy as np
 import pytest
 
-import logsync  # noqa: F401  (logging.verbose)
-import avwriter
+from sara import logsync  # noqa: F401  (logging.verbose)
+from sara import avwriter
 
 W, H, FPS = 160, 96, 25
 

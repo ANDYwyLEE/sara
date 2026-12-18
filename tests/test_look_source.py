@@ -13,9 +13,9 @@ import av
 import numpy as np
 import pytest
 
-import camsource
-import cams
-from recent import LookError
+from sara import camsource
+from sara import cams
+from sara.recent import LookError
 
 SECRET = "s3cret-Pa55"
 
@@ -199,7 +199,7 @@ def test_short_probing_that_gives_nothing_is_tried_once_more_with_normal_probing
         sorted(stages, key=stages.get)
 
     # a key picture that gives no picture the short way: the same
-    import recent
+    from sara import recent
     real, calls = recent.look_kept, []
 
     def look_kept(*a, **k):
@@ -389,7 +389,7 @@ def test_the_launcher_says_it_without_the_address(launcher, capsys):
 
 
 def test_a_brand_shortcut_is_resolved_as_the_camera_s_reader_resolves_it(tmp_path, monkeypatch):
-    import auth
+    from sara import auth
     src = _video(tmp_path / "cam.mp4")
     asked = []
     monkeypatch.setattr(auth, "resolve_input_uri", lambda uri, **kw: asked.append(uri) or src)

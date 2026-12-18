@@ -6,8 +6,8 @@ import time
 
 import numpy as np
 
-import logsync  # noqa: F401  (logging.verbose / trace)
-import audioworker
+from sara import logsync  # noqa: F401  (logging.verbose / trace)
+from sara import audioworker
 
 
 class Stream:

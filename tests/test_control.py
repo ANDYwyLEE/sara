@@ -10,8 +10,8 @@ pytest.importorskip("PySide6.QtNetwork")
 from PySide6.QtCore import QTimer                     # noqa: E402
 from PySide6.QtGui import QGuiApplication               # noqa: E402
 
-import cams                                             # noqa: E402
-from control import ControlServer                      # noqa: E402
+from sara import cams                                             # noqa: E402
+from sara.control import ControlServer                      # noqa: E402
 
 
 class Player:
@@ -188,7 +188,7 @@ def test_a_runtime_directory_of_another_user_does_not_end_the_camera(app, tmp_pa
 def kept(tmp_path, seconds=60.0):
     """A camera's memory with a second of pictures in it (recent.py)."""
     import av
-    from recent import Recent
+    from sara.recent import Recent
     from test_recent import camera
     r = Recent(seconds)
     with av.open(camera(tmp_path, n=25)) as c:
@@ -248,7 +248,7 @@ def test_whoever_asked_and_left_gets_no_reply(app, address):
 # ---------------------------------------------------------------- sara events, sara samples
 
 def test_events_and_samples_are_answered_from_the_camera_s_memory(app, address):
-    from activity import Activity, Rule
+    from sara.activity import Activity, Rule
     from test_activity import T0, still_scene, moving
     act = Activity(rule=Rule(ratio=3.0, floor=400, quiet=5.0, max_s=300.0, margin=12.0), clock=lambda: 0.0)
     t = moving(act, still_scene(act, 60), 2.0)
@@ -276,7 +276,7 @@ def test_events_and_samples_are_answered_from_the_camera_s_memory(app, address):
 def test_status_carries_the_regions_motion_by_pictures_watches(app, address):
     """--motion-area and --motion-ignore as `sara cameras --json` gives them: region texts; [] where none was
     given; none at all where key pictures are not compared."""
-    import keypictures
+    from sara import keypictures
 
     k = keypictures.KeyPictures(lambda *a: None)
     k.regions([(0, 0, 0.5, 1)], [(0.5625, 1 / 9, 0.25, 1 / 3), (0, 0, 0.0625, 0.1111)])

@@ -7,7 +7,7 @@ import threading
 import time
 import types
 
-import cams
+from sara import cams
 
 
 class FakeCancel:

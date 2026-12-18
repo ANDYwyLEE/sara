@@ -4,8 +4,8 @@ import sys
 
 import pytest
 
-import util
-from util import mask_url, display_url
+from sara import util
+from sara.util import mask_url, display_url
 
 
 @pytest.mark.parametrize("raw, masked", [
@@ -65,7 +65,7 @@ def test_window_platform_is_saras_choice_on_a_wayland_session(monkeypatch):
     """startxfce4 --wayland exports QT_QPA_PLATFORM=wayland for every application: Sara's windows opened native
     and labwc stacked them top left. On a Wayland session with XWayland the platform is XWayland unless
     SARA_QT_PLATFORM (cameras.ini [env] QT_QPA_PLATFORM, through the launcher) asks for another."""
-    import util
+    from sara import util
     monkeypatch.setattr(util, "LINUX", True)
     wl = {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}
     assert util.window_platform(wl)[0] == "xcb"
@@ -86,7 +86,7 @@ def test_utf8_stdio_into_a_file_or_pipe():
     import subprocess
     import sys
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    code = ("import logging, sys, util; util.utf8_stdio(); "
+    code = ("import logging, sys; from sara import util; util.utf8_stdio(); "
             "logging.basicConfig(stream=sys.stdout, format='%(message)s'); logging.warning('\\u26a1 \\U0001f680 ok')")
     env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONPATH=root)
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, env=env, cwd=root, timeout=60)
@@ -104,7 +104,7 @@ def test_vaapi_node_is_the_first_one_that_is_not_an_nvidia_card(tmp_path):
     """--accel vaapi without --gpu opened renderD128 whatever was there: on a machine whose first node is
     an NVIDIA card (an RTX 4060 before the Ryzen's own GPU) that meant software decoding until someone
     found --gpu 1."""
-    import util
+    from sara import util
     _render_nodes(tmp_path, [("renderD128", "0x10de"), ("renderD129", "0x1002"), ("renderD130", "0x8086")])
     (tmp_path / "card0").mkdir(); (tmp_path / "renderD131").mkdir()        # no vendor file: skipped
     assert util.vaapi_node(None, str(tmp_path)) == "/dev/dri/renderD129"
@@ -294,7 +294,7 @@ def test_pyopengl_is_given_a_driver_s_own_libgl(tmp_path):
     import subprocess, sys
     code = r"""
 import builtins, io, sys
-import util
+from sara import util
 glvnd = util.driver_own_libgl()                     # this machine's own libraries: says what it finds
 import OpenGL.platform as P
 real = builtins.open
@@ -348,11 +348,11 @@ def test_an_av_that_is_installed_and_does_not_load_is_not_told_to_pip_install():
     """After a release upgrade and `apt autoremove`, a self-built FFmpeg had lost libx264.so.160: every
     camera ended with `Error: av is required. Run 'pip install -r requirements.txt'`, which changes nothing."""
     missing = ModuleNotFoundError("No module named 'av'", name="av")
-    assert util.av_import_help(missing) == "av (PyAV) is required. Run 'pip install -r requirements.txt'"
+    assert util.av_import_help(missing) == "av (PyAV) is required. Run 'pip install -e .' in Sara's folder"
     lost = ImportError("libsrt-gnutls.so.1.4: cannot open shared object file: No such file or directory")
     said = util.av_import_help(lost)
     assert "is installed but cannot load libsrt-gnutls.so.1.4" in said and "distribution upgrade" in said
-    assert "docs/custom-ffmpeg.md" in said and "pip install --force-reinstall av" in said and "requirements.txt" not in said
+    assert "docs/custom-ffmpeg.md" in said and "pip install --force-reinstall av" in said and "pip install -e" not in said
     dll = ImportError("DLL load failed while importing _core: The specified module could not be found.")
     assert "is installed but does not load (DLL load failed while importing _core" in util.av_import_help(dll)
 
@@ -392,13 +392,12 @@ def test_a_camera_whose_qt_windows_refused_says_so_in_one_line(tmp_path):
     fake.mkdir()
     (fake / "__init__.py").write_text("")
     (fake / "QtCore.py").write_text(f"raise ImportError({POLICY!r})\n")
-    sara = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sara.py")
-    r = subprocess.run([sys.executable, sara, "-i", "rtsp://192.0.2.1/x"], capture_output=True, text=True, timeout=60,
+    r = subprocess.run([sys.executable, "-m", "sara.camera", "-i", "rtsp://192.0.2.1/x"], capture_output=True, text=True, timeout=60,
                        env=dict(os.environ, PYTHONPATH=str(tmp_path)))
     assert r.returncode == 1 and "Traceback" not in r.stderr, r.stderr
     assert r.stderr.startswith("sara: DLL load failed while importing QtCore") and "docs/install.md, Option A" in r.stderr
     (fake / "QtCore.py").write_text("raise ImportError('libEGL.so.1: cannot open shared object file')\n")
-    r = subprocess.run([sys.executable, sara, "-i", "rtsp://192.0.2.1/x"], capture_output=True, text=True, timeout=60,
+    r = subprocess.run([sys.executable, "-m", "sara.camera", "-i", "rtsp://192.0.2.1/x"], capture_output=True, text=True, timeout=60,
                        env=dict(os.environ, PYTHONPATH=str(tmp_path)))
     assert r.returncode == 1 and "Traceback" in r.stderr and "libEGL.so.1" in r.stderr      # anything else: as it was
 
@@ -531,7 +530,7 @@ def test_process_gone():
 
 def test_a_moment_as_a_person_or_a_program_names_it():
     import time
-    from util import parse_when
+    from sara.util import parse_when
     now = time.mktime((2026, 12, 12, 2, 13, 20, 0, 0, -1)) + 0.5
     day = time.mktime((2026, 12, 12, 0, 0, 0, 0, 0, -1))
     assert parse_when("now", now) is None and parse_when("-0", now) is None
@@ -555,7 +554,7 @@ def test_the_window_settings_are_in_the_configuration_folder_the_environment_nam
     test run would write into the user's own settings. A child process: this one's Qt has the suite's paths."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = dict(os.environ, APPDATA=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path))
-    code = "import util; print(util.settings_dir()); print(util.config_dir(False))"
+    code = "from sara import util; print(util.settings_dir()); print(util.config_dir(False))"
     out = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True, timeout=60)
     lines = out.stdout.split("\n")[:2]
     assert out.returncode == 0 and len(lines) == 2, out.stderr[-1000:]

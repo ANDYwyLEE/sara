@@ -22,7 +22,7 @@ def run_examples():
     """{"cmd args": {"stdout", "exit"}} of every example in the table, run against the made-up cameras."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     sys.path.insert(0, os.path.join(ROOT, "tests"))
-    import api
+    from sara import api
     import api_world
     if not api_world.utc():
         sys.exit("--examples needs a system whose time zone can be set (time.tzset)")
@@ -58,9 +58,9 @@ def main(argv):
         write_examples(run_examples())
         print("api.py: examples written")
         import importlib
-        import api
+        from sara import api
         importlib.reload(api)
-    import api
+    from sara import api
     text = api.manual()
     if "--check" in argv:
         if not os.path.exists(PAGE) or open(PAGE, encoding="utf-8").read() != text:

@@ -9,9 +9,9 @@ import av
 import numpy as np
 import pytest
 
-import activity
-import api
-from activity import Activity, Rule
+from sara import activity
+from sara import api
+from sara.activity import Activity, Rule
 
 T0 = 1_797_000_000.0        # a moment of December 2026 (a whole minute), as time.time() counts
 FPS = 10
@@ -679,7 +679,7 @@ def camera_with_sound(folder, seconds=3):
 
 
 def test_the_worker_hands_over_every_packet_every_sound_frame_and_the_end_of_the_stream(app, tmp_path):
-    from videoworker import VideoWorker
+    from sara.videoworker import VideoWorker
     w = VideoWorker(str(tmp_path / "none.ts"), 30, False, None, True, None, recent=60)
     w.kept_only = True                      # nothing decodes the pictures: they are counted all the same
     # (a moment of these years: Windows' localtime takes no moment before 1970, which the 30 days before 0 are)
@@ -694,7 +694,7 @@ def test_the_worker_hands_over_every_packet_every_sound_frame_and_the_end_of_the
 
 
 def test_a_record_that_fails_is_not_the_camera_s_trouble(app, tmp_path, caplog):
-    from videoworker import VideoWorker
+    from sara.videoworker import VideoWorker
     w = VideoWorker(str(tmp_path / "none.ts"), 30, False, None, True, None)
 
     class Broken:

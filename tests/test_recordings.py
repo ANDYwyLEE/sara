@@ -11,11 +11,11 @@ import av
 import numpy as np
 import pytest
 
-import recent
-import recorder
-import recordings
-from campacket import CamStream, CamPacket, FRAME, PACKET
-from recent import Recent, LookError
+from sara import recent
+from sara import recorder
+from sara import recordings
+from sara.campacket import CamStream, CamPacket, FRAME, PACKET
+from sara.recent import Recent, LookError
 from test_copy import has_encoder
 from test_recent import camera, pixels, which
 
@@ -192,7 +192,7 @@ def test_a_recording_says_when_it_began_in_its_date_and_plays_as_before(tmp_path
 
 
 def test_a_date_the_owner_gave_is_left_as_it_is(tmp_path, monkeypatch):
-    import avwriter
+    from sara import avwriter
     path = str(tmp_path / "x.mp4")
     w = avwriter.AVWriter(None, path=path, width=64, height=48, fps=25, encoder="libx264", stamp_start=True,
                           first_came=T0, metadata={"date": "2026"}, enc_v_opts={"preset": "ultrafast"},

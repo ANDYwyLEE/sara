@@ -17,9 +17,9 @@ import av
 import numpy as np
 import pytest
 
-import cams
-import standby
-from recent import LookError, Recent
+from sara import cams
+from sara import standby
+from sara.recent import LookError, Recent
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SECRET = "s3cret-Pa55"
@@ -168,7 +168,7 @@ def test_the_idle_time_from_the_environment(monkeypatch, caplog):
 def test_ffmpeg_s_lines_of_a_short_open_are_debug_lines_on_that_thread_alone():
     """"Missing reference picture" from FFmpeg's analysis inside a short-probed open, and "not enough frames to
     estimate rate": DEBUG while this thread opens; the same line elsewhere stays what it is."""
-    import logsync
+    from sara import logsync
     f = logsync.AVNoiseFilter()
 
     def rec(msg, level=logging.ERROR):
@@ -199,7 +199,7 @@ def qapp():
 
 
 def _worker(url, sb):
-    from videoworker import VideoWorker
+    from sara.videoworker import VideoWorker
     w = VideoWorker(url, 30, False, None, True, "", recent=sb.idle_s, standby=sb)
     w.kept_only = True
     w.clock.sleep = lambda ms: None
@@ -355,7 +355,7 @@ def _ask(app, server, requests, during=None):
 
 
 def test_status_events_and_a_moment_do_not_wake_it_a_still_does(qapp, address, tmp_path):
-    from control import ControlServer
+    from sara.control import ControlServer
     sb = standby.Standby("cam1", idle_s=60)
     sb.learned({"codec": "h264", "width": 320, "height": 240, "fps": 10, "audio": None}, 1.0)
     core = _core(sb)
@@ -379,7 +379,7 @@ def test_status_events_and_a_moment_do_not_wake_it_a_still_does(qapp, address, t
 
 
 def test_a_still_waits_for_the_key_picture_while_the_channel_answers_and_stop_works(qapp, address, tmp_path):
-    from control import ControlServer
+    from sara.control import ControlServer
     src = _video(tmp_path / "cam.mp4")
     packets, extradata = _packets(src)
     sb = standby.Standby("cam1", idle_s=60)
@@ -488,6 +488,7 @@ url = rtsp://127.0.0.1:1/b
 def home(tmp_path, monkeypatch):
     """A launcher folder of its own: fake sara.py, cameras.ini, pid file, logs, sockets (test_cams_launcher's)."""
     (tmp_path / "sara.py").write_text(FAKE_SARA)
+    monkeypatch.setattr(cams, "CAMERA", [str(tmp_path / "sara.py")])
     ini = tmp_path / "cameras.ini"
     ini.write_text(INI)
     os.chmod(ini, 0o600)
@@ -609,7 +610,7 @@ def test_a_real_camera_on_standby_records_streams_and_writes_nothing(tmp_path):
     env = dict(os.environ, XDG_RUNTIME_DIR=run_dir, QT_QPA_PLATFORM="offscreen", PYTHONPATH=ROOT)
     log = tmp_path / "cam.log"
     with open(log, "wb") as f:
-        p = subprocess.Popen([sys.executable, "-u", os.path.join(ROOT, "sara.py"), "--camera", "cam", "--config",
+        p = subprocess.Popen([sys.executable, "-u", "-m", "sara.camera", "--camera", "cam", "--config",
                               str(ini), "--control", address, "--standby"], cwd=tmp_path, env=env, stdout=f,
                              stderr=subprocess.STDOUT, start_new_session=True)
     try:
@@ -663,7 +664,7 @@ def test_a_bad_region_in_its_opts_stops_standby_with_the_words_it_stops_start_wi
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=ROOT)
     said = []
     for extra in (["--standby"], []):
-        p = subprocess.run([sys.executable, os.path.join(ROOT, "sara.py"), "--camera", "cam", "--config", str(ini),
+        p = subprocess.run([sys.executable, "-m", "sara.camera", "--camera", "cam", "--config", str(ini),
                             *extra], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
         said.append((p.returncode, p.stdout.strip().splitlines()[-1]))
     assert said[0] == said[1] and said[0][0] != 0, said
@@ -673,7 +674,7 @@ def test_a_bad_region_in_its_opts_stops_standby_with_the_words_it_stops_start_wi
 def test_a_moment_before_its_connection_says_the_connection_was_made_then_not_the_camera_started(tmp_path):
     """not_held of a connected camera on standby: its memory begins at its connection; any other camera's words
     stay those of a camera started then (a look and a clip alike)."""
-    import recent
+    from sara import recent
     src = _video(tmp_path / "cam.mp4", size=(320, 240), seconds=4, fps=10)
     t0 = time.time() - 4.0
 

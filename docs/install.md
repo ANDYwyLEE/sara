@@ -1,6 +1,6 @@
 # Installation
 
-Sara needs Python 3.12 or newer and the packages in `requirements.txt`. Nothing else: the `av` package from PyPI ships its own FFmpeg, and the GPU paths use the driver that is already installed.
+Sara needs Python 3.12 or newer and the packages its `pyproject.toml` names: `pip install -e .` in Sara's folder installs them, and Sara itself as the command `sara` (`venv/bin/sara`, Windows `venv\Scripts\sara`: the same as `./sara` in the folder; `ln -s "$PWD/venv/bin/sara" ~/.local/bin/sara` calls it from anywhere). Nothing else: the `av` package from PyPI ships its own FFmpeg, and the GPU paths use the driver that is already installed.
 
 What a camera costs, measured on a 13-window wall (Ubuntu 26.04, two RTX 4090, `--opengl --accel cuda -f 30`): a live 1080p H.264 camera takes 4–11 % of one core (0.85 and 18 Mbit/s streams), about 375 MB of RAM and 430–460 MiB of VRAM; recording it adds about 250 MB and 500 MiB (the NVENC session); a window whose camera is unreachable idles at 220 MB without a GPU context. Software decoding of the 18 Mbit/s stream costs 40 % of a core. Thirteen windows together: 0.4 cores and 4 GB. The window is up within a second of launch, the first frame follows in 2–6 s.
 - [What the PyPI FFmpeg can do](#what-the-pypi-ffmpeg-can-do)
@@ -77,9 +77,9 @@ sudo apt install -y git python3 python3-venv python3-dev build-essential portaud
 
 git clone https://github.com/ANDYwyLEE/sara.git && cd sara
 python3 -m venv venv && . venv/bin/activate         # 24.04: Python 3.12, 26.04: 3.13/3.14 - same av wheel
-pip install -U pip && pip install -r requirements.txt
+pip install -U pip && pip install -e .
 
-python sara.py --help
+python -m sara.camera --help
 cp cameras.example.ini cameras.ini && chmod 600 cameras.ini   # then edit it (see the user guide), or let ./sara find write it
 ./sara start                                # a window per enabled camera; ./sara -h lists the commands
 ```
@@ -128,18 +128,13 @@ Other distributions: the same steps, with these packages in place of the two `ap
   ~/.local/bin/uv venv --seed --python 3.13 venv && . venv/bin/activate     # in place of the `python3 -m venv venv` line
   ```
 
-  Then `pip install …` and the rest as above. Run in `debian:12` and `ubuntu:22.04` images (November 2026); the weekly workflow repeats it. On Ubuntu 22.04 the deadsnakes PPA is another way: `sudo add-apt-repository ppa:deadsnakes/ppa`, then `python3.12 python3.12-venv python3.12-dev` in place of the three `python3…` packages, and `python3.12 -m venv venv`. With a venv of an older Python, `pip` answers `No matching distribution found for av>=19.0.2` (its line above that one lists `Requires-Python >=3.12`) and `./sara` says `the venv here was made with Python 3.11, and Sara needs Python 3.12 or newer`.
-- **Older systems** (a C library before glibc 2.34: Debian 11, Ubuntu 20.04, RHEL 8): PySide6 6.12 has no wheel for them and `pip` ends with `No matching distribution found for PySide6_Essentials==6.12.0`. PySide6 6.9.3 is the newest that installs there; with a Python from uv as in the point above (RHEL 8 has `python3.12` by name, and takes RHEL 9's package line):
-
-  ```bash
-  sed 's/==6\.12\.0/==6.9.3/' requirements.txt > requirements-old.txt
-  pip install -r requirements-old.txt
-  ```
+  Then `pip install …` and the rest as above. Run in `debian:12` and `ubuntu:22.04` images (November 2026); the weekly workflow repeats it. On Ubuntu 22.04 the deadsnakes PPA is another way: `sudo add-apt-repository ppa:deadsnakes/ppa`, then `python3.12 python3.12-venv python3.12-dev` in place of the three `python3…` packages, and `python3.12 -m venv venv`. With a venv of an older Python, `pip` answers `Package 'sara' requires a different Python: 3.11.2 not in '>=3.12'` and `./sara` says `the venv here was made with Python 3.11, and Sara needs Python 3.12 or newer`.
+- **Older systems** (a C library before glibc 2.34: Debian 11, Ubuntu 20.04, RHEL 8): PySide6 6.12 has no wheel for them, and `pip install -e .` takes by itself the newest PySide6 that has one, 6.9.3, with a Python from uv as in the point above (RHEL 8 has `python3.12` by name, and takes RHEL 9's package line). Where the newest release of a package that also comes as source code (numpy, `av`) has no wheel for an old system, `pip` would compile it: `pip install --prefer-binary -e .` takes the newest wheel instead.
 
   Run on a Debian 11 that had never been updated (an Atom D525 nettop of 2010 with NVIDIA ION graphics on the `nouveau` driver, OpenGL 3.3): the install, `sara doctor`, the tests, windows with and without `--opengl`, recording. The same lines were run once in `debian:11`, `ubuntu:20.04` and `rockylinux:8` images. Most of these systems are past their distribution's support, and so is this combination: it is what worked in November 2026, not something the weekly runs repeat.
-- **A CPU without SSE4.2** (Intel before the Core i series, Atoms before 2013, AMD before the FX series; `grep -c sse4_2 /proc/cpuinfo` prints 0): two of the wheels are built for it, PySide6 from 6.10 on and numpy from 2.4 on, and an older CPU ends whatever imports them with `Illegal instruction`. Sara looks at the CPU before it imports them, and `python sara.py`, `./sara start` and `sara doctor` name what to install instead: `pip install PySide6_Essentials==6.9.3 numpy==2.3.5` after the requirements (PySide6 6.9.3 is for Python up to 3.13). Run on the Atom D525 above under Debian 11, and under Debian 13 with the lines at the top of this section and its own Python 3.13. On such a CPU one thread may be too little for a camera's stream: [Performance tips](troubleshooting.md#performance-tips).
+- **A CPU without SSE4.2** (Intel before the Core i series, Atoms before 2013, AMD before the FX series; `grep -c sse4_2 /proc/cpuinfo` prints 0): two of the wheels are built for it, PySide6 from 6.10 on and numpy from 2.4 on, and an older CPU ends whatever imports them with `Illegal instruction`. Sara looks at the CPU before it imports them, and `python -m sara.camera`, `./sara start` and `sara doctor` name what to install instead: `pip install PySide6_Essentials==6.9.3 numpy==2.3.5` after `pip install -e .` (PySide6 6.9.3 is for Python up to 3.13). Run on the Atom D525 above under Debian 11, and under Debian 13 with the lines at the top of this section and its own Python 3.13. On such a CPU one thread may be too little for a camera's stream: [Performance tips](troubleshooting.md#performance-tips).
 - **arm64** (Raspberry Pi 3 B+, 4 and 5 with a 64-bit system, other ARM boards and servers): `av`, numpy and PySide6 have aarch64 wheels, and the apt lines above are run on arm64 Ubuntu 24.04 and Debian 13 (which Raspberry Pi OS 13 is) on GitHub's ARM runners, with the tests. 32-bit ARM systems have no wheels. On a Raspberry Pi 5 (8 GB, Raspberry Pi OS 13 with its desktop, November 2026) the lines at the top of this section ran as they are, in two minutes from an SD card and in a minute and a half on a fresh system on an NVMe disk (December 2026): most of that is `pip` compiling PyAudio and PyOpenGL-accelerate, which have no arm64 wheel. Then `sara doctor`, the tests, windows of real cameras and recording. The same on a Raspberry Pi 4 (4 GB) in four and a half minutes and on a Raspberry Pi 3 B+ (1 GB) in nine.
-  - *An arm64 system before glibc 2.39* (Raspberry Pi OS 12 and Debian 12: glibc 2.36, Python 3.11): on arm64 the PySide6 wheels need glibc 2.39 from 6.8.1 on, so the two points above apply together: a Python from uv, and the `sed` line of *Older systems* with `6.8.0.2` in place of `6.9.3` (PySide6 6.8.0.2 is for Python up to 3.13). Run in a `debian:12` arm64 image, by the weekly workflow as well; Sara's tests pass with PySide6 6.8.0.2.
+  - *An arm64 system before glibc 2.39* (Raspberry Pi OS 12 and Debian 12: glibc 2.36, Python 3.11): on arm64 the PySide6 wheels need glibc 2.39 from 6.8.1 on, so with a Python from uv as above `pip install -e .` takes PySide6 6.8.0.2 by itself (it is for Python up to 3.13). Run in a `debian:12` arm64 image, by the weekly workflow as well; Sara's tests pass with PySide6 6.8.0.2.
   - *Hardware codecs on a Raspberry Pi 5*: the board has one, a decoder for HEVC (H.265). It has no H.264 decoder and no encoder at all.
     - **H.264 cameras** are decoded by the CPU (four Cortex-A76 cores), whatever `--accel` says: leave it out for them. What that costs is two points below.
     - **HEVC cameras** can use the board's decoder, with `--accel drm` and an FFmpeg of Raspberry Pi's own. The wheel cannot drive it: the decoder speaks V4L2's stateless (request) interface, which FFmpeg has no part for and Raspberry Pi's branch of FFmpeg has. [custom-ffmpeg.md](custom-ffmpeg.md#raspberry-pi-5-the-boards-hevc-decoder) builds that FFmpeg, and `av` against it, on the board in twelve minutes. With it, in a window with `--opengl`, a 2160p stream at 20 fps took 29 % of a core in place of 122 % and a 1080p camera at 25 fps 12 % in place of 22 %, in H.265 and in the camera's H.265+ mode alike; three HEVC streams at once shared the decoder and were in time. A camera whose stream is changed from H.264 to H.265 gets the decoder at its next connection, and an H.264 camera that is given `--accel drm` is decoded by the CPU with one line that says so.
@@ -200,8 +195,8 @@ cd sara
 py -3.13 -m venv venv
 venv\Scripts\activate
 python -m pip install -U pip
-pip install -r requirements.txt
-python sara.py --help
+pip install -e .
+python -m sara.camera --help
 copy cameras.example.ini cameras.ini
 sara start
 ```
@@ -236,6 +231,7 @@ PyAudio's `setup.py` takes every Windows Python for one built with Microsoft's c
 pip download pyaudio --no-binary :all: --no-deps && tar xzf PyAudio-*.tar.gz && cd PyAudio-*/
 sed -i "s/sys.platform == 'win32':/sys.platform == 'win32' and 'MSC' in sys.version:/" setup.py
 pip install --no-build-isolation . && cd ..
+pip install --no-deps -e .       # Sara itself; its packages are MSYS2's and the ones above, which pip would look for on PyPI
 ```
 
 **Smart App Control stops this option.** A fresh Windows 11 has Smart App Control in evaluation mode and may switch it on by itself; from then on Windows loads only program files that are signed or widely known, and MSYS2's are not signed. On the test PC that happened nine days after the install: every camera ended with `ImportError: DLL load failed while importing QtCore: An Application Control policy has blocked this file` (PySide6, numpy and the compiled `av` alike), and MSYS2's own `sleep` with `Permission denied`. Option A ran on with it on. `sara doctor` shows the state in its OS line (`Smart App Control evaluation`, `on`) and says on MSYS2 what is coming. It is switched off in Windows Security, under App & browser control.
@@ -254,8 +250,8 @@ sudo port install portaudio python312          # MacPorts (any python3xx >= 3.12
 git clone https://github.com/ANDYwyLEE/sara.git && cd sara
 python3.12 -m venv venv && . venv/bin/activate
 pip install -U pip
-CFLAGS="-I/opt/local/include" LDFLAGS="-L/opt/local/lib" pip install -r requirements.txt   # PyAudio builds against MacPorts' PortAudio
-python sara.py --opengl --accel videotoolbox -i rtsp://...
+CFLAGS="-I/opt/local/include" LDFLAGS="-L/opt/local/lib" pip install -e .   # PyAudio builds against MacPorts' PortAudio
+python -m sara.camera --opengl --accel videotoolbox -i rtsp://...
 ./sara find                    # writes cameras.ini with the macOS preset; or cp cameras.example.ini cameras.ini and take that preset under [defaults]
 ./sara start                   # ./sara -h lists the commands
 ```
@@ -264,12 +260,7 @@ Checked with exactly these commands on an Intel iMac (2019, macOS 15.7, MacPorts
 
 **MacPorts and the `PATH`.** `xcode-select --install` brings Apple's compiler and nothing of MacPorts. It "opens a user interface dialog to request automatic installation" (its manual), and macOS downloads the tools from Apple (Command Line Tools for Xcode 12.4, 440 MB, on macOS 10.15), so `xcode-select -p` is for after that installation is done (where the tools are there already it says `command line tools are already installed` and ends with an error status, which is why the two are not joined with `&&`): MacPorts has an installer of its own for every macOS version (the page above lists them by the name of the macOS; take the one for yours: the same `.pkg` serves an Intel Mac and Apple Silicon), and everything it installs goes into `/opt/local`. Its installer writes that folder into a shell profile for the Terminal windows opened after it, and that does not reach every shell: on two of the Macs here a new window answered `port: command not found` (on one the line was in `.bash_profile`, which zsh, the shell of every account made since macOS 10.15, does not read; on the other the installer had been started from a script and wrote nothing). Hence the `export` line above; it holds for the window it is typed in, and the install needs no more than that: Sara runs from its venv afterwards and does not look for MacPorts on the `PATH`. For `port` in every new window: `echo 'export PATH=/opt/local/bin:/opt/local/sbin:$PATH' >> ~/.zprofile`.
 
-**Older macOS** (an Intel Mac that ends at macOS 11, 12 or 13): PySide6's wheels are built for macOS 14 since 6.12, for macOS 13 up to 6.11, for macOS 12 up to 6.9 and for macOS 11 up to 6.7, so there `pip` ends the line above with `No matching distribution found for PySide6_Essentials==6.12.0` (or `shiboken6==6.12.0`). Everything else installs as it is pinned. In place of that line:
-
-```bash
-sed 's/==6\.12\.0/==6.7.3/' requirements.txt > requirements-old.txt     # macOS 11; on macOS 12: 6.9.3, on macOS 13: 6.11.3
-CFLAGS="-I/opt/local/include" LDFLAGS="-L/opt/local/lib" pip install -r requirements-old.txt
-```
+**Older macOS** (an Intel Mac that ends at macOS 11, 12 or 13): PySide6's wheels are built for macOS 14 since 6.12, for macOS 13 up to 6.11, for macOS 12 up to 6.9 and for macOS 11 up to 6.7, and the line above takes by itself the newest that this macOS can run (`pip` looks at the wheels' macOS versions): nothing changes in it.
 
 PySide6 6.7.3 is for Python up to 3.12 and 6.9.3 up to 3.13: on macOS 11 the venv is made with `python3.12`, as above. Run on a MacBook Air of 2013 (Core i7-4650U, Intel HD Graphics 5000, macOS 11.7.11, the last this Mac takes; MacPorts; 2026-12-05): the install (38 seconds from `git clone` to the last package), `sara doctor`, the tests, cameras in windows through `sara start`, recording. A 1080p H.264 camera at 10 fps in a window with `--opengl` takes 9 % of one core there; recording without a window 6 % with `h264_videotoolbox` and 2 % with `-e copy`. Its VideoToolbox decodes H.264 from 640x360 to 3840x2160 and refuses 320x180, which Sara then decodes in software with a line in the log; H.265, for which this Mac has no hardware, VideoToolbox takes and decodes on the CPU, in a process of macOS's own (`VTDecoderXPCService`) beside Sara's: a 1080p H.265 camera at 25 fps in a window with `--opengl`, measured on the same pictures side by side, took 20 % in Sara and 31 % in that process, against 51 % with FFmpeg's own decoder (`--accel` left out). The same holds on macOS 10.15 ([Catalina](macos-catalina.md)). The lines for macOS 12 and 13 have not been run on a Mac: they follow the names of the wheels, and Sara's tests pass with PySide6 6.9.3 and 6.11.3 on Linux.
 
@@ -287,11 +278,11 @@ On macOS 15 and later macOS asks once whether Python may find devices on the loc
 
 ```bash
 cd sara && git pull
-. venv/bin/activate && pip install -r requirements.txt
+. venv/bin/activate && pip install -e .
 ```
 
 **From Nova, the name before 2.0**: the same two lines, in the folder you have (it may keep its name `nova`; the command in it is `./sara` afterwards). Your settings and the windows' places come along by themselves, and variables named `NOVA_…` are still read; the [changelog](../CHANGELOG.md) entry of 2026-12-13 lists the few things to rename by hand.
 
-On macOS 11 to 13 the second line is the one from [older macOS](#macos) again: `requirements-old.txt` made anew with its `sed` line, then installed (a pin that changed in `requirements.txt` is in it then). On macOS 10.15, run `tools/catalina/macos-catalina.sh` again: it installs the new pins and skips what it has built.
+The second line is the same on every system (it takes a package that is new in `pyproject.toml`, and the newest PySide6 a macOS 11 to 13 can run). On macOS 10.15, run `tools/catalina/macos-catalina.sh` again: it installs what is new and skips what it has built.
 
-`requirements.txt` pins versions that are known to work together, except `av`: it names the oldest PyAV Sara supports (`av>=19.0.2`, the first release that hands output options to the protocol), and newer releases are welcome. `pip install -U av` takes the newest; `sara doctor` warns only about an older one. On a machine with a source-built `av` (MSYS2, [custom FFmpeg](custom-ffmpeg.md)), `pip install -U` replaces that build with the newest wheel: build the new release from source instead.
+`pyproject.toml` names for each package the lowest version that has run, not a pin: `pip` takes the newest release that has a wheel for the system, which is how one line installs from macOS 11 to 15, on old and new Linux, on arm64 and on Windows (`sara doctor` lists what was taken). For `av` the lowest is 19.0.2, the first release that hands output options to the protocol, and newer releases are welcome; `pip install -U av` takes the newest, and `sara doctor` warns only about an older one. `pip install -e .` keeps a source-built `av` (MSYS2, [custom FFmpeg](custom-ffmpeg.md)) that is 19.0.2 or newer; `pip install -U` replaces it with the newest wheel: build the new release from source instead.

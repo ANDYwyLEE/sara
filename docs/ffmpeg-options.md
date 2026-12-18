@@ -175,34 +175,34 @@ pytest tests/test_ffparser.py
 
 ```bash
 # Low-bandwidth archive: 5 fps, 600 kbit/s, 2 s keyframes, mono 16 kHz
-python sara.py -i rtsp://... -r --ffmpeg "-r 5 -b:v 600k -g 10 -ac 1 -ar 16000"
+python -m sara.camera -i rtsp://... -r --ffmpeg "-r 5 -b:v 600k -g 10 -ac 1 -ar 16000"
 
 # Camera mounted on its side
-python sara.py -i rtsp://... -r --ffmpeg "-vf transpose=1"
+python -m sara.camera -i rtsp://... -r --ffmpeg "-vf transpose=1"
 
 # Cheap preview of a 4K camera on a laptop: GPU downscale in the decoder (NVIDIA)
-python sara.py -i rtsp://... --accel cuda --opengl --ffmpeg "-resize 960x540"
+python -m sara.camera -i rtsp://... --accel cuda --opengl --ffmpeg "-resize 960x540"
 
 # Keyframe-only monitoring (one frame per GOP, almost no CPU)
-python sara.py -i rtsp://... --ffmpeg "-skip_frame nokey"
+python -m sara.camera -i rtsp://... --ffmpeg "-skip_frame nokey"
 
 # Lossy camera network: UDP transport, short probing
-python sara.py -i rtsp://... --ffmpeg "-rtsp_transport udp -probesize 500000 -analyzeduration 0"
+python -m sara.camera -i rtsp://... --ffmpeg "-rtsp_transport udp -probesize 500000 -analyzeduration 0"
 
 # Decoder and encoder thread counts told apart, ffmpeg style
-python sara.py -i rtsp://... -r --ffmpeg "-threads 1 -i -threads 4 -preset veryfast"
+python -m sara.camera -i rtsp://... -r --ffmpeg "-threads 1 -i -threads 4 -preset veryfast"
 
 # A USB webcam at 720p30 in MJPEG (the device is -i 0)
-python sara.py -i 0 --ffmpeg "-f v4l2 -input_format mjpeg -s 1280x720 -r 30"
+python -m sara.camera -i 0 --ffmpeg "-f v4l2 -input_format mjpeg -s 1280x720 -r 30"
 
 # YouTube RTMP with explicit NVENC quality settings
-python sara.py -i rtsp://... -t rtmp://a.rtmp.youtube.com/live2/KEY --ffmpeg "-rc vbr -cq 26 -preset p5 -b:a 128k"
+python -m sara.camera -i rtsp://... -t rtmp://a.rtmp.youtube.com/live2/KEY --ffmpeg "-rc vbr -cq 26 -preset p5 -b:a 128k"
 
 # YouTube HLS ingest, HEVC
-python sara.py -i rtsp://... --headless -e hevc_nvenc \
+python -m sara.camera -i rtsp://... --headless -e hevc_nvenc \
   -t "https://a.upload.youtube.com/http_upload_hls?cid=KEY&copy=0&file=temp.m3u8" \
   --ffmpeg "-f hls -hls_time 2 -hls_list_size 4 -method PUT -vtag hvc1"
 
 # Software-only machine, low CPU
-python sara.py -i rtsp://... -r -e libx264 --ffmpeg "-preset ultrafast -crf 26 -threads 2"
+python -m sara.camera -i rtsp://... -r -e libx264 --ffmpeg "-preset ultrafast -crf 26 -threads 2"
 ```

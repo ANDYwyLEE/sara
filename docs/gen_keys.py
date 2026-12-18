@@ -9,7 +9,7 @@ import os, re, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from helper import ARG_DESCRIPTIONS, CONTROL_DESCRIPTIONS   # noqa: E402
+from sara.helper import ARG_DESCRIPTIONS, CONTROL_DESCRIPTIONS   # noqa: E402
 
 def table(rows, h1, h2):
     out = [f"| {h1} | {h2} |", "|---|---|"]

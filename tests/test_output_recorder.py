@@ -15,8 +15,8 @@ import numpy as np
 import pytest
 from PySide6.QtGui import QGuiApplication
 
-import logsync  # noqa: F401  (logging.verbose)
-import recorder
+from sara import logsync  # noqa: F401  (logging.verbose)
+from sara import recorder
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 W, H, FPS = 160, 96, 25
@@ -103,7 +103,9 @@ def count_frames(path):
 
 
 CRASH = textwrap.dedent("""
-    import os, sys, numpy as np, av, logsync, avwriter
+    import os, sys, numpy as np, av
+    from sara import logsync
+    from sara import avwriter
     from fractions import Fraction
     path, n = sys.argv[1], int(sys.argv[2])
     w = avwriter.AVWriter(None, path=path, width=160, height=96, fps=25, encoder="libx264",
@@ -160,7 +162,8 @@ def test_one_process_per_camera_folder(app, tmp_path, monkeypatch):
 
 
 HOLD = textwrap.dedent("""
-    import os, sys, time, recorder
+    import os, sys, time
+    from sara import recorder
     lock = recorder.DirLock(sys.argv[1])
     print(("held" if lock.acquire() else "busy"), os.getpid(), flush=True)
     time.sleep(60)

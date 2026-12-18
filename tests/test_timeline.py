@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from avwriter import _Timeline
+from sara.avwriter import _Timeline
 
 
 def test_continuous_run_preserves_source_timing():
@@ -42,7 +42,7 @@ def test_live_burst_is_held_to_the_clock(monkeypatch):
     the clock, holds frames until the clock has caught up, then goes on from the clock, so ordinary
     jitter afterwards holds nothing."""
     clock = _Clock()
-    monkeypatch.setattr("avwriter.time.monotonic", clock)
+    monkeypatch.setattr("sara.avwriter.time.monotonic", clock)
     tl = _Timeline(clock(), max_lead=1.0)
     outs, held = [], 0
     for i in range(85):                          # 3.4 s at 25 fps within 0.1 s of wall time
@@ -65,7 +65,7 @@ def test_live_burst_is_held_to_the_clock(monkeypatch):
 
 def test_recording_timeline_keeps_the_source_timing_of_a_burst(monkeypatch):
     clock = _Clock()
-    monkeypatch.setattr("avwriter.time.monotonic", clock)
+    monkeypatch.setattr("sara.avwriter.time.monotonic", clock)
     tl = _Timeline(clock())
     outs = [tl.map(i * 0.04) for i in range(85)]
     assert outs[-1] == pytest.approx(84 * 0.04)
@@ -78,7 +78,7 @@ FAST = 1.0046       # a camera measured in a soak: 1808.4 s of timestamps in a 1
 def _fast_pair(monkeypatch, seconds):
     """A writer's two timelines after `seconds` of a camera whose clock runs fast: the file is ahead."""
     clock = _Clock()
-    monkeypatch.setattr("avwriter.time.monotonic", clock)
+    monkeypatch.setattr("sara.avwriter.time.monotonic", clock)
     v, a = _Timeline(clock()), _Timeline(clock())
     v.peer, a.peer = a, v
     for i in range(seconds * 10):
@@ -130,7 +130,7 @@ def test_a_reconnect_longer_than_the_lead_goes_back_to_the_wall_clock(monkeypatc
 
 
 def test_the_writer_pairs_its_timelines(tmp_path):
-    import avwriter
+    from sara import avwriter
     w = avwriter.AVWriter(None, path=str(tmp_path / "t.mp4"), width=160, height=96, fps=25, encoder="libx264")
     try:
         assert w.v_tl.peer is w.a_tl and w.a_tl.peer is w.v_tl
@@ -140,7 +140,7 @@ def test_the_writer_pairs_its_timelines(tmp_path):
 
 # ---- timestamps that step while the stream goes on (cameras whose RTCP sender reports do not fit) ----
 
-from avwriter import TimestampWatch, timestamp_watch
+from sara.avwriter import TimestampWatch, timestamp_watch
 
 
 def _feed(tl, clock, packets):
@@ -154,7 +154,7 @@ def _feed(tl, clock, packets):
 
 def _clocked(monkeypatch, watch=None):
     clock = _Clock()
-    monkeypatch.setattr("avwriter.time.monotonic", clock)
+    monkeypatch.setattr("sara.avwriter.time.monotonic", clock)
     return clock, _Timeline(clock(), watch=watch)
 
 
@@ -271,7 +271,7 @@ def test_the_sound_of_a_clock_that_starts_again_has_the_hole_the_camera_left(mon
 
 def _pair(monkeypatch):
     clock = _Clock()
-    monkeypatch.setattr("avwriter.time.monotonic", clock)
+    monkeypatch.setattr("sara.avwriter.time.monotonic", clock)
     v, a = _Timeline(clock()), _Timeline(clock())
     v.peer, a.peer = a, v
     return clock, v, a
@@ -363,7 +363,7 @@ def _sloppy_camera(seconds):
 
 def _record(monkeypatch, packets):
     clock = _Clock()
-    monkeypatch.setattr("avwriter.time.monotonic", clock)
+    monkeypatch.setattr("sara.avwriter.time.monotonic", clock)
     watch = TimestampWatch()
     v, a = _Timeline(clock(), watch=watch), _Timeline(clock(), watch=watch)
     v.peer, a.peer = a, v

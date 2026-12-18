@@ -12,7 +12,7 @@ import av
 import numpy as np
 import pytest
 
-import avwriter
+from sara import avwriter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -76,7 +76,9 @@ def test_a_skipped_encoder_is_probed_again_after_its_penalty(manager, monkeypatc
 
 
 SCRIPT = textwrap.dedent("""
-    import logging, sys, numpy as np, av, logsync, avwriter
+    import logging, sys, numpy as np, av
+    from sara import logsync
+    from sara import avwriter
     from fractions import Fraction
     logging.basicConfig(level=logging.INFO, stream=sys.stdout)
     # every probe 'passes' mpeg4, which never opens at 1/90000: no candidate is left
@@ -339,7 +341,7 @@ def test_vaapi_encoders_are_handed_the_render_node_gpu_counts(monkeypatch, tmp_p
     """The VAAPI encoders take pictures that live on the GPU: without a device they never opened, and
     recording with --accel vaapi went to the CPU. PyAV 19 uploads the pictures once the encoder has one.
     Without --gpu (None) the node is looked for: here the NVIDIA card is renderD128, the AMD GPU renderD129."""
-    import util
+    from sara import util
     for node, vendor in (("renderD128", "0x10de"), ("renderD129", "0x1002")):
         (tmp_path / node / "device").mkdir(parents=True)
         (tmp_path / node / "device" / "vendor").write_text(vendor)

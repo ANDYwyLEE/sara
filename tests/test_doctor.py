@@ -5,9 +5,9 @@ import sys
 
 import pytest
 
-import cams
-import doctor
-from util import find_secrets
+from sara import cams
+from sara import doctor
+from sara.util import find_secrets
 
 INI = """\
 [defaults]
@@ -58,7 +58,7 @@ def test_report_without_cameras_ini(tmp_path):
 def test_gl_probe_runs_in_a_child():
     """The OpenGL probe is a separate process: it must exit 0 and say something on any platform plugin."""
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
-    p = subprocess.run([sys.executable, doctor.__file__, "--gl"], capture_output=True, text=True, timeout=120, env=env)
+    p = subprocess.run([sys.executable, "-m", "sara.doctor", "--gl"], capture_output=True, text=True, timeout=120, env=env)
     assert p.returncode == 0, p.stderr
     assert p.stdout.strip()
 
@@ -82,7 +82,7 @@ def test_doctor_runs_as_a_camera_would(tmp_path, monkeypatch):
     assert cams.doctor_child(str(tmp_path / "none.ini"), {}) is None
     ini.write_text("[defaults]\nopts = -l ERROR\n\n[env]\nGALLIUM_DRIVER = d3d12\n\n[a]\nurl = rtsp://10.0.0.1/s\n")
     argv, env = cams.doctor_child(str(ini), {})
-    assert argv[0] == sys.executable and argv[1].endswith("doctor.py") and argv[-2:] == ["-c", str(ini)]
+    assert argv[:3] == [sys.executable, "-m", "sara.doctor"] and argv[-2:] == ["-c", str(ini)]
     assert env["GALLIUM_DRIVER"] == "d3d12"
     assert cams.doctor_child(str(ini), {"GALLIUM_DRIVER": "d3d12"}) is None       # already there
     monkeypatch.setattr(cams, "python_exe", lambda defaults: os.path.join(os.sep, "opt", "py", "python"))
@@ -206,7 +206,7 @@ def test_an_opengl_context_below_2_1_is_named(monkeypatch, tmp_path):
 
 
 def test_pyav_newer_than_the_minimum_is_fine(monkeypatch, tmp_path):
-    """requirements.txt names the oldest PyAV Sara supports (19.0.2: protocol options reach avio_open2, PyAV
+    """pyproject.toml names the oldest PyAV Sara supports (19.0.2: protocol options reach avio_open2, PyAV
     PR #2437); a newer one is no reason to warn, an older one is."""
     import av
     assert doctor.av_minimum() == "19.0.2"
@@ -399,8 +399,8 @@ def test_the_report_where_an_accel_is_of_a_maker_the_machine_has_no_gpu_of(tmp_p
     """A Windows PC with a Radeon alone and `--accel cuda` in cameras.ini had `✓ --accel cuda has a decoder
     in this FFmpeg build`; for `--accel qsv` a machine without an Intel GPU was told to update Intel's
     driver (on Linux: to install Intel's packages) in a second line."""
-    import util
-    import videoworker
+    from sara import util
+    from sara import videoworker
     ini = tmp_path / "cameras.ini"
     ini.write_text("[defaults]\nopts = --accel cuda\n[a]\nurl = rtsp://192.0.2.1/x\n"
                    "[b]\nurl = rtsp://192.0.2.2/x\nopts = --accel qsv\n[c]\nurl = rtsp://192.0.2.3/x\nopts = --accel amf\n")

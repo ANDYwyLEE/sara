@@ -9,9 +9,9 @@ import time
 
 import pytest
 
-import activity
-import api
-import cams
+from sara import activity
+from sara import api
+from sara import cams
 
 T0 = 1_797_000_000.0        # a moment of December 2026, as time.time() counts
 
@@ -36,7 +36,7 @@ def _writer(folder, who, n, day_t):
     camera's own process (Activity._write), "note" as `sara note` (write_note: the rate's file, then the line)."""
     os.environ["SARA_NOTES_PER_S"] = "1000000"
     import random
-    import activity as act
+    from sara import activity as act
     r = random.Random(who)
     cam = act.Activity(folder, clock=lambda: day_t) if who == "camera" else None
     for i in range(n):

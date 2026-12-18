@@ -6,7 +6,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
 
-import activity                                         # noqa: E402
+from sara import activity                                         # noqa: E402
 import motion_replay                                    # noqa: E402
 import test_activity as ta                              # noqa: E402
 

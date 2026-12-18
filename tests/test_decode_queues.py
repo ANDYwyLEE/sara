@@ -2,9 +2,9 @@
 import logging
 import queue
 
-import camsource
-import videoworker
-from videoworker import VideoWorker
+from sara import camsource
+from sara import videoworker
+from sara.videoworker import VideoWorker
 
 
 def test_a_full_queue_drops_the_oldest_and_says_so(caplog, monkeypatch):

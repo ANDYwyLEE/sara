@@ -11,9 +11,9 @@ import time
 import pytest
 from PySide6.QtGui import QGuiApplication
 
-import camsource
-import videoworker
-from videoworker import VideoWorker
+from sara import camsource
+from sara import videoworker
+from sara.videoworker import VideoWorker
 
 
 @pytest.fixture

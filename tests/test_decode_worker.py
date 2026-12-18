@@ -13,8 +13,8 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 
-import videoworker
-from videoworker import VideoWorker, _VideoDecode, _Reconnect
+from sara import videoworker
+from sara.videoworker import VideoWorker, _VideoDecode, _Reconnect
 
 
 @pytest.fixture(scope="module")
@@ -251,7 +251,7 @@ def test_an_nvidia_card_without_its_kernel_driver_is_the_reason(qapp, monkeypatc
     """A new mainboard did not hold the key NVIDIA's module is signed with, and Secure Boot refused the
     module: every camera said `No working HW decoder for --accel=cuda (h264_cuvid: Generic error in an external
     library; h264 + cuda: Generic error in an external library)`, and `sara status` the same."""
-    import util
+    from sara import util
     monkeypatch.setattr(util, "LINUX", True)
     monkeypatch.setattr(util, "WSL", False)
     monkeypatch.setattr(util, "pci_gpus", lambda root=None: [("Intel", "8086:a780", "i915"), ("NVIDIA", "10de:2684", "no driver")])
@@ -275,7 +275,7 @@ def test_an_nvidia_card_without_its_kernel_driver_is_the_reason(qapp, monkeypatc
 
 
 def test_vaapi_looks_for_its_node_unless_gpu_names_one(qapp, monkeypatch, tmp_path):
-    import util
+    from sara import util
     for node, vendor in (("renderD128", "0x10de"), ("renderD129", "0x1002")):
         (tmp_path / node / "device").mkdir(parents=True)
         (tmp_path / node / "device" / "vendor").write_text(vendor)
@@ -1091,7 +1091,7 @@ def test_repeated_open_error_is_logged_once(qapp, tmp_path, caplog):
 
 
 def test_shortcut_is_resolved_again_after_failures(qapp, monkeypatch):
-    import auth
+    from sara import auth
     answers = ["rtsp://u:p@10.0.0.5:554/a", "rtsp://u:p@10.0.0.5:8554/a", None]
     seen = []
     def fake(uri, use_cache=True, should_stop=None, quiet=False):

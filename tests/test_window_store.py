@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from util import WindowStore, settings_dir
+from sara.util import WindowStore, settings_dir
 
 
 @pytest.fixture
@@ -44,7 +44,7 @@ def test_settings_dir_is_qts_user_settings_folder():
 WRITER = """
 import sys, time
 from PySide6.QtCore import QSettings
-from util import WindowStore
+from sara.util import WindowStore
 print("ready", flush=True)
 sys.stdin.readline()
 t0 = time.monotonic()

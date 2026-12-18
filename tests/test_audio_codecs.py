@@ -12,8 +12,8 @@ import pytest
 
 import av
 
-import avwriter
-from videoworker import _frame_to_pcm16, _nb_channels
+from sara import avwriter
+from sara.videoworker import _frame_to_pcm16, _nb_channels
 
 FFMPEG = shutil.which("ffmpeg")
 pytestmark = pytest.mark.skipif(FFMPEG is None, reason="no ffmpeg binary to send RTP with")

@@ -34,3 +34,5 @@ CLAUDE.md
 CLAUDE.local.md
 .mcp.json
 .coverage
+*.egg-info/
+build/

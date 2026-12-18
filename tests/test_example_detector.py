@@ -21,7 +21,9 @@ FAKE = '''#!{python}
 down with what they printed; the n-th stream ends with the n-th reason of FAKE_SARA_ENDS."""
 import contextlib, io, json, os, sys
 sys.path[:0] = [{root!r}, {tests!r}]
-import api_world, cams, relay
+import api_world
+from sara import cams
+from sara import relay
 here = os.environ["FAKE_SARA_DIR"]
 log = os.path.join(here, "calls")
 calls = [json.loads(x) for x in open(log)] if os.path.exists(log) else []

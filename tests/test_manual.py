@@ -10,7 +10,7 @@ GUIDE = open(os.path.join(ROOT, "docs", "user-guide.md"), encoding="utf-8").read
 
 
 def test_every_command_line_option_is_in_the_manual_with_its_help_text():
-    import saraargs
+    from sara import saraargs
     table = saraargs.option_table()
     assert "--camera" in " ".join(table) and "--control" not in " ".join(table)      # public ones only
     for flags, text in table.items():
@@ -20,14 +20,14 @@ def test_every_command_line_option_is_in_the_manual_with_its_help_text():
 
 def test_every_environment_variable_the_code_reads_is_in_the_manual():
     used = set()
-    for f in glob.glob(os.path.join(ROOT, "*.py")):
+    for f in glob.glob(os.path.join(ROOT, "src", "sara", "*.py")):
         used |= set(re.findall(r"SARA_[A-Z_]+", open(f, encoding="utf-8").read()))
     documented = set(re.findall(r"`(SARA_[A-Z_]+)`", GUIDE))
     assert used <= documented, used - documented
 
 
 def test_every_launcher_command_is_in_the_manual():
-    import cams
+    from sara import cams
     verbs = re.findall(r"^  sara (\S+(?: \S+)?)", cams.USAGE, re.M)
     for v in verbs:
         head = v.split()[0] if v.split()[0] != "layout" else v
@@ -37,7 +37,7 @@ def test_every_launcher_command_is_in_the_manual():
 def test_the_overlay_names_the_command_key_on_a_mac():
     """On macOS Qt reports ⌘ as its Control modifier, and Control+Arrow never reaches the window (Mission Control,
     Spaces): the overlay said "Ctrl + Arrow", which does nothing there. The manual's table keeps Ctrl, with a note."""
-    import helper
+    from sara import helper
     mac = helper.control_descriptions(mac=True)
     assert "Cmd + Arrow" in mac and "Cmd + Mouse Drag" in mac and not any(k.startswith("Ctrl +") for k in mac)
     assert "(Cmd: enlarge the window" in mac["I / + / ="] and "(Cmd: shrink the window" in mac["O / - / _"]

@@ -6,8 +6,8 @@ import sys
 
 import pytest
 
-import macself
-import util
+from sara import macself
+from sara import util
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -64,20 +64,20 @@ def test_become_says_why_it_could_not_and_leaves_the_plain_way_open():
 @pytest.mark.skipif(sys.platform == "win32", reason="exec on Windows starts a second process; the launcher uses macself on macOS only")
 def test_the_command_runs_with_its_arguments_and_environment():
     env = dict(os.environ, SARA_MACSELF_TEST="kept")
-    p = subprocess.run([sys.executable, os.path.join(HERE, "macself.py"), sys.executable, "-c",
+    p = subprocess.run([sys.executable, os.path.join(HERE, "src", "sara", "macself.py"), sys.executable, "-c",
                         "import os, sys; print(os.environ['SARA_MACSELF_TEST'], sys.argv[1:])", "a", "b c"],
                        capture_output=True, text=True, env=env, timeout=60)
     assert p.returncode == 0 and p.stdout.strip() == "kept ['a', 'b c']"
     if sys.platform != "darwin":
         assert p.stderr == ""                               # nothing to say where nothing is handed over
-    p = subprocess.run([sys.executable, os.path.join(HERE, "macself.py"), "/nonexistent/sara-python"],
+    p = subprocess.run([sys.executable, os.path.join(HERE, "src", "sara", "macself.py"), "/nonexistent/sara-python"],
                        capture_output=True, text=True, timeout=60)
     assert p.returncode == 1 and "macself: /nonexistent/sara-python: " in p.stderr and "Traceback" not in p.stderr
     for bad in ([], ["--venv", "/v/python"], ["--frobnicate", "x"]):
-        p = subprocess.run([sys.executable, os.path.join(HERE, "macself.py"), *bad], capture_output=True, text=True, timeout=60)
+        p = subprocess.run([sys.executable, os.path.join(HERE, "src", "sara", "macself.py"), *bad], capture_output=True, text=True, timeout=60)
         assert p.returncode == 1 and "python macself.py [--venv PYTHON] COMMAND" in p.stderr, bad
     # --venv PYTHON: the name the command is to run as, the way the framework's bin/python passes it on
-    p = subprocess.run([sys.executable, os.path.join(HERE, "macself.py"), "--venv", "/v/bin/python", "/usr/bin/env"],
+    p = subprocess.run([sys.executable, os.path.join(HERE, "src", "sara", "macself.py"), "--venv", "/v/bin/python", "/usr/bin/env"],
                        capture_output=True, text=True, timeout=60)
     assert p.returncode == 0 and "__PYVENV_LAUNCHER__=/v/bin/python" in p.stdout.splitlines()
 
@@ -89,7 +89,7 @@ def test_on_a_mac_the_command_answers_for_itself_under_the_same_pid():
     plain = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60)
     if "None" in plain.stdout:
         pytest.skip("this macOS does not say who answers for a process")
-    p = subprocess.Popen([sys.executable, os.path.join(HERE, "macself.py"), sys.executable, "-c", code],
+    p = subprocess.Popen([sys.executable, os.path.join(HERE, "src", "sara", "macself.py"), sys.executable, "-c", code],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
     out, err = p.communicate(timeout=60)
     assert p.returncode == 0 and err == "", err
@@ -105,7 +105,7 @@ def test_on_a_mac_a_camera_command_runs_in_this_environment_as_a_python_macos_ca
     where the installed one does not), started through macself.py: this environment's packages, the launcher's
     pid, answering for itself."""
     import plistlib
-    import cams
+    from sara import cams
     binary, why = cams.mac_python_app(sys.executable, str(tmp_path / "cache"))
     if binary is None:
         pytest.skip(f"no Python.app to run as: {why}")

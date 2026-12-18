@@ -1,8 +1,8 @@
 """Sara was called Nova until 2.0: what an installation under the old name left is taken over."""
 import os
 
-import cams
-import util
+from sara import cams
+from sara import util
 
 
 def test_a_variable_under_its_old_name_counts_where_the_new_one_is_not_set():

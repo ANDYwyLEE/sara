@@ -14,11 +14,11 @@ import time
 
 import pytest
 
-import api
-import cams
-import keep
+from sara import api
+from sara import cams
+from sara import keep
 import sparsefile
-from recordings import segment_stem, recovered_stem, temp_stem
+from sara.recordings import segment_stem, recovered_stem, temp_stem
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DAY = 86400.0
@@ -446,7 +446,7 @@ def test_two_processes_enforcing_at_once_delete_each_file_once(tmp_path):
     script = textwrap.dedent(f"""
         import sys, json, time
         sys.path.insert(0, {ROOT!r})
-        import keep
+        from sara import keep
         while time.time() < {time.time() + 1.5}:
             pass
         run = keep.enforce({str(tmp_path / 'cameras.ini')!r}, "gate", {{"recording folder": {str(rec)!r},
@@ -500,7 +500,7 @@ def test_a_rule_set_deletes_on_its_schedule_without_asking_and_a_read_never_dele
 
 def test_the_keeper_wakes_when_the_recorder_finishes_a_file(tmp_path):
     from types import SimpleNamespace
-    import recorder
+    from sara import recorder
 
     class Fake:
         n = 0
@@ -542,7 +542,7 @@ def test_the_keeper_follows_a_rule_that_changes_while_the_camera_runs(tmp_path):
 
 
 def test_activity_leaves_old_event_files_to_a_rule_by_days(tmp_path):
-    import activity
+    from sara import activity
     ev = tmp_path / "events" / "gate"
     old = day_file(ev, NOW - 40 * DAY)
     a = activity.Activity(str(ev))
@@ -677,7 +677,7 @@ def test_sara_serve_enforces_the_rules_of_cameras_that_do_not_run_and_leaves_the
 def test_the_launcher_answers_sara_keep_without_qt_or_pyav(tmp_path):
     ini, v, e = world(tmp_path)
     days_of(v / "gate", 3)
-    script = f"import sys; sys.path.insert(0, {ROOT!r}); import cams; cams.read_pids = lambda: {{}}; " \
+    script = f"import sys; sys.path.insert(0, {ROOT!r}); from sara import cams; cams.read_pids = lambda: {{}}; " \
              f"cams.main(['-c', {ini!r}, 'keep', '--days', '1', '--json']); " \
              f"print('HEAVY', [m for m in ('PySide6', 'av', 'numpy') if m in sys.modules], file=sys.stderr)"
     from api_world import own_runtime

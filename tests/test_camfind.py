@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-import camfind
+from sara import camfind
 
 SDP = ("v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=cam\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\n"
        "m=audio 0 RTP/AVP 8\r\na=control:track2\r\n")
@@ -407,7 +407,7 @@ def test_the_devices_own_answer_comes_first(camera, monkeypatch):
 def test_a_device_cannot_write_lines_of_its_own(monkeypatch):
     """The stream URI is the device's answer.  One with a line end in it would be a second line of the
     camera's section: `opts = -t rtmp://…` is where that camera's picture is sent."""
-    import auth
+    from sara import auth
     monkeypatch.setattr(auth, "find_stream", lambda *a: "rtsp://admin:secret@192.0.2.7/x\nopts = -t rtmp://192.0.2.99/live")
     assert camfind._resolver("onvif", "admin", "secret", "192.0.2.7", 80) is None
     monkeypatch.setattr(auth, "find_stream", lambda *a: "rtsp://admin:secret@192.0.2.7/x y")
@@ -438,7 +438,7 @@ def test_what_a_stream_sends():
 
 
 def test_the_resolver_for_find_is_quiet_and_keeps_to_the_camera(monkeypatch):
-    import auth
+    from sara import auth
     seen = {}
 
     def onvif(info, should_stop):
@@ -464,7 +464,7 @@ def test_a_camera_is_appended_and_the_file_stays_as_it_was(tmp_path):
     camfind.add_camera(str(ini), "cam8", "cam8", "rtsp://192.0.2.8/live")              # a name that is the id is left out
     assert ini.read_text().endswith("stream1\n\n[cam8]\nurl = rtsp://192.0.2.8/live\n")
     assert camfind.sections(str(ini)) == ["defaults", "yard", "cam7", "cam8"]
-    import cams
+    from sara import cams
     _, _, listed = cams.load(str(ini), quiet=True)
     assert [(c.id, c.name, c.url) for c in listed][1:] == [("cam7", "Front door", "rtsp://admin:p%40ss@192.0.2.7/stream1"),
                                                            ("cam8", "cam8", "rtsp://192.0.2.8/live")]
@@ -485,7 +485,7 @@ def test_the_first_cameras_ini_is_made_from_the_template(tmp_path):
     assert "SARA_TIMEOUT = 10000000" in text and "\nopts = " in text and "frontdoor" not in text.split("[env]")[1]
     if os.name != "nt":
         assert os.stat(ini).st_mode & 0o777 == 0o600                             # it holds passwords
-    import cams
+    from sara import cams
     defaults, env, listed = cams.load(str(ini), quiet=True)
     assert [c.id for c in listed] == ["cam7"] and "opts" in defaults and env["SARA_TIMEOUT"] == "10000000"
     other = tmp_path / "other.ini"
@@ -497,7 +497,7 @@ _EXAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 
 
 def _machine(monkeypatch, system, gpus=(), devices=()):
-    import util
+    from sara import util
     import av.codec.hwaccel as hw
     monkeypatch.setattr(util, "MAC", system == "mac")
     monkeypatch.setattr(util, "LINUX", system == "linux")
@@ -530,7 +530,7 @@ def test_a_new_cameras_ini_gets_the_preset_for_this_machine(tmp_path, monkeypatc
     active = [l for l in ini.read_text().splitlines() if l.startswith("opts")]
     assert len(active) == 1
     assert (f"--accel {accel} " in active[0]) if accel else "--accel" not in active[0]
-    import cams
+    from sara import cams
     defaults, env, listed = cams.load(str(ini), quiet=True)
     assert defaults["opts"] == active[0].split("=", 1)[1].strip() and [c.id for c in listed] == ["cam7"]
     assert camfind.active_opts(str(ini)) == defaults["opts"]
@@ -684,7 +684,7 @@ def test_find_asks_again_for_an_id_that_cannot_be(tmp_path, camera, monkeypatch)
 
 
 def test_the_launcher_knows_find_without_a_cameras_ini(tmp_path, monkeypatch):
-    import cams
+    from sara import cams
     seen = {}
     monkeypatch.setattr(camfind, "main", lambda config, words, cameras, example: seen.update(
         config=config, words=words, cameras=[c.id for c in cameras], example=example) or 0)

@@ -81,7 +81,7 @@ Defaults applied unless you override them: keyframe interval 2 s (`-g`), `hvc1` 
 `-e copy` (or `--ffmpeg "-c:v copy"`: it is FFmpeg's word) writes the camera's video into the file as it comes. No encoder runs, and the pictures in the file are the camera's own, bit for bit: what the file is like is then set in the camera, its resolution, frame rate, bit rate and codec.
 
 ```bash
-python sara.py -i rtsp://... -r -e copy            # watched in a window, recorded as the camera sends it
+python -m sara.camera -i rtsp://... -r -e copy            # watched in a window, recorded as the camera sends it
 sara record cam1 cam2 -e copy                      # recorders without a window: read and written, nothing more
 ```
 
@@ -130,11 +130,11 @@ Examples:
 
 ```bash
 # everyday archive at 10 fps, 1 Mbit/s, 1-hour files
-python sara.py -i rtsp://... -r --record-interval 1h --ffmpeg "-r 10 -b:v 1M"
+python -m sara.camera -i rtsp://... -r --record-interval 1h --ffmpeg "-r 10 -b:v 1M"
 # HEVC with NVENC
-python sara.py -i rtsp://... -r -e hevc_nvenc
+python -m sara.camera -i rtsp://... -r -e hevc_nvenc
 # Intel Quick Sync at about 2 Mbit/s, whatever the scene
-python sara.py -i rtsp://... --accel qsv -r --ffmpeg "-b:v 2M"
+python -m sara.camera -i rtsp://... --accel qsv -r --ffmpeg "-b:v 2M"
 ```
 
 ### Quick Sync: how large the files get

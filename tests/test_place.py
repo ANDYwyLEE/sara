@@ -10,9 +10,9 @@ import time
 
 import pytest
 
-import api
-import cams
-import util
+from sara import api
+from sara import cams
+from sara import util
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -310,7 +310,7 @@ def test_a_door_serves_the_manual_and_the_table_without_the_command_line_s_own()
         {k: v for k, v in full.items() if k not in ("commands", "errors")}
     for text in (api.manual(remote=True), json.dumps(t), json.dumps(api.openapi()), json.dumps(api.tools(True))):
         assert "sara place" not in text and "sara screens" not in text and "no_window" not in text
-    import mcp
+    from sara import mcp
     got = mcp.manual_result({"page": "place"})
     assert got["isError"] and got["structuredContent"]["error"] == "not_found"
     assert mcp.manual_result({})["content"][0]["text"] == remote
@@ -393,10 +393,10 @@ WINDOW_SCRIPT = textwrap.dedent("""
     os.environ["QT_QPA_OFFSCREEN_NO_GLX"] = "1"
     from PySide6.QtGui import QGuiApplication
     app = QGuiApplication([sys.argv[0]])
-    import logsync
+    from sara import logsync
     from test_gui_window import FakeCore, headless
-    from view import Sara
-    from control import ControlServer
+    from sara.view import Sara
+    from sara.control import ControlServer
     out = {"screens": None}
     if len(QGuiApplication.screens()) != 2:
         print(json.dumps({"screens": len(QGuiApplication.screens())})); sys.exit(0)

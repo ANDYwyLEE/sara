@@ -1,5 +1,5 @@
 """--ffmpeg keys valid for both the camera input and an output muxer stay on the input."""
-from ffparser import FFmpegParser
+from sara.ffparser import FFmpegParser
 
 
 def test_camera_headers_and_timeouts_stay_on_the_input():

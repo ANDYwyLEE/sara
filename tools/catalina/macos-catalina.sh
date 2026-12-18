@@ -83,14 +83,19 @@ if [ ! -f "$D/lib/libavcodec.dylib" ]; then
 fi
 
 # ---- Sara's packages: PySide6 6.4.3 (its wheels say Python < 3.12: the two libraries below are what makes 3.12
-#      work), PyAV and PyAudio from source, the rest as requirements.txt pins them
+#      work), PyAV and PyAudio from source, the rest as pyproject.toml names them (the newest with a wheel for 10.15:
+#      --prefer-binary), then Sara itself without asking for them again (--no-deps)
 say "Python packages"
 cd "$SARA"
+wants() { "$PY" -c 'import sys, tomllib; d = tomllib.load(open("pyproject.toml", "rb"))["project"]["dependencies"]
+name = lambda w: w.split(">")[0].split("=")[0].split("<")[0].strip().lower()
+print("\n".join(w for w in d if (name(w) in sys.argv[1:]) == (sys.argv[1] != "-v")))' "$@"; }
 $PIP install -q --ignore-requires-python PySide6_Essentials==6.4.3 shiboken6==6.4.3
-grep -v -E "^(PySide6_Essentials|shiboken6|av|PyAudio)[=>]" requirements.txt > "$D/requirements-catalina.txt"
-$PIP install -q -r "$D/requirements-catalina.txt"
-$PIP install -q --no-binary av "$(grep -E '^av[=>]' requirements.txt)"
-CFLAGS="-I$D/include" LDFLAGS="-L$D/lib" $PIP install -q --no-binary pyaudio "$(grep -E '^PyAudio[=>]' requirements.txt)"
+wants -v pyside6_essentials av pyaudio > "$D/requirements-catalina.txt"
+$PIP install -q --prefer-binary -r "$D/requirements-catalina.txt"
+$PIP install -q --no-binary av "$(wants av)"
+CFLAGS="-I$D/include" LDFLAGS="-L$D/lib" $PIP install -q --no-binary pyaudio "$(wants pyaudio)"
+$PIP install -q --no-deps -e .
 
 # ---- PySide 6.4.3's runtime libraries with Qt's Python 3.12 fixes (built once; put over the wheel's every time, since
 #      a reinstalled wheel brings its own back)

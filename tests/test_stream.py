@@ -13,10 +13,10 @@ import time
 import av
 import pytest
 
-import api
-import cams
-import relay
-from recent import Recent
+from sara import api
+from sara import cams
+from sara import relay
+from sara.recent import Recent
 from test_recent import H, T0, W, camera, which
 
 STEP = 0.04                 # the test camera sends 25 pictures a second
@@ -508,7 +508,7 @@ def test_sara_stream_reads_a_running_camera_over_its_control_channel(tmp_path, m
     address = cams.control_address("streamed")
     src = camera(tmp_path, n=256)              # (the file plays again and again: 256 = 4 x 64, see which())
     log = tmp_path / "out.log"
-    cmd = [sys.executable, "-u", os.path.join(root, "sara.py"), "--headless", "--recent", "30s", "-i", src,
+    cmd = [sys.executable, "-u", "-m", "sara.camera", "--headless", "--recent", "30s", "-i", src,
            "-n", "streamed", "--snapshot-dir", str(tmp_path / "snap"), "--control", address, "-l", "INFO"]
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=root)
     with open(log, "w", encoding="utf-8") as f:
@@ -594,7 +594,9 @@ if signals:
 # One that is still there after a minute writes where each of its threads stands and ends (stuck() shows it):
 # a stream that does not end leaves its test reading for ever, without a word (GitHub's runners, December 2026).
 faulthandler.dump_traceback_later({hung_s}, exit=True, file=open(os.path.join(here, "stuck"), "a"))
-import api_world, cams, relay
+import api_world
+from sara import cams
+from sara import relay
 calls = os.path.join(here, "calls")
 n = len(open(calls).read().splitlines()) if os.path.exists(calls) else 0
 ends = json.loads(os.environ.get("FAKE_SARA_ENDS") or "[]")
@@ -769,7 +771,7 @@ def test_the_launcher_of_a_stream_has_no_thread_but_its_own():
     import subprocess
     import sys
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    code = ("import os, sys, threading; import cams, api, relay; "
+    code = ("import os, sys, threading; from sara import cams, api, relay; "
             "tasks = len(os.listdir('/proc/self/task')) if os.path.isdir('/proc/self/task') else 1; "
             "print(threading.active_count(), tasks, 'numpy' in sys.modules, 'av' in sys.modules)")
     out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=60)

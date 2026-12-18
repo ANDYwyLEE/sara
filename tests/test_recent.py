@@ -6,8 +6,8 @@ import av
 import numpy as np
 import pytest
 
-import recent
-from recent import Recent, LookError
+from sara import recent
+from sara.recent import Recent, LookError
 from test_copy import has_encoder
 
 T0 = 1_797_000_000.0        # a moment of December 2026, as time.time() counts
@@ -362,7 +362,7 @@ def app():
 
 
 def a_worker(tmp_path, **kw):
-    from videoworker import VideoWorker
+    from sara.videoworker import VideoWorker
     return VideoWorker(str(tmp_path / "none.ts"), 30, False, None, True, None, **kw)
 
 
@@ -376,7 +376,7 @@ def test_a_camera_that_only_keeps_its_packets_is_not_decoded(app, cam, tmp_path,
     w = a_worker(tmp_path, recent=60)
     w.kept_only = True
     opened = []
-    import videoworker
+    from sara import videoworker
     real = videoworker._VideoDecode.open
     videoworker._VideoDecode.open = lambda self: (opened.append(1), real(self))[1]
     try:
@@ -398,7 +398,7 @@ def test_without_that_a_headless_camera_is_decoded_as_ever(app, cam, tmp_path, c
 
 
 def test_core_says_when_nothing_takes_a_camera_s_pictures(app, tmp_path, monkeypatch):
-    import saracore
+    from sara import saracore
     made = []
 
     class Worker:
@@ -447,7 +447,7 @@ def test_sara_look_gets_a_still_from_a_running_camera(tmp_path, monkeypatch):
     import subprocess
     import sys
     import time
-    import cams
+    from sara import cams
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     windows = os.name == "nt"
@@ -455,7 +455,7 @@ def test_sara_look_gets_a_still_from_a_running_camera(tmp_path, monkeypatch):
     address = cams.control_address("looked")
     src = camera(tmp_path, n=60)
     log = tmp_path / "out.log"
-    cmd = [sys.executable, "-u", os.path.join(root, "sara.py"), "--headless", "--recent", "30s", "-i", src, "-n", "looked",
+    cmd = [sys.executable, "-u", "-m", "sara.camera", "--headless", "--recent", "30s", "-i", src, "-n", "looked",
            "--snapshot-dir", str(tmp_path / "snap"), "--control", address, "-l", "INFO"]
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if windows else {}
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=root)

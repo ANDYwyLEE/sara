@@ -4,9 +4,9 @@ import queue
 import pytest
 from PySide6.QtGui import QGuiApplication
 
-import logsync  # noqa: F401  (logging.verbose)
-import recorder
-import streamer
+from sara import logsync  # noqa: F401  (logging.verbose)
+from sara import recorder
+from sara import streamer
 
 
 @pytest.fixture(scope="module")

@@ -17,8 +17,8 @@ from PySide6.QtGui import QGuiApplication, QImage, QKeyEvent, QMouseEvent, QWhee
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-import logsync  # noqa: E402,F401  (logging.trace / logging.verbose, as sara.py installs them)
-from util import WindowStore  # noqa: E402
+from sara import logsync  # noqa: E402,F401  (logging.trace / logging.verbose, as sara.py installs them)
+from sara.util import WindowStore  # noqa: E402
 
 
 class FakeStreamer:
@@ -91,7 +91,7 @@ def app():
 @pytest.fixture
 def make(app, request):
     """make(geom=None, zoom=None, **kw) -> (window, core) with a fresh settings key per test."""
-    from view import Sara
+    from sara.view import Sara
     made = []
 
     def _make(geom=None, zoom=None, key=None, cls=Sara, **kw):
@@ -241,7 +241,7 @@ def test_a_place_on_a_missing_monitor_opens_on_the_primary_screen(make, app):
 def test_a_window_without_a_place_opens_in_its_tile(make, app):
     """sara start numbers the windows that have no place (--tile I/N): each opens in its cell of a grid on
     the primary screen, and that becomes its remembered place. A remembered place and --geometry win."""
-    import util
+    from sara import util
     p = QGuiApplication.primaryScreen().availableGeometry()
     area = (p.x(), p.y(), p.width(), p.height())
     w, core = make(tile="2/6")
@@ -260,7 +260,7 @@ def test_a_window_without_a_place_opens_in_its_tile(make, app):
 def test_no_window_waits_for_the_screen_s_vertical_sync(make, monkeypatch):
     """Qt waits for it inside the buffer swap with Python's interpreter lock held, and the decoder's thread
     waits with it (util.SWAP_INTERVAL): the window without --opengl is drawn through OpenGL as well."""
-    import saragl
+    from sara import saragl
     from PySide6.QtGui import QSurfaceFormat
     assert QSurfaceFormat.defaultFormat().swapInterval() == 1          # what Qt would do
     w, _ = make()
@@ -277,8 +277,8 @@ def test_no_window_waits_for_the_screen_s_vertical_sync(make, monkeypatch):
 def test_the_opengl_window_takes_what_sara_py_passes(make, monkeypatch):
     """sara.py builds either view with the same keywords. SaraGL listed its own and did not know `tile`:
     every --opengl window died at start with a TypeError (and, at -l CRITICAL, without a line in its log)."""
-    import saragl
-    import util
+    from sara import saragl
+    from sara import util
     for name in dir(saragl):
         if name.startswith("gl"):
             monkeypatch.setattr(saragl, name, lambda *a, **k: None)
@@ -614,7 +614,7 @@ def test_a_wheel_notch_zooms_ten_percent_and_fine_steps_zoom_by_their_fraction(m
         w.zoomer.zoom(None, 1)                   # start zoomed in, away from the edges
     start = w.zoomer.getRect()
 
-    from zoomer import Zoomer
+    from sara.zoomer import Zoomer
     ref = Zoomer(1920, 1080, 640, 360)
     ref.setRect(*start)
     ref.zoom(QPoint(300, 170), 1)                # one notch = 10 %, like key I
@@ -661,7 +661,7 @@ def test_a_window_back_from_fullscreen_asks_for_the_keyboard_on_macos(make, app,
     """macOS fullscreen is a Space of its own. Back from it the window's process is still in front, but the
     window is not the key window: on an iMac, F then Esc (or F again) left every following key without effect
     until a click on the window. Leaving fullscreen now asks for the keyboard; elsewhere nothing changes."""
-    import view
+    from sara import view
     w, core = make("200,100,320,180", None, grid=20)
     asked = []
     monkeypatch.setattr(w, "requestActivate", lambda: asked.append(1))
@@ -742,8 +742,8 @@ def test_status_text_is_drawn_under_help_and_control_strip(make):
 
 
 def test_opengl_draws_the_osd_layers_in_the_same_order(make, monkeypatch):
-    import saragl
-    from saragl import SaraGL
+    from sara import saragl
+    from sara.saragl import SaraGL
     for name in dir(saragl):                     # no GL context here: every GL call is a no-op
         if name.startswith("gl"):
             monkeypatch.setattr(saragl, name, lambda *a, **k: None)
@@ -800,8 +800,8 @@ class FakePainter:
 @pytest.fixture
 def gl_window(make, monkeypatch):
     """A SaraGL window whose GL calls are no-ops (there is no context here)."""
-    import saragl
-    from saragl import SaraGL
+    from sara import saragl
+    from sara.saragl import SaraGL
     for name in dir(saragl):
         if name.startswith("gl"):
             monkeypatch.setattr(saragl, name, lambda *a, **k: None)
@@ -822,7 +822,7 @@ def test_a_picture_larger_than_the_gpus_textures_is_said_once_in_the_window(gl_w
     rendering fault to retry sixty times, and "see the log" tells nothing where the log is at CRITICAL."""
     import logging
     import av
-    from dispframe import DisplayFrame
+    from sara.dispframe import DisplayFrame
     w, core = gl_window
     w.max_texture = 2048
     w.curr_df = DisplayFrame.from_av_frame(av.VideoFrame(2560, 1440, "yuv420p"))

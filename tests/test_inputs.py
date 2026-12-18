@@ -15,11 +15,11 @@ import pytest
 import av
 import av.logging
 
-import auth
-import cams
-import ffparser
-import util
-from avwriter import AVWriter, _parse_filtergraph
+from sara import auth
+from sara import cams
+from sara import ffparser
+from sara import util
+from sara.avwriter import AVWriter, _parse_filtergraph
 
 NASTY = ",:/@%&=?#[]\"' \t\n0123456789abcxyz.-_\x00\x1bé\U0001f4f7"
 
@@ -158,7 +158,7 @@ def test_enabled_and_broken_ini_say_what_is_wrong(tmp_path, capsys):
 def test_negative_geometry_reaches_sara(tmp_path, monkeypatch):
     """A window on a monitor left of the primary one (Windows, macOS) has a negative x: 'sara start --layout'
     passed '--geometry -1500,200,480,270' and argparse took the value for an option (exit 2, found on Windows)."""
-    import saraargs
+    from sara import saraargs
     monkeypatch.setattr(cams, "LAYOUTS", str(tmp_path))
     cam = cams.Camera("a", {"url": "rtsp://h/s"})
     (tmp_path / "left.json").write_text(json.dumps({"cameras": {"a": {"geometry": "-1500,-200,480,270", "zoom": "0,0,1,1"}}}))
@@ -201,7 +201,7 @@ def test_env_numbers_fall_back(monkeypatch, capsys):
 # ---------------------------------------------------------------- control channel requests
 def test_control_requests_are_checked():
     from types import SimpleNamespace
-    import control
+    from sara import control
     fake = SimpleNamespace(status=lambda: {"pid": 1}, quit_fn=lambda: None,
                            place=lambda g, z, f, s, front: {"ok": True, "g": g, "z": z})
     handle = control.ControlServer.handle

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-import wmipc
+from sara import wmipc
 
 # sway and Hyprland speak over Unix sockets: nothing to test where Python has none (Windows)
 pytestmark = pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="no Unix sockets on this platform")

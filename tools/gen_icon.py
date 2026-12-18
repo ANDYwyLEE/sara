@@ -20,7 +20,7 @@ from PySide6.QtCore import QRectF                                   # noqa: E402
 from PySide6.QtGui import QGuiApplication, QImage, QPainter        # noqa: E402
 from PySide6.QtSvg import QSvgRenderer                              # noqa: E402
 
-ICONS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "icons")
+ICONS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "sara", "icons")
 SIZES = {"sara-small.svg": (16, 24), "sara-medium.svg": (32, 48), "sara.svg": (64, 128, 256)}
 MAC, MAC_SIZE, MAC_TILE = "sara-mac.png", 512, 824 / 1024
 TOLERANCE = 0.5         # mean difference per channel (0..255) allowed to a renderer on another platform

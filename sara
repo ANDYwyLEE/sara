@@ -1,7 +1,8 @@
 #!/bin/sh
 # Sara launcher:  ./sara start | record | run | stop | status | list      (./sara -h for help)
 # Cameras and their passwords live in cameras.ini (git-ignored); cameras.example.ini is the template.
-# Uses the project venv when there is one; cams.py does the work.
+# Uses the project venv when there is one; the package in src/sara does the work (python -m sara), installed
+# or not: `pip install -e .` makes the same command as venv/bin/sara.
 here=$(dirname "$(readlink -f "$0" 2>/dev/null || printf %s "$0")")   # works through a symlink (~/bin/sara)
 if [ -x "$here/venv/bin/python" ]; then
     # a venv of an older Python (Debian 12 has 3.11, Ubuntu 22.04 3.10) would end in a SyntaxError:
@@ -15,6 +16,9 @@ if [ -x "$here/venv/bin/python" ]; then
             exit 1
         fi
     done
-    exec "$here/venv/bin/python" "$here/cams.py" "$@"
 fi
-exec python3 "$here/cams.py" "$@"
+export PYTHONPATH="$here/src${PYTHONPATH:+:$PYTHONPATH}"
+if [ -x "$here/venv/bin/python" ]; then
+    exec "$here/venv/bin/python" -m sara "$@"
+fi
+exec python3 -m sara "$@"

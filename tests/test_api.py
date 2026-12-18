@@ -13,8 +13,8 @@ import time
 
 import pytest
 
-import api
-import cams
+from sara import api
+from sara import cams
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIVE = ("cameras", "events", "samples", "look", "clip", "stream", "note", "keep", "screens", "place")
@@ -54,7 +54,7 @@ def replies(out):
 def test_the_five_commands_read_no_option_outside_the_table():
     """An option parsed by hand in the launcher (take_option, `"--x" in tokens`) would be one the manual does not
     have: the launcher's code of these commands names no option, it asks api.parse_cli."""
-    tree = ast.parse(open(os.path.join(ROOT, "cams.py"), encoding="utf-8").read())
+    tree = ast.parse(open(os.path.join(ROOT, "src", "sara", "cams.py"), encoding="utf-8").read())
     funcs = {"cmd_cameras", "cmd_events", "cmd_samples", "cmd_look", "cmd_clip", "cmd_stream", "cmd_note",
              "cmd_keep", "keep_hint", "api_command", "look_request", "clip_request"}
     found = []
@@ -288,9 +288,9 @@ def _run(world, line):
     (that process takes too long, cannot be started)."""
     if line.split()[0] in ("screens", "place"):
         return _run_windows(world, line)
-    import activity
-    import keep
-    import relay
+    from sara import activity
+    from sara import keep
+    from sara import relay
     gate = world.servers["gate"].core.vid_worker.recent
     failing, busy = " --failed" in line, " --busy" in line
     line = line.replace(" --failed", "").replace(" --busy", "")
@@ -373,7 +373,7 @@ def test_every_error_code_in_the_code_is_one_of_the_table():
     """A camera process's error (recent.py, clip.py, activity.py, control.py) and the launcher's carry a code of
     api.ERRORS; control.py's `unknown_command` is the one the launcher turns into not_running."""
     used = set()
-    for f in glob.glob(os.path.join(ROOT, "*.py")):
+    for f in glob.glob(os.path.join(ROOT, "src", "sara", "*.py")):
         text = open(f, encoding="utf-8").read()
         used |= set(re.findall(r'failure\(\s*"(\w+)"', text))
         used |= set(re.findall(r'"error": "(\w+)"', text))
@@ -506,7 +506,7 @@ def test_the_world_writes_into_no_folder_of_the_user_s(world):
     """Stills go to the launcher's runtime folder and clips to its cache: in the world both lie inside the world's
     own folder on every system.  (On Windows the runtime folder is %TEMP%\\sara-USER whatever XDG_RUNTIME_DIR
     says: a run of the suite left two stills of the made-up cameras in the folder of the user's own Sara.)"""
-    import cams
+    from sara import cams
     real = cams.runtime_dir, cams.cache_dir
     inside = os.path.realpath(world.folder)
     with world.patched():
@@ -660,7 +660,7 @@ def test_the_launcher_answers_these_commands_without_qt_or_pyav(tmp_path):
     script = textwrap.dedent(f"""
         import sys, json
         sys.path.insert(0, {ROOT!r})
-        import cams
+        from sara import cams
         def control(address, request, timeout=3.0):
             if request["cmd"] == "status":
                 return {{"ok": True, "uptime": 99, "playing": True, "video": "640x360"}}

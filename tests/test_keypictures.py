@@ -10,9 +10,9 @@ import av
 import numpy as np
 import pytest
 
-import activity
-import api
-import keypictures as kp
+from sara import activity
+from sara import api
+from sara import keypictures as kp
 
 H, W = 360, 640
 _yy, _xx = np.mgrid[0:H, 0:W]
@@ -165,7 +165,7 @@ def stream(seconds, block_at):
 
 
 def conn_of(data):
-    from recent import _Conn
+    from sara.recent import _Conn
     with av.open(io.BytesIO(data), format="h264") as c:
         return _Conn(c.streams.video[0])
 
@@ -179,7 +179,7 @@ def wait_idle(k, timeout=10.0):
 def test_a_moving_block_at_its_camera_is_an_event_whose_region_shows_it_in_a_still():
     """The whole way an agent goes: `events` gives a motion event found by pictures with a region, and `look --zoom
     REGION --at FROM` shows the block (the still is decoded here and the block's bright pixels counted)."""
-    from recent import Recent
+    from sara.recent import Recent
     t0 = 1_797_000_000.0
 
     def block_at(i):                                    # still at x=60, moves 30-34 s to x=480, stays
@@ -334,7 +334,7 @@ def camera_file(folder, seconds=20):
 
 @pytest.mark.parametrize("decoding", [False, True], ids=["packets kept only", "decoded anyway"])
 def test_the_worker_hands_its_key_pictures_over_whether_it_decodes_or_not(app, tmp_path, decoding):
-    from videoworker import VideoWorker
+    from sara.videoworker import VideoWorker
     w = VideoWorker(str(tmp_path / "none.ts"), 30, False, None, True, None, recent=60)
     w.kept_only = not decoding
     got = []
@@ -355,7 +355,7 @@ def test_the_worker_hands_its_key_pictures_over_whether_it_decodes_or_not(app, t
 
 
 def test_off_the_worker_compares_nothing(app, tmp_path, monkeypatch):
-    from videoworker import VideoWorker
+    from sara.videoworker import VideoWorker
     monkeypatch.setenv(api.PICTURES_ENV, "0")
     w = VideoWorker(str(tmp_path / "none.ts"), 30, False, None, True, None, recent=60)
     assert w.key_pictures is None
@@ -658,7 +658,7 @@ def sara_py(cwd, *args, timeout=60):
     import sys
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=root)
-    return subprocess.run([sys.executable, "-u", os.path.join(root, "sara.py"), *args], capture_output=True,
+    return subprocess.run([sys.executable, "-u", "-m", "sara.camera", *args], capture_output=True,
                           text=True, cwd=cwd, env=env, timeout=timeout)
 
 
@@ -684,7 +684,7 @@ def test_a_camera_with_regions_says_how_many_cells_it_watches(test_clip, tmp_pat
     import sys
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=root)
-    cmd = [sys.executable, "-u", os.path.join(root, "sara.py"), "--headless", "--recent", "30s", "-i", str(test_clip),
+    cmd = [sys.executable, "-u", "-m", "sara.camera", "--headless", "--recent", "30s", "-i", str(test_clip),
            "-n", "regions", "--motion-ignore", "0.5625,0.1111,0.25,0.3333", "--motion-ignore", "0,0,0.0625,0.1111",
            "--motion-area", "0,0,1,1"]
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}

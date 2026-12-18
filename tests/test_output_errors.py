@@ -5,8 +5,8 @@ import threading
 
 import pytest
 
-import logsync  # noqa: F401  (logging.verbose)
-import recworker
+from sara import logsync  # noqa: F401  (logging.verbose)
+from sara import recworker
 
 
 class Owner:
@@ -77,7 +77,7 @@ def test_one_traceback_per_kind_then_rate_limited_summaries(caplog, monkeypatch)
 
 
 def test_open_errors_end_the_worker_at_once():
-    from avwriter import OutputOpenError
+    from sara.avwriter import OutputOpenError
     owner = Owner(video_error=OutputOpenError("cannot open output: Connection refused"))
     w = run(owner, [(1, None)] * 5)
     assert w.failure == "cannot open output: Connection refused" and owner.writes[1] == 1

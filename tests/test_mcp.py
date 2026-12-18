@@ -13,8 +13,8 @@ import time
 
 import pytest
 
-import api
-import mcp
+from sara import api
+from sara import mcp
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODERN = "2026-07-28"
@@ -385,7 +385,7 @@ def test_mcp_over_http_has_the_server_s_token_origin_rule_and_methods(world):
 
 def test_a_plain_server_answers_mcp_and_its_v1_replies_are_unchanged(world):
     """`sara serve` answers /mcp with no option, and gains that path alone: /v1 answers as before."""
-    import serve
+    from sara import serve
     assert "--mcp" not in serve.USAGE and api.MCP_PATH in serve.USAGE
     with world.serving():
         before = world.get("/v1/cameras/gate/samples?from=02:13:20&to=02:13:21")
@@ -407,7 +407,7 @@ def test_sara_mcp_writes_messages_alone_to_standard_output_and_ends_with_its_inp
     env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path / "config"), APPDATA=str(tmp_path / "config"),
                XDG_CACHE_HOME=str(tmp_path / "cache"), LOCALAPPDATA=str(tmp_path / "cache"), HOME=str(tmp_path),
                **own_runtime(tmp_path))
-    p = subprocess.Popen([sys.executable, os.path.join(ROOT, "cams.py"), "-c", str(ini), "mcp"], cwd=str(tmp_path),
+    p = subprocess.Popen([sys.executable, "-m", "sara", "-c", str(ini), "mcp"], cwd=str(tmp_path),
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     messages = [request("server/discover"), call("sara_cameras", rid=2), call("sara_events", {"camera": ["yard"]}, 3),
                 call("sara_manual", {"page": "mcp"}, 4), request("tools/list", rid=5, version=None)]
@@ -428,7 +428,8 @@ def test_sara_mcp_writes_messages_alone_to_standard_output_and_ends_with_its_inp
 # first message: a child process started now, with standard input inherited, must read nothing (end of file at once).
 MCP_RUNNER = """import os, subprocess, sys
 sys.path.insert(0, {root!r})
-import cams, mcp
+from sara import cams
+from sara import mcp
 loop = mcp.stdio_loop
 def first_a_child(*args, **kw):
     try:

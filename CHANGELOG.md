@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-18 — Sara is a Python package: `pip install -e .`, the code in `src/sara/`
+
+Sara installs the way Python programs do: `pip install -e .` in Sara's folder installs the packages `pyproject.toml` names and makes the command `sara` with the venv's Python (`venv/bin/sara`, on Windows `venv\Scripts\sara`), the same as `./sara` and `sara.bat` in the folder, which stay. The code moved into the package `sara` under `src/sara/`; the folder's top keeps the docs, the tests, the launcher scripts and what is yours (`cameras.ini`, `videos/`, `logs/`, `layouts/`), and Sara still runs its cameras there.
+
+- `requirements.txt` is gone. `pyproject.toml` names the lowest version of each package that has run, not pins, and `pip` takes for each system the newest release that has a wheel for it: PySide6 6.12 on macOS 14 and a recent Linux, 6.11 on macOS 13, 6.9 on macOS 12 and on a C library before glibc 2.34, 6.8 on arm64 before glibc 2.39, 6.7 on macOS 11. The `sed` lines that made a `requirements-old.txt` for those systems are gone with it. MSYS2 and macOS 10.15, whose packages come from elsewhere, install Sara with `pip install --no-deps -e .` after them.
+- One camera by hand is `python -m sara.camera -i URL ...` (it was `python sara.py`); `python -m sara` is `sara`. A camera started by the launcher is the same process, `python -u -m sara.camera --camera ID ...`; `sara stop` and `sara status` still know cameras started before the change (`sara.py` in their command line).
+- After `git pull`: `pip install -e .` once in the venv. Until then `./sara` and `sara.bat` run the package from `src/` as they are.
+
 ## 2026-12-17 — `sara restart` keeps a headless camera headless
 
 `sara restart ID` started a camera again as it had been launched, but knew only two ways: recording without a window (`sara record`) and a window. A camera started with `sara start ID --headless` (no window, holding its memory for stills, clips and events) came back as a window on the desktop. It happened on a wall of twelve such cameras: `sara restart` of the twelve opened twelve windows until they were restarted again with `--headless`.

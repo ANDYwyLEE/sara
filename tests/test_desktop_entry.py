@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-import cams
+from sara import cams
 
 LINUX = os.sys.platform.startswith("linux")
 
@@ -31,7 +31,7 @@ def test_install_writes_the_entries_and_the_icon_and_remove_takes_them_away(home
     assert "StartupWMClass=sara.wayland\n" in native and "NoDisplay=true\n" in native and "Icon=sara\n" in native
     for size in (16, 24, 32, 48, 64, 128, 256):
         copy = home / "icons" / "hicolor" / f"{size}x{size}" / "apps" / "sara.png"
-        assert copy.read_bytes() == open(os.path.join(cams.HERE, "icons", f"sara-{size}.png"), "rb").read()
+        assert copy.read_bytes() == open(os.path.join(cams.PKG, "icons", f"sara-{size}.png"), "rb").read()
     assert (home / "icons" / "hicolor" / "scalable" / "apps" / "sara.svg").stat().st_size > 0
     assert cams.desktop_installed()
     assert cams.main(["desktop", "install"]) == 0                              # again: the same files
@@ -73,7 +73,7 @@ def test_the_command_says_what_it_takes(home, monkeypatch):
 
 
 def test_sara_doctor_names_the_command_on_a_wayland_desktop(home, tmp_path, monkeypatch):
-    import doctor
+    from sara import doctor
     monkeypatch.setattr(doctor, "LINUX", True)
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
     said = lambda: [t for _, t in doctor.checks("skipped", "", "", None, None, str(tmp_path / "none.ini"))]

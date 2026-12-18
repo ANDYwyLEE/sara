@@ -9,8 +9,8 @@ import av
 import numpy as np
 import pytest
 
-import api
-import recent
+from sara import api
+from sara import recent
 
 
 @pytest.fixture(scope="module")

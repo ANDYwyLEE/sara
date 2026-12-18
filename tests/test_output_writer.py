@@ -7,7 +7,7 @@ import tempfile
 import pytest
 from filelock import Timeout          # by its own name: on Python 3.15 avwriter.Timeout can be a lazy import
 
-import avwriter
+from sara import avwriter
 
 
 @pytest.fixture
