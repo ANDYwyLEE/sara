@@ -84,7 +84,7 @@ def test_the_command_runs_with_its_arguments_and_environment():
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS' responsible process")
 def test_on_a_mac_the_command_answers_for_itself_under_the_same_pid():
-    code = "import os, util; print(os.getpid(), util.answers_for())"
+    code = "import os; from sara import util; print(os.getpid(), util.answers_for())"
     env = dict(os.environ, PYTHONPATH=HERE)
     plain = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60)
     if "None" in plain.stdout:
@@ -119,7 +119,7 @@ def test_on_a_mac_a_camera_command_runs_in_this_environment_as_a_python_macos_ca
         out = subprocess.run(["codesign", "-dv", app], capture_output=True, text=True)
         assert f"Identifier={ident}\n" in out.stderr and "Info.plist=not bound" not in out.stderr, out.stderr
         assert subprocess.run(["codesign", "--verify", "--strict", app]).returncode == 0
-    code = ("import os, sys, util; import av; "
+    code = ("import os, sys; from sara import util; import av; "
             "print(os.getpid(), sys.prefix == os.environ['WANT_PREFIX'], util.answers_for(), os.environ.get('__PYVENV_LAUNCHER__'))")
     env = dict(os.environ, PYTHONPATH=HERE, WANT_PREFIX=sys.prefix)
     p = subprocess.Popen(run[:-2] + ["-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
