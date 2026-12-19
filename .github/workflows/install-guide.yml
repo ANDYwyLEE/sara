@@ -106,7 +106,7 @@ jobs:
             fi
             sara -h > /dev/null
             python -m sara.camera --help > /dev/null
-            cp cameras.example.ini cameras.ini && chmod 600 cameras.ini
+            ./sara init
             ./sara -h > /dev/null
             ./sara list
             QT_QPA_PLATFORM=offscreen ./sara doctor | tee doctor.txt
