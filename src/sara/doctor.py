@@ -899,7 +899,7 @@ def checks(gl, ffmpeg, gpu, cfg, free, config_path, python=None):
         else:
             out.extend(said)
     no_numpy = bool(out or refused)
-    # PyAV against the oldest release requirements.txt accepts (newer ones are welcome)
+    # PyAV against the oldest release pyproject.toml accepts (newer ones are welcome)
     try:
         import av
         need = av_minimum()

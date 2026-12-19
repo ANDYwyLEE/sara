@@ -133,7 +133,10 @@ def in_checkout(code=CODE):
 
 
 def kept_in_checkout(code=CODE):
-    """Does the checkout keep Sara's files: a cameras.ini there, and none in the settings folder."""
+    """Does the checkout keep Sara's files: a cameras.ini there, and none in the settings folder.
+    SARA_CHECKOUT_FILES=0 says no whatever lies there (the test suite: it never touches a checkout's own files)."""
+    if os.environ.get("SARA_CHECKOUT_FILES") == "0":
+        return False
     return (os.path.isfile(os.path.join(code, INI_NAME))
             and not os.path.isfile(os.path.join(config(), INI_NAME)))
 

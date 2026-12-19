@@ -74,5 +74,5 @@ if __name__ == "__main__":
     found = scan(tracked() if "--tracked" in sys.argv else from_diff(sys.stdin))
     if found:
         print("credentials or stream keys found:", *found, sep="\n  ", file=sys.stderr)
-        print("Put real URLs in cameras.ini (git-ignored); committed files use placeholders.", file=sys.stderr)
+        print("Put real URLs in cameras.ini (in Sara's settings folder: `sara paths`); committed files use placeholders.", file=sys.stderr)
         sys.exit(1)

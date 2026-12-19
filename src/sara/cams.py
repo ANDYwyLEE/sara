@@ -204,7 +204,7 @@ def load(path, quiet=False):
 _has_module = {}
 
 def has_module(python, name):
-    """Can the camera interpreter import `name`?  (python-dvr for xmeye:// lives outside requirements.txt.)"""
+    """Can the camera interpreter import `name`?  (python-dvr for xmeye:// lives outside pyproject.toml.)"""
     key = (python, name)
     if key not in _has_module:
         try:
@@ -3666,8 +3666,11 @@ def old_desktop_files(files):
 # ------------------------------------------------------------------ sara paths, sara init, sara migrate
 
 FOLDER_OPTIONS = ("--output-dir", "--recording-dir", "--snapshot-dir", "--events-dir")
-MOVED = (("config", "cameras.ini"), ("layouts", "layouts"), ("logs", "logs"), ("pids", "pid record"),
-         ("events", "events"), ("uri_cache", "address cache"), ("recordings", "recordings"), ("snapshots", "snapshots"))
+# What `sara migrate` moves, in this order. cameras.ini goes last: it is what says that the checkout keeps the
+# files (places.kept_in_checkout), so a move that stops before the end can be run again and goes on.
+MOVED = (("layouts", "layouts"), ("logs", "logs"), ("pids", "pid record"), ("events", "events"),
+         ("uri_cache", "address cache"), ("recordings", "recordings"), ("snapshots", "snapshots"),
+         ("config", "cameras.ini"))
 
 
 def paths_now(config=None):
@@ -3711,8 +3714,12 @@ def cmd_init(tokens, config):
     if os.path.exists(config):
         print(f"{shown(config)} is there already: put your cameras in it, or let `sara find` add them")
         return 0
-    with open(EXAMPLE, encoding="utf-8") as f:
-        text = f.read()
+    try:
+        with open(EXAMPLE, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        sys.exit(f"{EXAMPLE} is not there: Sara runs from its folder (git clone, then `pip install -e .` in it); "
+                 f"`sara find` writes cameras.ini without the example")
     os.makedirs(os.path.dirname(os.path.abspath(config)), exist_ok=True)
     with os.fdopen(os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
         f.write(text)
@@ -3721,26 +3728,81 @@ def cmd_init(tokens, config):
     return 0
 
 
+def _other_disk(e):
+    return e.errno == errno.EXDEV or getattr(e, "winerror", None) == 17
+
+
 def _move(a, b, left):
-    """a to b: a rename where both are on one disk; a folder already at b takes the files it lacks."""
+    """a to b, so that a move that stopped halfway can be run again. A rename where both are on one disk; else
+    file by file, each copied under another name and renamed when it is whole (no half file has the final name).
+    A folder already at b takes what it lacks; the same name at both places stays where it is (-> left). A link
+    is made anew at b, pointing where it pointed (a relative one would point elsewhere from there)."""
     os.makedirs(os.path.dirname(b), exist_ok=True)
-    if not os.path.lexists(b):
-        shutil.move(a, b)
-    elif os.path.isdir(a) and not os.path.islink(a) and os.path.isdir(b):
+    if os.path.islink(a):
+        if os.path.lexists(b):
+            left.append(a)
+            return
+        try:
+            os.symlink(os.path.realpath(a), b)
+        except OSError:                 # Windows without the right to make links
+            left.append(a)
+            return
+        os.unlink(a)
+    elif os.path.isdir(a):
+        if not os.path.lexists(b):
+            try:
+                os.rename(a, b)         # one disk: at once
+                return
+            except OSError as e:
+                if not _other_disk(e):
+                    raise
+            os.mkdir(b)
+            with contextlib.suppress(OSError):
+                shutil.copystat(a, b)
+        elif not os.path.isdir(b):
+            left.append(a)
+            return
         for name in sorted(os.listdir(a)):
             _move(os.path.join(a, name), os.path.join(b, name), left)
-        try:
+        with contextlib.suppress(OSError):
             os.rmdir(a)
-        except OSError:
-            pass
-    else:
+    elif os.path.lexists(b):
         left.append(a)                  # the same name at both places: the old one stays where it is
+    else:
+        try:
+            os.rename(a, b)
+        except OSError as e:
+            if not _other_disk(e):
+                raise
+            shutil.copy2(a, b + ".moving")
+            os.replace(b + ".moving", b)
+            os.unlink(a)
 
 
 def _device(path):
     while not os.path.exists(path):
         path = os.path.dirname(path)
     return os.stat(path).st_dev
+
+
+def _size(path):
+    """Bytes of a file or of everything in a folder (links are not followed)."""
+    if os.path.islink(path) or not os.path.isdir(path):
+        with contextlib.suppress(OSError):
+            return os.lstat(path).st_size
+        return 0
+    total = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            with contextlib.suppress(OSError):
+                total += os.lstat(os.path.join(root, name)).st_size
+    return total
+
+
+def free_bytes(path):
+    while not os.path.exists(path):
+        path = os.path.dirname(path)
+    return shutil.disk_usage(path).free
 
 
 def cmd_migrate(tokens):
@@ -3762,24 +3824,44 @@ def cmd_migrate(tokens):
         if running:
             print(f"before the move, stop the cameras (their logs, pid record and folders move): sara stop {' '.join(running)}")
         defaults, env, cams = load(old["config"], quiet=True)
-        loose = []
+        loose, named = [], set()
         for cam in cams:
             tokens_ = camera_args(cam, defaults)
             for opt in FOLDER_OPTIONS:
                 v = option_value(tokens_, opt)
                 if v and not os.path.isabs(os.path.expanduser(v)):
                     loose.append(f"  [{cam.id}] {opt} {v}   ->   {opt} {os.path.join(HERE, v)}")
+                elif v:
+                    named.add(os.path.abspath(os.path.expanduser(v)))
         if loose:
             sys.exit("these options name folders inside Sara's folder, which cameras no longer run in after the move;"
                      " write them as full paths in cameras.ini first:\n" + "\n".join(sorted(set(loose))))
         left = []
+        todo = []
         for key, name in MOVED:
-            a, b = old[key], new[key]
+            a = old[key]
             if not os.path.lexists(a):
                 continue
-            slow = os.path.isdir(a) and _device(a) != _device(os.path.dirname(b))
+            if any(os.path.commonpath([a, n]) == a for n in named if os.path.splitdrive(n)[0] == os.path.splitdrive(a)[0]):
+                print(f"{name} stays: cameras.ini names {shown(a)} (or a folder in it) by its full path")
+                continue
+            todo.append((a, new[key], name))
+        slow = {a for a, b, _ in todo if not os.path.islink(a) and _device(a) != _device(os.path.dirname(b))}
+        need = {}                               # what is copied to another disk must fit there, before anything moves
+        for a, b, _ in todo:
+            if a in slow:
+                d = _device(os.path.dirname(b))
+                need[d] = (need.get(d, (0, b))[0] + _size(a), need.get(d, (0, b))[1])
+        for size, b in need.values():
+            free = free_bytes(os.path.dirname(b))
+            if size + (64 << 20) > free:
+                sys.exit(f"not enough room on the disk of {places.tilde(os.path.dirname(b))}: {size / 1e9:.1f} GB "
+                         f"to copy there, {free / 1e9:.1f} GB free. Nothing was moved. Make room, or name the "
+                         f"folders that stay on their disk in cameras.ini as full paths (--recording-dir, "
+                         f"--snapshot-dir, --events-dir) and run this again")
+        for a, b, name in todo:
             print(f"{'would move' if dry else 'moving'} {name}: {shown(a)} -> {places.tilde(b)}"
-                  + ("   (another disk: copied, then removed)" if slow else ""), flush=True)
+                  + ("   (another disk: copied, then removed)" if a in slow else ""), flush=True)
             if not dry:
                 _move(a, b, left)
         if dry:
@@ -3798,8 +3880,10 @@ def cmd_migrate(tokens):
     except OSError:
         pass
     for a in left:
-        print(f"left where it is (that name is at the new place too): {shown(a)}")
-    print("done: start the cameras again by their ids; a running `sara serve` or `sara mcp` is restarted to read "
+        print(f"left where it is (that name is at the new place too): {shown(a)}   <- Sara no longer looks there: "
+              f"move it by hand, or name the folder with its option in cameras.ini")
+    print("done: start the cameras again by their ids; whatever follows Sara and was running (`sara serve`, `sara mcp`, "
+          "`sara events --follow`, a program on Sara such as Diane) is restarted to read "
           "the new place")
     return 0
 

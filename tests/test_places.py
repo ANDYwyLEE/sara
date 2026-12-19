@@ -1,5 +1,6 @@
 """Where Sara keeps the user's files (places.py), and the three commands about them: sara paths, sara init,
 sara migrate (a checkout that kept everything, as Sara did before 2026-12-19, to the places of the system)."""
+import errno
 import json
 import os
 import sys
@@ -18,6 +19,7 @@ def home(tmp_path, monkeypatch):
                      ("LOCALAPPDATA", "local"), ("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache"),
                      ("XDG_VIDEOS_DIR", "Videos"), ("XDG_PICTURES_DIR", "Pictures")):
         monkeypatch.setenv(var, str(tmp_path / sub))
+    monkeypatch.delenv("SARA_CHECKOUT_FILES", raising=False)        # these tests are about a checkout that keeps them
     code = tmp_path / "sara"
     code.mkdir()
     monkeypatch.setattr(cams, "HERE", str(code))
@@ -223,3 +225,70 @@ def test_sara_keep_never_deletes_in_sara_s_own_folders(home):
         assert keep.unsafe(root), root
     os.makedirs(tmp / "Videos" / "Sara" / "Yard")
     assert keep.unsafe(str(tmp / "Videos" / "Sara" / "Yard")) is None
+
+
+def test_a_move_that_stops_halfway_goes_on_when_it_is_run_again(old, monkeypatch, capsys):
+    """cameras.ini goes last: until then the checkout still counts as keeping its files, and migrate runs again."""
+    tmp, code = old
+    new = places.standard()
+    real = cams._move
+
+    def fails_at_the_recordings(a, b, left):
+        if os.path.basename(a) == "videos":
+            raise OSError(28, "No space left on device")
+        real(a, b, left)
+    monkeypatch.setattr(cams, "_move", fails_at_the_recordings)
+    with pytest.raises(OSError):
+        cams.main(["migrate"])
+    assert (code / "cameras.ini").exists() and (code / "videos").exists() and places.kept_in_checkout(str(code))
+    assert os.path.isfile(os.path.join(new["logs"], "yard.log"))              # what went before stays moved
+    monkeypatch.setattr(cams, "_move", real)
+    assert cams.main(["migrate"]) == 0
+    assert not (code / "cameras.ini").exists() and not (code / "videos").exists()
+    assert os.path.isfile(os.path.join(new["recordings"], "Yard", "20261218_1200_1205.mp4"))
+    assert json.load(open(new["pids"]))["yard"]["config"] == new["config"]
+
+
+def test_to_another_disk_each_file_is_copied_whole_before_it_has_its_name(old, monkeypatch):
+    tmp, code = old
+    new = places.standard()
+
+    def another_disk(a, b):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+    monkeypatch.setattr(cams.os, "rename", another_disk)
+    assert cams.main(["migrate"]) == 0
+    assert open(os.path.join(new["recordings"], "Yard", "20261218_1200_1205.mp4")).read() == "mp4"
+    assert not (code / "videos").exists() and not (code / "cameras.ini").exists()
+    assert not [f for _, _, files in os.walk(tmp) for f in files if f.endswith(".moving")]
+
+
+def test_migrate_moves_nothing_when_the_other_disk_has_no_room(old, monkeypatch, capsys):
+    tmp, code = old
+    monkeypatch.setattr(cams, "_device", lambda path: 1 if str(path).startswith(str(code)) else 2)
+    monkeypatch.setattr(cams, "free_bytes", lambda path: 1 << 20)
+    with pytest.raises(SystemExit) as e:
+        cams.main(["migrate"])
+    assert "not enough room" in str(e.value) and "Nothing was moved" in str(e.value)
+    for rel in ("cameras.ini", "layouts", "logs", "events", "videos", "snapshots", ".sara-pids.json"):
+        assert (code / rel).exists(), rel
+
+
+@pytest.mark.skipif(os.name == "nt", reason="making a link needs a right on Windows")
+def test_a_linked_recordings_folder_is_linked_from_the_new_place(old):
+    tmp, code = old
+    big = tmp / "bigdisk" / "videos"
+    big.parent.mkdir()
+    os.rename(code / "videos", big)
+    os.symlink(os.path.join("..", "bigdisk", "videos"), code / "videos")       # a relative link, as people make them
+    assert cams.main(["migrate"]) == 0
+    at = places.standard()["recordings"]
+    assert os.path.islink(at) and os.path.realpath(at) == os.path.realpath(big)
+    assert os.path.isfile(os.path.join(at, "Yard", "20261218_1200_1205.mp4")) and not os.path.lexists(code / "videos")
+
+
+def test_a_folder_that_cameras_ini_names_by_its_full_path_stays(old, capsys):
+    tmp, code = old
+    (code / "cameras.ini").write_text(f"[yard]\nurl = rtsp://192.0.2.1/stream\nopts = --recording-dir {code / 'videos' / 'Yard'}\n")
+    assert cams.main(["migrate"]) == 0
+    assert "recordings stays" in capsys.readouterr().out
+    assert (code / "videos" / "Yard" / "20261218_1200_1205.mp4").exists() and not (code / "logs").exists()

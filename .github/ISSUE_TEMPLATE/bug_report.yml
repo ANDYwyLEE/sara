@@ -35,7 +35,7 @@ body:
     id: log
     attributes:
       label: Log
-      description: "`./sara run ID -l DEBUG` reproduces the problem in the terminal; `logs/ID.log` holds a launched camera's log. The lines around the problem are enough."
+      description: "`sara run ID -l DEBUG` reproduces the problem in the terminal; a launched camera's log is `ID.log` in the logs folder (`sara paths` says where). The lines around the problem are enough."
       render: text
   - type: input
     id: camera
