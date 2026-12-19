@@ -170,6 +170,14 @@ def test_migrate_waits_for_the_cameras_to_stop(old, monkeypatch):
     assert "sara stop yard" in str(e.value) and (code / "cameras.ini").exists()
 
 
+def test_a_dry_run_lists_the_move_while_the_cameras_run(old, monkeypatch, capsys):
+    tmp, code = old
+    monkeypatch.setattr(cams, "alive", lambda pid: pid == 999999)
+    assert cams.main(["migrate", "--dry-run"]) in (0, None)
+    out = capsys.readouterr().out
+    assert "sara stop yard" in out and "would move" in out and (code / "cameras.ini").exists()
+
+
 def test_migrate_will_not_change_what_a_folder_option_inside_the_checkout_means(old):
     tmp, code = old
     (code / "cameras.ini").write_text(INI + "opts = --recording-dir rec\n")

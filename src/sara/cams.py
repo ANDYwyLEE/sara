@@ -3757,8 +3757,10 @@ def cmd_migrate(tokens):
         return 0
     with pids_locked():
         running = sorted(cid for cid, e in read_pids().items() if alive(e["pid"]))
-        if running:
+        if running and not dry:
             sys.exit(f"stop the cameras first (their logs, pid record and folders move): sara stop {' '.join(running)}")
+        if running:
+            print(f"before the move, stop the cameras (their logs, pid record and folders move): sara stop {' '.join(running)}")
         defaults, env, cams = load(old["config"], quiet=True)
         loose = []
         for cam in cams:
