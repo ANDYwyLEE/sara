@@ -1103,8 +1103,8 @@ COMMANDS = {
             "two\": read `geometry` (`sara place ID --json`), change the numbers, give them back with "
             "`--geometry`, one window a call.",
             "**As it was, and the launcher.** Before rearranging windows a person arranged, keep their arrangement "
-            "with `sara layout save NAME` (the open windows' places and zooms, written to `layouts/NAME.json` in "
-            "Sara's folder); `sara layout apply NAME` moves the open windows back there, `sara layout list` names "
+            "with `sara layout save NAME` (the open windows' places and zooms, written to `NAME.json` in "
+            "Sara's layouts folder); `sara layout apply NAME` moves the open windows back there, `sara layout list` names "
             "the saved ones. These and `sara start ID ...` (opens a camera's window) and `sara stop ID ...` (ends "
             "the camera) are the launcher's commands: run them as written here; they print lines for people, take "
             "no `--json` (exit code 0 when done) and have no page of their own (`sara --help` lists them all). Start a camera only when the person asked for that camera's "

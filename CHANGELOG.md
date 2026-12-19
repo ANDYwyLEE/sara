@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-19 — Your files in the places of your system: `sara paths`, `sara init`, `sara migrate`
+
+Sara keeps what is yours apart from its code, where each system keeps such things: `cameras.ini` and `layouts/` in the settings folder (`~/.config/sara`, Windows `%APPDATA%\sara`, beside the window places), events in the data folder (`~/.local/share/sara`, macOS `~/Library/Application Support/sara`, Windows `%LOCALAPPDATA%\sara`; the cameras run there), logs and the pid record in the state folder (`~/.local/state/sara` on Linux), recordings in `~/Videos/Sara` (macOS `~/Movies/Sara`, Windows `Videos\Sara`) and snapshots in `~/Pictures/Sara`, clips and the shortcut cache in the cache folder. The user guide's [Where Sara keeps your files](docs/user-guide.md#where-sara-keeps-your-files) has the table.
+
+- `sara paths [--json]` prints where this installation keeps each of them; `sara init` writes a first `cameras.ini` from `cameras.example.ini` (readable by you alone), which a missing `cameras.ini` now points to.
+- A checkout with a `cameras.ini` of its own (every installation before today) keeps everything in its folder, as before, and `sara doctor` says so. `sara migrate` moves it all, once, after the cameras are stopped: a rename on one disk, however large the recordings; `--dry-run` shows where each thing goes. A folder option that names a folder inside Sara's folder by a relative path is to be written as a full path first (`sara migrate` lists them).
+- `sara keep` refuses Sara's own new folders as a camera's folder, as it refused the home folder and Sara's checkout.
+
 ## 2026-12-18 — Sara is a Python package: `pip install -e .`, the code in `src/sara/`
 
 Sara installs the way Python programs do: `pip install -e .` in Sara's folder installs the packages `pyproject.toml` names and makes the command `sara` with the venv's Python (`venv/bin/sara`, on Windows `venv\Scripts\sara`), the same as `./sara` and `sara.bat` in the folder, which stay. The code moved into the package `sara` under `src/sara/`; the folder's top keeps the docs, the tests, the launcher scripts and what is yours (`cameras.ini`, `videos/`, `logs/`, `layouts/`), and Sara still runs its cameras there.

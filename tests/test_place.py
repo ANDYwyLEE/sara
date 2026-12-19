@@ -324,7 +324,7 @@ def test_a_launcher_command_asked_as_a_page_is_named_the_launcher_s():
     assert "launcher" not in api.no_page("lok")["message"] and api.no_page("lok")["hint"] == "sara api look"
     page = api.page("place")
     for words in ("sara layout save NAME", "sara layout list", "sara start ID ...", "sara stop ID ...",
-                  "take no `--json`", "`layouts/NAME.json`", "`sara --help`"):
+                  "take no `--json`", "`NAME.json` in Sara's layouts folder", "`sara --help`"):
         assert words in page, words
 
 

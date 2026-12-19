@@ -28,15 +28,15 @@
 ## Files and segments
 
 ```
-videos/<camera name>/YYYYMMDD_HHMM_HHMM.mp4      start and end time, local clock
-videos/<camera name>/<camera name>_output.mp4    the segment being written right now
-videos/<camera name>/YYYYMMDD_HHMM_recovered.mp4 a segment left by a crash (power loss, kill -9), kept
-videos/<camera name>/<camera name>_output_1.mp4  only while an earlier segment could not be renamed
-videos/<camera name>/.sara-recording.lock        held by the process that records this camera
+<camera name>/YYYYMMDD_HHMM_HHMM.mp4      start and end time, local clock
+<camera name>/<camera name>_output.mp4    the segment being written right now
+<camera name>/YYYYMMDD_HHMM_recovered.mp4 a segment left by a crash (power loss, kill -9), kept
+<camera name>/<camera name>_output_1.mp4  only while an earlier segment could not be renamed
+<camera name>/.sara-recording.lock        held by the process that records this camera
 ```
 
 - `--record-interval` (default `30m`; `10m`, `1h`, `3600s`) sets the segment length. Segments are aligned to the local clock: with 30 minutes, files start at :00 and :30, so the first segment after starting is shorter; intervals of a day or more start at local midnight, and daylight-saving changes are followed (on the night clocks go back, `1h` segments start at 02:00 twice). A segment cut by an outage is named by its last frame.
-- The folder is `--recording-dir`, else `--output-dir`, else `./videos`; the camera name comes from `-n` / `name` in `cameras.ini`, else the host (and port) of the URL.
+- The folder is `--recording-dir`, else `--output-dir`, else the recordings folder of the system (`~/Videos/Sara`, macOS `~/Movies/Sara`, Windows `Videos\Sara`; `sara paths` prints it); the camera name comes from `-n` / `name` in `cameras.ini`, else the host (and port) of the URL.
 - A segment nothing was written to (camera never connected, or the file could not be started) is deleted instead of being renamed; a segment that only got audio is kept. A name collision (two segments ending in the same minute) gets a `_1` suffix rather than overwriting.
 
 ## Why fragmented MP4

@@ -18,6 +18,7 @@ except ImportError as e:          # Windows' Smart App Control refusing a module
         raise
     sys.exit(f"sara: {e} {POLICY_HELP}")
 
+from . import places    # noqa: E402  (where recordings and snapshots go)
 from . import logsync   # installs logging.verbose / logging.trace before any module logs
 from .util import (parse_time, mask_url, NATIVE_APP_ID, window_platform, no_display, NO_DISPLAY, utf8_stdio, MAC,
                   driver_own_libgl, opengl_needs, opaque_windows)
@@ -170,8 +171,8 @@ if __name__ == "__main__":
 
     # Resolve directories
     output_dir = args.output_dir
-    snapshot_dir = args.snapshot_dir or output_dir or "./snapshots"
-    recording_dir = args.recording_dir or output_dir or "./videos"
+    snapshot_dir = args.snapshot_dir or output_dir or places.pictures()     # ~/Pictures/Sara, ~/Videos/Sara (places.py)
+    recording_dir = args.recording_dir or output_dir or places.videos()
     # absolute: `sara status` and `sara events` find the files from any folder
     events_dir = (os.path.abspath(args.events_dir or os.path.join(output_dir or ".", "events"))
                   if args.events or args.events_dir else None)

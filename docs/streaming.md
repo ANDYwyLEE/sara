@@ -55,7 +55,7 @@ opts = -t rtmp://a.rtmp.youtube.com/live2/YOUR-STREAM-KEY --ffmpeg "-b:v 3M -max
 
 Recommended bitrates (YouTube's own table, H.264): 1080p30 3–6 Mbit/s, 720p30 1.5–4 Mbit/s, 480p 0.5–2 Mbit/s. Without `-b:v`, NVENC and libx264 choose a quality-based rate that is usually within range for a static camera but can spike on motion; set `-b:v` + `-maxrate` for a steady upload.
 
-Stream keys are secrets: keep them in `cameras.ini` (git-ignored). The pre-commit hook refuses commits that contain a `live2/…` key.
+Stream keys are secrets: keep them in `cameras.ini` (in your settings folder, never in the repository). The pre-commit hook refuses commits that contain a `live2/…` key.
 
 ## YouTube HLS ingest (HEVC)
 

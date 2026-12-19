@@ -25,11 +25,14 @@ import errno
 
 PKG = os.path.dirname(os.path.abspath(__file__))         # the code: src/sara in the checkout
 SRC = os.path.dirname(PKG)                               # on a camera's PYTHONPATH: `-m sara.camera` finds it
-HERE = os.path.dirname(SRC)                              # the checkout: cameras.ini, logs, recordings (cameras run here)
-INI = os.path.join(HERE, "cameras.ini")
+HERE = os.path.dirname(SRC)                              # the checkout: the code, its venv, ./sara
+from . import places                                     # noqa: E402  (where the user's files are: places.py)
+_AT = places.current()
+INI = _AT["config"]                                      # ~/.config/sara/cameras.ini, or the checkout's own
 EXAMPLE = os.path.join(HERE, "cameras.example.ini")
-PIDS = os.path.join(HERE, ".sara-pids.json")
-PIDS_LOCK = os.path.join(HERE, ".sara-pids.lock")
+DATA = _AT["data"]                                       # where cameras run: events/, relative paths in their options
+PIDS = _AT["pids"]
+PIDS_LOCK = os.path.splitext(PIDS)[0] + ".lock"
 OLD_PIDS = os.path.join(HERE, ".nova-pids.json")         # the record under the name before 2.0
 NOTES = True            # False in a command whose standard error a program reads (the API's): no notes there
 
@@ -41,8 +44,8 @@ def adopt_old_pids():
             os.replace(OLD_PIDS, PIDS)
         except OSError:
             pass
-LOGDIR = os.path.join(HERE, "logs")
-LAYOUTS = os.path.join(HERE, "layouts")
+LOGDIR = _AT["logs"]
+LAYOUTS = _AT["layouts"]
 WINDOWS = os.name == "nt"
 MAC = sys.platform == "darwin"
 RESERVED = ("defaults", "env")
@@ -89,7 +92,11 @@ sara - start and stop the Sara cameras listed in cameras.ini (template: cameras.
   sara find [NETWORK | ADDRESS ...]        look for cameras on the network (ONVIF, RTSP), ask for the user name and
                                            password of the ones you pick, and add them to cameras.ini
   sara doctor                              versions, drivers, FFmpeg build, masked config: paste it into a bug report
-  sara layout save NAME                    remember which cameras are open and where (layouts/NAME.json)
+  sara paths [--json]                      where cameras.ini, the logs, events, recordings and snapshots are
+  sara init                                a first cameras.ini from cameras.example.ini, where Sara reads it
+  sara migrate [--dry-run]                 Sara before 2026-12-19 kept them in its own folder: move them to the
+                                           places of this system (stop the cameras first)
+  sara layout save NAME                    remember which cameras are open and where (in layouts/)
   sara layout list                         saved layouts
   sara start --layout NAME                 open exactly those cameras where they were saved
   sara layout apply NAME                   move the open windows to that layout's places now
@@ -107,7 +114,7 @@ Words that do not start with '-' are camera ids; everything from the first optio
   sara record yard -t rtmp://...           headless recording plus a live stream
 Options a camera should always get belong in its cameras.ini section (opts = -r).
 run ID --layout NAME puts one camera at its place in that layout.
-start/record detach from the terminal and write logs/ID.log; run stays attached.
+start/record detach from the terminal and write the camera's log (sara paths); run stays attached.
 restart remembers each camera's mode and layout, not options typed after start: give those again.
 """
 
@@ -155,14 +162,13 @@ def keys_of(cp, sec, known, quiet=False):
 def load(path, quiet=False):
     """(defaults, env, cameras) from cameras.ini; quiet: no warnings (camera.py reads it again)."""
     if not os.path.exists(path):
-        copy = "copy" if WINDOWS else "cp"
-        sys.exit(f"{os.path.basename(path)} not found.\n"
-                 f"  {copy} {os.path.basename(EXAMPLE)} {os.path.basename(path)}   and put your cameras in it (it is git-ignored)"
-                 + ("." if WINDOWS else f";\n  chmod 600 {os.path.basename(path)}   since it holds their passwords.")
-                 + "\n  Or let Sara look for the cameras and write it: sara find")
+        init = "sara init" if os.path.abspath(path) == os.path.abspath(INI) else f"sara -c {path} init"
+        sys.exit(f"{shown(path)} not found.\n"
+                 f"  {init}   writes it from {os.path.basename(EXAMPLE)}: then put your cameras in it.\n"
+                 f"  Or let Sara look for the cameras and write it: sara find")
     if not WINDOWS and not quiet and os.stat(path).st_mode & 0o077:
         print(f"warning: {os.path.basename(path)} holds passwords but other users can read it: "
-              f"chmod 600 {os.path.basename(path)}", file=sys.stderr)
+              f"chmod 600 {shown(path)}", file=sys.stderr)
     cp = configparser.ConfigParser(interpolation=None)   # keep '%' and '$' in URLs untouched
     cp.optionxform = str                                 # [env] names keep their case; see keys_of
     try:
@@ -578,6 +584,7 @@ def read_pids():
 
 
 def write_pids(d):
+    os.makedirs(os.path.dirname(PIDS), exist_ok=True)
     tmp = PIDS + ".tmp"                  # replace, never truncate: a reader must not see a half-written file
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(d, f, indent=2)
@@ -588,6 +595,7 @@ def write_pids(d):
 def pids_locked():
     """One launcher command at a time may change the pid file: two parallel `start`s used to launch a
     camera twice and lose one of the pids."""
+    os.makedirs(os.path.dirname(PIDS_LOCK), exist_ok=True)
     with open(PIDS_LOCK, "a+") as f:
         if WINDOWS:
             import msvcrt
@@ -886,6 +894,20 @@ def interrupt(pid, address=None):
         os.kill(pid, signal.SIGINT)
 
 
+def shown(path):
+    """A path to show a person: inside the checkout relative to it (logs/yard.log, as before), else with ~."""
+    try:
+        if os.path.commonpath([HERE, path]) == HERE:
+            return os.path.relpath(path, HERE).replace(os.sep, "/")
+    except ValueError:                  # (Windows: other drives)
+        pass
+    return places.tilde(path)
+
+
+def log_shown(cid):
+    return shown(os.path.join(LOGDIR, f"{cid}.log"))
+
+
 def open_log(cid):
     """logs/ID.log for appending; a log above LOG_ROTATE moves to ID.log.1 first (one generation)."""
     path = os.path.join(LOGDIR, f"{cid}.log")
@@ -1097,6 +1119,7 @@ def cmd_list(defaults, env, cams, args):
 def cmd_start(defaults, env, cams, args, record=False, standby=False):
     """`sara start`, `sara record` and `sara standby` (standby: the cameras wait without a connection, standby.py)."""
     os.makedirs(LOGDIR, exist_ok=True)
+    os.makedirs(DATA, exist_ok=True)
     pids = read_pids()
     sweep_controls(pids)
     stagger = float(defaults.get("stagger", 0.5)) if defaults else 0.5
@@ -1148,7 +1171,7 @@ def cmd_start(defaults, env, cams, args, record=False, standby=False):
             log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} sara {verb} "
                       f"{cam.id} ({mode}) =====\n".encode())
             log.flush()
-            kw = {"cwd": HERE, "env": process_env(env, gpu), "stdout": log, "stderr": subprocess.STDOUT,
+            kw = {"cwd": DATA, "env": process_env(env, gpu), "stdout": log, "stderr": subprocess.STDOUT,
                   "stdin": subprocess.DEVNULL}
             run, why = answering_for_itself(run, kw["env"])
             if why and not mac_said:
@@ -1167,7 +1190,7 @@ def cmd_start(defaults, env, cams, args, record=False, standby=False):
         write_pids(pids)
         tags = mode + (f", gpu {gpu}" if gpu is not None else "") + (f", layout {args.layout}" if layout else "")
         if not standby:
-            print(f"{cam.id}: starting (pid {p.pid}, {tags}) -> logs/{cam.id}.log")
+            print(f"{cam.id}: starting (pid {p.pid}, {tags}) -> {log_shown(cam.id)}")
         launched.append((cam, p, time.time(), address))
         time.sleep(stagger)
     # A camera that dies at its start did not start: say so instead of "started".
@@ -1176,7 +1199,7 @@ def cmd_start(defaults, env, cams, args, record=False, standby=False):
             continue
         failed += 1
         pids.pop(cam.id, None)
-        print(f"{cam.id}: {how_it_ended(p.returncode)} right after start; logs/{cam.id}.log ends with:")
+        print(f"{cam.id}: {how_it_ended(p.returncode)} right after start; {log_shown(cam.id)} ends with:")
         for line in log_tail(cam.id):
             print(f"    {line}")
     write_pids(pids)
@@ -1226,7 +1249,7 @@ def standby_report(launched, failed):
         st, took = states[cam.id]
         sb = (st or {}).get("standby") or {}
         learning = sb.get("learning") or {}
-        head = f"{cam.id}: on standby (pid {p.pid}) -> logs/{cam.id}.log"
+        head = f"{cam.id}: on standby (pid {p.pid}) -> {log_shown(cam.id)}"
         if learning.get("state") == "learned":
             print(f"{head}\n    {facts_text(sb.get('facts'))}; learned in {learning.get('seconds', 0):.1f} s, "
                   f"disconnected (back {took:.1f} s after its start)")
@@ -1347,7 +1370,7 @@ def cmd_status(defaults, env, cams, args):
             lay = f"layout {e['layout']}" if e.get("layout") else ""
             st = control(e.get("control"), {"cmd": "status"}) if running else None
             live = live_state(st)
-            print(f"{cid:<{w}}  pid {e['pid']:<8} {state}  {up:<14} {e['mode']:<16} {gpu:<6} {lay:<18} logs/{cid}.log"
+            print(f"{cid:<{w}}  pid {e['pid']:<8} {state}  {up:<14} {e['mode']:<16} {gpu:<6} {lay:<18} {log_shown(cid)}"
                   + (f"\n{'':<{w}}  {live}" if live else "")
                   + "".join(f"\n{'':<{w}}  ! {note}" for note in status_notes(st)))
 
@@ -1568,8 +1591,8 @@ def recordings_folder(cam, defaults, st=None):
     if st and st.get("recordings"):
         return st["recordings"] if os.path.isdir(st["recordings"]) else None
     tokens = camera_args(cam, defaults)
-    base = option_value(tokens, "--recording-dir") or option_value(tokens, "--output-dir") or "videos"
-    folder = os.path.join(HERE, base, folder_name(cam.name))       # (HERE: where cameras run)
+    base = option_value(tokens, "--recording-dir") or option_value(tokens, "--output-dir") or places.videos(HERE)
+    folder = os.path.join(DATA, base, folder_name(cam.name))       # (DATA: where cameras run)
     return folder if os.path.isdir(folder) else None
 
 
@@ -2007,13 +2030,7 @@ def together_line(reply, asked_now):
 
 def cache_dir():
     """This user's folder for what can be made again: on disk, not in memory (a clip is hundreds of MB)."""
-    if WINDOWS:
-        base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
-    elif sys.platform == "darwin":
-        base = os.path.expanduser(os.path.join("~", "Library", "Caches"))
-    else:
-        base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser(os.path.join("~", ".cache"))
-    return os.path.join(base, "sara")
+    return places.cache()
 
 
 def clip_dir(now=None):
@@ -2126,7 +2143,7 @@ def option_value(tokens, name):
 
 def events_folder(cam, defaults, st=None):
     """The folder of a camera's event files: what the running camera says it writes to, else what its options
-    in cameras.ini say (camera.py: --events-dir, or events/ under --output-dir or Sara's folder), else the
+    in cameras.ini say (camera.py: --events-dir, or events/ under --output-dir or Sara's data folder), else the
     default folder where one is there from an earlier run; None where there is none."""
     from .activity import folder_name
     act = (st or {}).get("activity") or {}
@@ -2136,7 +2153,7 @@ def events_folder(cam, defaults, st=None):
     base = option_value(tokens, "--events-dir")
     if base is None and "--events" in tokens:
         base = os.path.join(option_value(tokens, "--output-dir") or ".", "events")
-    folder = os.path.join(HERE, base or "events", folder_name(cam.name))       # (HERE: where cameras run)
+    folder = os.path.join(DATA, base or "events", folder_name(cam.name))       # (DATA: where cameras run)
     return folder if base or os.path.isdir(folder) else None
 
 
@@ -2929,8 +2946,8 @@ def keep_folders(cam, defaults, st=None):
     rec = (st or {}).get("recordings")
     if not rec:
         tokens = camera_args(cam, defaults)
-        base = option_value(tokens, "--recording-dir") or option_value(tokens, "--output-dir") or "videos"
-        rec = os.path.join(HERE, base, folder_name(cam.name))         # (HERE: where cameras run)
+        base = option_value(tokens, "--recording-dir") or option_value(tokens, "--output-dir") or places.videos(HERE)
+        rec = os.path.join(DATA, base, folder_name(cam.name))         # (DATA: where cameras run)
     ev = events_folder(cam, defaults, st)
     return {"recording folder": os.path.abspath(rec), "events folder": os.path.abspath(ev) if ev else None}
 
@@ -3561,8 +3578,9 @@ def cmd_run(defaults, env, cams, args):
     address = control_address(cam.id)
     print(f"running {cam.id}" + (f" on gpu {gpu}" if gpu is not None else "") + ": "
           + " ".join(mask_url(a) for a in argv[2:]), file=sys.stderr)
+    os.makedirs(DATA, exist_ok=True)
     p = subprocess.Popen(launch_argv(cam, defaults, args.extra, args.config, address, layout=layout),
-                         cwd=HERE, env=process_env(env, gpu))
+                         cwd=DATA, env=process_env(env, gpu))
     try:
         code = p.wait()
         if code < 0 or code == ILLEGAL_INSTRUCTION:       # a signal: camera.py could not say anything itself
@@ -3643,6 +3661,145 @@ def old_desktop_files(files):
             if os.path.lexists(p):
                 old.append(p)
     return old
+
+
+# ------------------------------------------------------------------ sara paths, sara init, sara migrate
+
+FOLDER_OPTIONS = ("--output-dir", "--recording-dir", "--snapshot-dir", "--events-dir")
+MOVED = (("config", "cameras.ini"), ("layouts", "layouts"), ("logs", "logs"), ("pids", "pid record"),
+         ("events", "events"), ("uri_cache", "address cache"), ("recordings", "recordings"), ("snapshots", "snapshots"))
+
+
+def paths_now(config=None):
+    """{what: path} of this installation (places.py), as `sara paths --json` gives it."""
+    from . import util
+    return {"config": os.path.abspath(config or INI), "layouts": LAYOUTS, "logs": LOGDIR,
+            "events": os.path.join(DATA, "events"), "recordings": places.videos(HERE), "snapshots": places.pictures(HERE),
+            "pids": PIDS, "data": DATA, "cache": places.cache(), "settings": util.config_dir(say=False),
+            "code": HERE, "checkout": places.kept_in_checkout(HERE)}
+
+
+def cmd_paths(tokens, config):
+    """`sara paths [--json]`: where this installation keeps what is the user's."""
+    if [t for t in tokens if t != "--json"]:
+        sys.exit("paths takes only --json")
+    at = paths_now(config)
+    if "--json" in tokens:
+        print(json.dumps({"ok": True, **at}, ensure_ascii=False))
+        return 0
+    rows = (("cameras.ini", at["config"], ""), ("layouts", at["layouts"], ""), ("logs", at["logs"], ""),
+            ("events", at["events"], "cameras without --events-dir"),
+            ("recordings", at["recordings"], "cameras without --recording-dir or --output-dir"),
+            ("snapshots", at["snapshots"], "cameras without --snapshot-dir or --output-dir"),
+            ("pid record", at["pids"], ""), ("cache", at["cache"], "clips, what camera shortcuts resolved to"),
+            ("settings", at["settings"], "window places, sara serve's token, sara keep's rules"),
+            ("code", at["code"], ""))
+    show = lambda p: places.tilde(p) if p == at["code"] else shown(p)       # noqa: E731  (the checkout itself: not ".")
+    w = max(len(show(p)) for _, p, _ in rows)
+    for name, path, note in rows:
+        print((f"{name:<12} {show(path):<{w}}   ({note})" if note else f"{name:<12} {show(path)}"))
+    if at["checkout"]:
+        print(f"\nSara's files are in its folder, as Sara kept them before 2026-12-19: `sara migrate` moves them to "
+              f"the places of this system (stop the cameras first).")
+    return 0
+
+
+def cmd_init(tokens, config):
+    """`sara init`: a first cameras.ini, from cameras.example.ini, where Sara reads it."""
+    if tokens:
+        sys.exit("init takes nothing")
+    if os.path.exists(config):
+        print(f"{shown(config)} is there already: put your cameras in it, or let `sara find` add them")
+        return 0
+    with open(EXAMPLE, encoding="utf-8") as f:
+        text = f.read()
+    os.makedirs(os.path.dirname(os.path.abspath(config)), exist_ok=True)
+    with os.fdopen(os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+        f.write(text)
+    print(f"wrote {shown(config)} from {os.path.basename(EXAMPLE)}: put your cameras in it"
+          + ("" if WINDOWS else " (only you can read it: it holds their passwords)"))
+    return 0
+
+
+def _move(a, b, left):
+    """a to b: a rename where both are on one disk; a folder already at b takes the files it lacks."""
+    os.makedirs(os.path.dirname(b), exist_ok=True)
+    if not os.path.lexists(b):
+        shutil.move(a, b)
+    elif os.path.isdir(a) and not os.path.islink(a) and os.path.isdir(b):
+        for name in sorted(os.listdir(a)):
+            _move(os.path.join(a, name), os.path.join(b, name), left)
+        try:
+            os.rmdir(a)
+        except OSError:
+            pass
+    else:
+        left.append(a)                  # the same name at both places: the old one stays where it is
+
+
+def _device(path):
+    while not os.path.exists(path):
+        path = os.path.dirname(path)
+    return os.stat(path).st_dev
+
+
+def cmd_migrate(tokens):
+    """`sara migrate [--dry-run]`: what a checkout keeps (Sara before 2026-12-19) to the places of this system."""
+    dry = "--dry-run" in tokens
+    if [t for t in tokens if t != "--dry-run"]:
+        sys.exit("migrate takes only --dry-run")
+    old, new = places.in_checkout(HERE), places.standard()
+    if not places.kept_in_checkout(HERE):
+        if os.path.isfile(old["config"]):
+            sys.exit(f"{shown(new['config'])} is there, and so is {shown(old['config'])}, which Sara does not read: "
+                     f"keep one of them (Sara reads the first)")
+        print(f"nothing to move: Sara keeps its files in the places of this system (`sara paths` lists them)")
+        return 0
+    with pids_locked():
+        running = sorted(cid for cid, e in read_pids().items() if alive(e["pid"]))
+        if running:
+            sys.exit(f"stop the cameras first (their logs, pid record and folders move): sara stop {' '.join(running)}")
+        defaults, env, cams = load(old["config"], quiet=True)
+        loose = []
+        for cam in cams:
+            tokens_ = camera_args(cam, defaults)
+            for opt in FOLDER_OPTIONS:
+                v = option_value(tokens_, opt)
+                if v and not os.path.isabs(os.path.expanduser(v)):
+                    loose.append(f"  [{cam.id}] {opt} {v}   ->   {opt} {os.path.join(HERE, v)}")
+        if loose:
+            sys.exit("these options name folders inside Sara's folder, which cameras no longer run in after the move;"
+                     " write them as full paths in cameras.ini first:\n" + "\n".join(sorted(set(loose))))
+        left = []
+        for key, name in MOVED:
+            a, b = old[key], new[key]
+            if not os.path.lexists(a):
+                continue
+            slow = os.path.isdir(a) and _device(a) != _device(os.path.dirname(b))
+            print(f"{'would move' if dry else 'moving'} {name}: {shown(a)} -> {places.tilde(b)}"
+                  + ("   (another disk: copied, then removed)" if slow else ""), flush=True)
+            if not dry:
+                _move(a, b, left)
+        if dry:
+            return 0
+        if os.path.exists(new["pids"]):         # its cameras were launched with the old cameras.ini: now the new one
+            with open(new["pids"], encoding="utf-8") as f:
+                rec = json.load(f)
+            for e in rec.values():
+                if isinstance(e, dict) and e.get("config") and os.path.abspath(e["config"]) == old["config"]:
+                    e["config"] = new["config"]
+            with open(new["pids"] + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(rec, f, indent=2)
+            os.replace(new["pids"] + ".tmp", new["pids"])
+    try:
+        os.remove(os.path.splitext(old["pids"])[0] + ".lock")
+    except OSError:
+        pass
+    for a in left:
+        print(f"left where it is (that name is at the new place too): {shown(a)}")
+    print("done: start the cameras again by their ids; a running `sara serve` or `sara mcp` is restarted to read "
+          "the new place")
+    return 0
 
 
 def cmd_desktop(tokens):
@@ -3834,6 +3991,12 @@ def main(argv=None):
     if cmd == "api":                                 # the manual of the commands below: no cameras.ini needed
         from . import api
         return api.main(tokens)
+    if cmd == "paths":
+        return cmd_paths(tokens, config)
+    if cmd == "init":
+        return cmd_init(tokens, config)
+    if cmd == "migrate":
+        return cmd_migrate(tokens)
     if cmd in API_COMMANDS:
         return api_command(cmd, tokens, config)
     if cmd == "find":                                # works without cameras.ini: it can write the first one

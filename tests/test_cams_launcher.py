@@ -69,7 +69,7 @@ def home(tmp_path, monkeypatch):
     ini.write_text(INI)
     if os.name != "nt":
         os.chmod(ini, 0o600)
-    for name, value in (("HERE", tmp_path), ("INI", ini), ("PIDS", tmp_path / ".sara-pids.json"),
+    for name, value in (("HERE", tmp_path), ("DATA", tmp_path), ("INI", ini), ("PIDS", tmp_path / ".sara-pids.json"),
                         ("PIDS_LOCK", tmp_path / ".sara-pids.lock"), ("LOGDIR", tmp_path / "logs"),
                         ("LAYOUTS", tmp_path / "layouts")):
         monkeypatch.setattr(cams, name, str(value))

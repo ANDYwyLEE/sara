@@ -34,8 +34,8 @@ except ImportError:
 from . import logsync  # installs logging.verbose / logging.trace
 from .util import mask_url
 
-CURRENT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # the checkout
-CACHE_FILE = os.path.join(CURRENT_DIR, ".uri_cache.json")
+from . import places  # noqa: E402
+CACHE_FILE = places.current()["uri_cache"]       # what each shortcut resolved to (places.py: the cache folder)
 CACHE_EXPIRE_DAYS = 1
 
 # Shortcut schemes -> default port of what Sara talks to first: the device's management interface
@@ -148,6 +148,7 @@ def load_cache():
     return {}
 
 def save_all_cache(cache_data):
+    os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
     with open(CACHE_FILE, 'w', encoding='utf-8') as f:
         json.dump(cache_data, f, indent=4)
     try: os.chmod(CACHE_FILE, 0o600)

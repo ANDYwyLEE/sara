@@ -43,11 +43,11 @@ python -m sara.camera --opengl --accel cuda -b -i "rtsp://user:pass@192.168.1.10
 
 Press **H** in the window for the key map, **R** to record, **A** for audio, **S** for a snapshot. Add `-t rtmp://a.rtmp.youtube.com/live2/YOUR-KEY` and the camera goes live with its first frame; **T** switches the stream off and on.
 
-More than one camera: put them in `cameras.ini` (git-ignored, so passwords stay on your machine) and use the launcher.
+More than one camera: put them in `cameras.ini`, which lives in Sara's settings folder (`~/.config/sara`, on Windows `%APPDATA%\sara`), apart from the code, so passwords stay on your machine; then use the launcher.
 
 ```bash
 ./sara find                             # looks for the cameras on your network and writes cameras.ini for the ones you pick
-cp cameras.example.ini cameras.ini && chmod 600 cameras.ini   # or by hand: one [section] per camera (it holds passwords)
+./sara init                             # or by hand: a cameras.ini from the example to edit, one [section] per camera
 ./sara start                            # a window per enabled camera (Windows: sara start)
 ./sara record                           # the same without windows, recording from the first frame
 ./sara run frontdoor -r                 # one camera in this terminal; extra args go to the camera
@@ -109,7 +109,7 @@ For an app on another machine, `sara serve` listens on 127.0.0.1 unless `--bind`
 - **Encoders chosen for you.** With `--accel`, the matching hardware encoder (NVENC, Quick Sync, AMF, VideoToolbox), else libx264; probed once per process under a cross-process lock, and swapped for the next candidate if it fails at the real size.
 - **Real FFmpeg option pass-through.** `--ffmpeg "-rtsp_transport udp -i -b:v 4M -vf transpose=1 -r 10"` is routed by FFmpeg's own option tables: every option goes to the demuxer, decoder, encoder or muxer that defines it, `-i` splits input from output options as on an `ffmpeg` command line, and options that only the `ffmpeg` program has are reported with what to use instead.
 - **Camera discovery.** `onvif://`, `hik://`, `dahua://`, `xmeye://`, `reolink://` and `axis://` ask the device for its RTSP port and stream URL, `tapo://` and `unv://` know the maker's path, and `/CHANNEL/STREAM` picks a recorder channel (`hik://admin:pw@nvr/3/sub`); results are cached without the password.
-- **Your secrets stay yours.** `cameras.ini` is git-ignored and read by each camera process itself, so a password or stream key never appears on a command line (`ps`), in a log (masked) or in a file others can read: recordings, snapshots, logs, layouts and settings are created private. A pre-commit guard refuses to commit credentials.
+- **Your secrets stay yours.** `cameras.ini` lives in your settings folder, apart from the code, and is read by each camera process itself, so a password or stream key never appears on a command line (`ps`), in a log (masked) or in a file others can read: recordings, snapshots, logs, layouts and settings are created private. A pre-commit guard refuses to commit credentials.
 - **Few moving parts.** Plain Python; no ffmpeg binary, no GStreamer, no database, no daemon. The PyPI `av` wheel already bundles FFmpeg with NVENC/NVDEC, Quick Sync and AMF.
 
 ## Feature overview
@@ -124,7 +124,7 @@ For an app on another machine, `sara serve` listens on 127.0.0.1 unless `--bind`
 | Audio | PortAudio playback with device selection and resampling fallback |
 | Discovery | ONVIF (port probing, vendor-agnostic SOAP), Hikvision ISAPI, Dahua CGI, XMeye DVRIP, Reolink HTTP API, Axis VAPIX; Tapo and Uniview paths; recorder channels |
 | AI agents | an MCP server for your IP cameras (`sara mcp`, and `sara serve` at `/mcp`): which cameras run, events (motion, sound, a lost connection) and how many of each, snapshots the model looks at; the same commands with `--json` and over HTTP (and every camera in one picture on the command line), with clips, a picture stream for a detector and notes; at the computer itself the windows' places (`sara screens`, `sara place`); a manual written for agents (`sara api`) |
-| Operations | `sara` launcher (`start`, `record`, `run`, `stop`, `restart`, `status`, `layout`) with a git-ignored camera list and a control channel per camera, layouts (save / apply to running windows / export to Wayland window rules), auto-reconnect, bounded I/O timeouts, clean SIGINT/SIGTERM shutdown, masked passwords, private files, pre-commit secret guard |
+| Operations | `sara` launcher (`start`, `record`, `run`, `stop`, `restart`, `status`, `layout`) with a camera list in your settings folder and a control channel per camera, layouts (save / apply to running windows / export to Wayland window rules), auto-reconnect, bounded I/O timeouts, clean SIGINT/SIGTERM shutdown, masked passwords, private files, pre-commit secret guard |
 
 \* SRT and VAAPI need a [custom FFmpeg build](docs/custom-ffmpeg.md); everything else works with the PyPI wheel.
 

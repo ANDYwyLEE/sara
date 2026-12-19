@@ -23,7 +23,8 @@ import subprocess
 from collections import Counter
 
 SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HERE = os.path.dirname(SRC)      # the checkout: git, logs, recordings
+HERE = os.path.dirname(SRC)      # the checkout: the code and its git
+from . import places              # noqa: E402  (the user's files: cameras.ini, logs, recordings)
 from .util import (opengl_shortfall, opengl_needs, mask_url, find_secrets, vaapi_node, drm_gpus, pci_gpus, accel_obstacle, DRM_VENDORS,    # noqa: E402,F401
                   NVIDIA_ACCELS, ADAPTER_ACCELS, NVIDIA_VENDOR, dxgi_adapters, nvidia_driver_missing,
                   wheels_too_new_for_cpu, cpu_message, av_import_help, policy_block, POLICY_HELP, smart_app_control, v4l2_decoders, v4l2_obstacle, board_model,
@@ -764,7 +765,7 @@ def settings_lines():
         if qs is not None:
             n = len(qs.hashes())
             lines.append(("Settings", f"{qs.dir}: {n} window file(s)" if n else f"{qs.dir}: none written yet"))
-        lines.append(("Layouts", f"{len(cams.layout_names())} in {os.path.relpath(cams.LAYOUTS, HERE)}/"))
+        lines.append(("Layouts", f"{len(cams.layout_names())} in {cams.shown(cams.LAYOUTS)}"))
     except Exception as e:
         lines.append(("Settings", f"n/a ({e})"))
     return lines
@@ -782,21 +783,25 @@ def _tree_size(path):
 
 
 def storage_line():
-    videos = os.path.join(HERE, "videos")
-    target = videos if os.path.isdir(videos) else HERE
+    from . import cams
+    videos = places.videos()            # cameras without --recording-dir or --output-dir record there
+    target = videos
+    while not os.path.isdir(target) and os.path.dirname(target) != target:
+        target = os.path.dirname(target)
     try:
         u = shutil.disk_usage(target)
     except OSError as e:
         return f"n/a ({e})", None
-    used = f"videos/ {_gb(_tree_size(videos))}, " if os.path.isdir(videos) else ""
-    return f"{used}{_gb(u.free)} free of {_gb(u.total)} on the volume of {os.path.relpath(target, HERE) or '.'}", u.free
+    used = f"{cams.shown(videos)} {_gb(_tree_size(videos))}, " if os.path.isdir(videos) else ""
+    return f"{used}{_gb(u.free)} free of {_gb(u.total)} on the volume of {cams.shown(target)}", u.free
 
 
 def log_lines(limit=5):
-    logdir = os.path.join(HERE, "logs")
+    from . import cams
+    logdir = cams.LOGDIR
     files = sorted(glob.glob(os.path.join(logdir, "*.log")), key=os.path.getmtime, reverse=True)
     if not files:
-        return [("Logs", "logs/: none")]
+        return [("Logs", f"{cams.shown(logdir)}: none")]
     found = []
     for f in files[:3]:
         try:
@@ -807,7 +812,7 @@ def log_lines(limit=5):
         for line in tail:
             if re.search(r" - (WARN|ERROR|CRIT)", line):
                 found.append((os.path.basename(f), line.rstrip()))
-    lines = [("Logs", f"logs/: {len(files)} files, newest {os.path.basename(files[0])}; last warnings:")]
+    lines = [("Logs", f"{cams.shown(logdir)}: {len(files)} files, newest {os.path.basename(files[0])}; last warnings:")]
     for name, line in found[-limit:]:
         lines.append(("", f"{name}: {line[:160]}"))
     if not found:
@@ -1097,6 +1102,10 @@ def report(config=None, gl=True, python=None):
     from . import cams
     config_path = config or cams.INI
     verdicts = checks(gl_text, " ".join(t for _, t in ff), " ".join(t for _, t in gpu), cfg, free, config_path, python)
+    if places.kept_in_checkout(HERE):
+        verdicts.append(("ℹ", "cameras.ini, the logs and the recordings are in Sara's folder, as Sara kept them before "
+                              "2026-12-19: `sara migrate` moves them to the places of this system (stop the cameras "
+                              "first; `sara migrate --dry-run` shows where each goes)"))
 
     width = 11
     lines = [f"Sara doctor, {datetime.datetime.now():%Y-%m-%d %H:%M} (paste this into a bug report; passwords and stream keys are masked)", ""]

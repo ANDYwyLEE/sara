@@ -80,7 +80,7 @@ python3 -m venv venv && . venv/bin/activate         # 24.04: Python 3.12, 26.04:
 pip install -U pip && pip install -e .
 
 python -m sara.camera --help
-cp cameras.example.ini cameras.ini && chmod 600 cameras.ini   # then edit it (see the user guide), or let ./sara find write it
+./sara init                                 # a cameras.ini to edit (see the user guide), or let ./sara find write it
 ./sara start                                # a window per enabled camera; ./sara -h lists the commands
 ```
 
@@ -197,7 +197,7 @@ venv\Scripts\activate
 python -m pip install -U pip
 pip install -e .
 python -m sara.camera --help
-copy cameras.example.ini cameras.ini
+sara init
 sara start
 ```
 
@@ -252,7 +252,7 @@ python3.12 -m venv venv && . venv/bin/activate
 pip install -U pip
 CFLAGS="-I/opt/local/include" LDFLAGS="-L/opt/local/lib" pip install -e .   # PyAudio builds against MacPorts' PortAudio
 python -m sara.camera --opengl --accel videotoolbox -i rtsp://...
-./sara find                    # writes cameras.ini with the macOS preset; or cp cameras.example.ini cameras.ini and take that preset under [defaults]
+./sara find                    # writes cameras.ini with the macOS preset; or ./sara init and take that preset under [defaults]
 ./sara start                   # ./sara -h lists the commands
 ```
 
@@ -280,6 +280,8 @@ On macOS 15 and later macOS asks once whether Python may find devices on the loc
 cd sara && git pull
 . venv/bin/activate && pip install -e .
 ```
+
+**From a Sara before 2026-12-19**, which kept `cameras.ini`, the logs, layouts, events and recordings in its own folder: after the two lines above it still runs from there, and `sara doctor` says so. To move them to the places of your system (the user guide's [Where Sara keeps your files](user-guide.md#where-sara-keeps-your-files)), stop the cameras, then run `sara migrate` once (`sara migrate --dry-run` first shows where each goes). On one disk it is a rename, however large the recordings; onto another disk they are copied, then removed. A folder option in `cameras.ini` that names a folder inside Sara's folder by a relative path (`--recording-dir rec`) is to be written as a full path first: `sara migrate` lists them and moves nothing until then.
 
 **From Nova, the name before 2.0**: the same two lines, in the folder you have (it may keep its name `nova`; the command in it is `./sara` afterwards). Your settings and the windows' places come along by themselves, and variables named `NOVA_…` are still read; the [changelog](../CHANGELOG.md) entry of 2026-12-13 lists the few things to rename by hand.
 

@@ -1,4 +1,4 @@
-"""Shared fixtures. Tests run against the checkout directly (no package install)."""
+"""Shared fixtures. Tests run against the package (`pip install -e .`), never with the user's own files."""
 import atexit
 import os
 import shutil
@@ -24,8 +24,14 @@ os.environ["XDG_CONFIG_HOME"] = SETTINGS_DIR
 # (clips) %LOCALAPPDATA%\\sara, which are the user's own; a test that sets XDG_* for a folder of its own sets these too.
 os.environ["APPDATA"] = SETTINGS_DIR
 CACHE_DIR = os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="sara-test-cache-")
-# A run leaves neither behind (a morning of runs left 298 such folders in /tmp; on Windows nothing ever clears them).
-for _made in (SETTINGS_DIR, CACHE_DIR):
+# The user's other places (places.py): data, state, cache, and the recordings' and snapshots' folders, which a
+# camera without --recording-dir writes into (~/Videos/Sara), are temp folders too, on every system.
+PLACES_DIR = tempfile.mkdtemp(prefix="sara-test-places-")
+for _var, _sub in (("XDG_DATA_HOME", "share"), ("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache"),
+                   ("XDG_VIDEOS_DIR", "Videos"), ("XDG_PICTURES_DIR", "Pictures")):
+    os.environ[_var] = os.path.join(PLACES_DIR, _sub)
+# A run leaves none behind (a morning of runs left 298 such folders in /tmp; on Windows nothing ever clears them).
+for _made in (SETTINGS_DIR, CACHE_DIR, PLACES_DIR):
     atexit.register(shutil.rmtree, _made, ignore_errors=True)
 try:
     from PySide6.QtCore import QSettings

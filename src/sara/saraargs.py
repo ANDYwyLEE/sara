@@ -33,7 +33,7 @@ def build_parser():
         "-n", "--name", "--camera-name",
         dest="camera_name",
         type=str,
-        help="Camera name: the window title becomes 'Sara - NAME', recordings go to videos/NAME/ and snapshots are named NAME_<time>.png."
+        help="Camera name: the window title becomes 'Sara - NAME', recordings go to the folder NAME in the recordings folder and snapshots are named NAME_<time>.png."
     )
     parser.add_argument(
         "--opengl",

@@ -570,11 +570,11 @@ def test_events_s_line_for_each_kind_of_record():
 
 
 def test_a_camera_s_event_folder_comes_from_what_it_runs_with(tmp_path, monkeypatch):
-    monkeypatch.setattr(cams, "HERE", str(tmp_path))
+    monkeypatch.setattr(cams, "DATA", str(tmp_path))       # where cameras run
     cam = lambda opts, name="Front door": cams.Camera("gate", {"url": "rtsp://x/1", "name": name, "opts": opts})  # noqa: E731
     assert cams.events_folder(cam(""), {}) is None                                  # no --events, no files
     assert cams.events_folder(cam("--events"), {}) == os.path.join(str(tmp_path), ".", "events", "Front_door")
-    here = lambda *p: os.path.join(str(tmp_path), *p)      # noqa: E731  (Windows: /data is on the drive of HERE)
+    here = lambda *p: os.path.join(str(tmp_path), *p)      # noqa: E731  (Windows: /data is on the drive of DATA)
     assert cams.events_folder(cam("--events --output-dir /data/cams"), {}) == here("/data/cams", "events", "Front_door")
     assert cams.events_folder(cam("--events-dir=/data/ev"), {}) == here("/data/ev", "Front_door")
     assert cams.events_folder(cam(""), {"opts": "--events-dir /data/ev"}) == here("/data/ev", "Front_door")  # [defaults]
@@ -588,7 +588,7 @@ def events_setup(tmp_path, monkeypatch):
     """Two cameras: gate wrote event files and is not running, yard runs without --events."""
     from sara import activity
     from test_activity import fresh, still_scene, moving
-    monkeypatch.setattr(cams, "HERE", str(tmp_path))
+    monkeypatch.setattr(cams, "DATA", str(tmp_path))
     folder = tmp_path / "events" / "gate"
     gate = fresh(str(folder))
     t = moving(gate, still_scene(gate, 60), 2.0)

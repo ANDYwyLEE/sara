@@ -239,6 +239,13 @@ def unsafe(folder, what="folder"):
         return f"its {what} is the home folder or a folder above it"
     if _inside(_real(HERE), real):
         return f"its {what} is Sara's own folder or a folder above it"
+    from . import places
+    at = places.standard()
+    for root, name in ((places.config(), "Sara's settings folder"), (places.data(), "Sara's data folder"),
+                       (os.path.dirname(at["logs"]), "Sara's state folder"),
+                       (at["recordings"], "the folder of Sara's recordings"), (at["snapshots"], "the folder of Sara's snapshots")):
+        if _inside(_real(root), real):
+            return f"its {what} is {name} or a folder above it"
     return None
 
 

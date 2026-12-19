@@ -873,6 +873,7 @@ def add_camera(path, cid, name, url, example=None):
         with open(path, "ab") as f:
             f.write(gap + entry.encode("utf-8"))
         return False
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)      # the settings folder of a first install
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         f.write(starting_text(example) + "\n" + entry)
