@@ -31,6 +31,7 @@ def test_each_place_is_the_system_s_and_none_is_in_the_checkout(home):
     assert at["recordings"] == str(tmp / "Videos" / "Sara") and at["snapshots"] == str(tmp / "Pictures" / "Sara")
     assert at["events"] == os.path.join(places.data(), "events")
     assert at["pids"].endswith("pids.json") and at["logs"].endswith("logs")
+    assert places.cache() not in (places.data(), places.state(), places.config())      # free to throw away
     for what, path in at.items():
         assert os.path.commonpath([str(tmp), path]) == str(tmp), what
         assert os.path.commonpath([str(code), path]) != str(code), what

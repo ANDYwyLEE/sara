@@ -58,10 +58,10 @@ def state():
 
 
 def cache():
-    """For what can be made again: on disk, not in memory (a clip is hundreds of MB)."""
+    """For what can be made again: on disk, not in memory (a clip is hundreds of MB). On Windows a folder of its own
+    in the data folder, so that what may be thrown away is never mixed with the logs and the pid record."""
     if WINDOWS:
-        import tempfile
-        return os.path.join(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(), "sara")
+        return os.path.join(data(), "cache")
     if MAC and not os.environ.get("XDG_CACHE_HOME"):
         return _home("Library", "Caches", "sara")
     return os.path.join(_xdg("XDG_CACHE_HOME", ".cache"), "sara")
