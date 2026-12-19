@@ -325,7 +325,9 @@ def test_a_reader_that_stops_reading_is_dropped_and_the_camera_does_not_wait(cam
         took.append(time.perf_counter() - t0)
     reader = s.reader()
     assert reader.ended[0] == "fell_behind" and len(reader.q) == 0
-    assert max(took) < 0.01 and sorted(took)[len(took) // 2] < 0.0005
+    # (the slowest one: far under a blocked write, which lasts until the reader is dropped; a shared runner's
+    # scheduler took 11 ms from one of the 390 once)
+    assert max(took) < 0.1 and sorted(took)[len(took) // 2] < 0.0005
     assert r.held()["seconds"] <= 1.5                   # (memory keeps its own second, not the reader's)
     data, end = s.all()
     assert end["ended"] == "fell_behind" and "did not keep up" in end["message"]
