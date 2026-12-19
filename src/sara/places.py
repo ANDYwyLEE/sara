@@ -12,15 +12,11 @@
 
 XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME, XDG_CACHE_HOME, XDG_VIDEOS_DIR and XDG_PICTURES_DIR name other
 folders on Linux and macOS; on Linux the videos and pictures folders are the desktop's own (user-dirs.dirs, which
-names them in the user's language), on Windows the system's (where OneDrive may have moved them).
-
-A checkout that holds a cameras.ini of its own (Sara before 2026-12-19 kept everything in its folder) keeps all of
-it there, as before, until `sara migrate` moves it: then the checkout is the place of every row above."""
+names them in the user's language), on Windows the system's (where OneDrive may have moved them)."""
 import os
 import re
 import sys
 
-CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # the checkout: src/sara/ is the code
 WINDOWS = os.name == "nt"
 MAC = sys.platform == "darwin"
 INI_NAME = "cameras.ini"
@@ -151,39 +147,14 @@ def standard():
             "uri_cache": os.path.join(cache(), "uri_cache.json"), "cache": cache()}
 
 
-def in_checkout(code=CODE):
-    """{what: path} of the same things in a checkout that keeps them (Sara before 2026-12-19)."""
-    return {"config": os.path.join(code, INI_NAME), "layouts": os.path.join(code, "layouts"),
-            "data": code, "events": os.path.join(code, "events"),
-            "logs": os.path.join(code, "logs"), "pids": os.path.join(code, ".sara-pids.json"),
-            "recordings": os.path.join(code, "videos"), "snapshots": os.path.join(code, "snapshots"),
-            "uri_cache": os.path.join(code, ".uri_cache.json"), "cache": cache()}
-
-
-def kept_in_checkout(code=CODE):
-    """Does the checkout keep Sara's files: a cameras.ini there, and none in the settings folder.
-    SARA_CHECKOUT_FILES=0 says no whatever lies there (the test suite: it never touches a checkout's own files)."""
-    if os.environ.get("SARA_CHECKOUT_FILES") == "0":
-        return False
-    return (os.path.isfile(os.path.join(code, INI_NAME))
-            and not os.path.isfile(os.path.join(config(), INI_NAME)))
-
-
-def current(code=CODE):
-    """{what: path} as this installation has them now, with "checkout": True where the checkout keeps them."""
-    if kept_in_checkout(code):
-        return {**in_checkout(code), "checkout": True}
-    return {**standard(), "checkout": False}
-
-
-def videos(code=CODE):
+def videos():
     """The recordings' folder of a camera without --recording-dir or --output-dir (in it, one per camera)."""
-    return current(code)["recordings"]
+    return standard()["recordings"]
 
 
-def pictures(code=CODE):
+def pictures():
     """The snapshots' folder of a camera without --snapshot-dir or --output-dir."""
-    return current(code)["snapshots"]
+    return standard()["snapshots"]
 
 
 def tilde(path):

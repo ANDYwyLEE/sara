@@ -35,7 +35,7 @@ from . import logsync  # installs logging.verbose / logging.trace
 from .util import mask_url
 
 from . import places  # noqa: E402
-CACHE_FILE = places.current()["uri_cache"]       # what each shortcut resolved to (places.py: the cache folder)
+CACHE_FILE = places.standard()["uri_cache"]       # what each shortcut resolved to (places.py: the cache folder)
 CACHE_EXPIRE_DAYS = 1
 
 # Shortcut schemes -> default port of what Sara talks to first: the device's management interface

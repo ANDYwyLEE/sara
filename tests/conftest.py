@@ -15,8 +15,6 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 # A test that records or streams does not hold the machine it runs on awake (awake.py); the tests of that
 # module take the variable out again.
 os.environ["SARA_KEEP_AWAKE"] = "0"
-# A checkout with its own cameras.ini (Sara before 2026-12-19) keeps its files in its folder: never the suite's.
-os.environ["SARA_CHECKOUT_FILES"] = "0"
 
 # Window settings (geometry/zoom per camera) must never reach the user's real Sara.conf: on Linux
 # QSettings follows XDG_CONFIG_HOME, elsewhere the ini format below is pointed at a temp dir.

@@ -801,7 +801,7 @@ def cloud_verdicts():
     """Windows whose Videos or Pictures folder is in OneDrive: where Sara's files go instead, in one line each."""
     out = []
     for name, path in places.cloud_folders().items():
-        mine = places.videos(HERE) if name == "VIDEOS" else places.pictures(HERE)
+        mine = places.videos() if name == "VIDEOS" else places.pictures()
         what, option = ("recordings", "--recording-dir") if name == "VIDEOS" else ("snapshots", "--snapshot-dir")
         out.append(("ℹ", f"Windows keeps {'Videos' if name == 'VIDEOS' else 'Pictures'} in OneDrive "
                          f"({places.tilde(path)}), which uploads what is put there: Sara's {what} go to "
@@ -1114,11 +1114,6 @@ def report(config=None, gl=True, python=None):
     from . import cams
     config_path = config or cams.INI
     verdicts = checks(gl_text, " ".join(t for _, t in ff), " ".join(t for _, t in gpu), cfg, free, config_path, python)
-    if places.kept_in_checkout(HERE):
-        verdicts.append(("ℹ", "cameras.ini, the logs and the recordings are in Sara's folder, as Sara kept them before "
-                              "2026-12-19: `sara migrate` moves them to the places of this system (stop the cameras "
-                              "first; `sara migrate --dry-run` shows where each goes)"))
-
     verdicts.extend(cloud_verdicts())
 
     width = 11

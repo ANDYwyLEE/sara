@@ -27,8 +27,8 @@ PKG = os.path.dirname(os.path.abspath(__file__))         # the code: src/sara in
 SRC = os.path.dirname(PKG)                               # on a camera's PYTHONPATH: `-m sara.camera` finds it
 HERE = os.path.dirname(SRC)                              # the checkout: the code, its venv, ./sara
 from . import places                                     # noqa: E402  (where the user's files are: places.py)
-_AT = places.current()
-INI = _AT["config"]                                      # ~/.config/sara/cameras.ini, or the checkout's own
+_AT = places.standard()
+INI = _AT["config"]                                      # ~/.config/sara/cameras.ini (sara paths)
 EXAMPLE = os.path.join(HERE, "cameras.example.ini")
 DATA = _AT["data"]                                       # where cameras run: events/, relative paths in their options
 PIDS = _AT["pids"]
@@ -94,8 +94,6 @@ sara - start and stop the Sara cameras listed in cameras.ini (template: cameras.
   sara doctor                              versions, drivers, FFmpeg build, masked config: paste it into a bug report
   sara paths [--json]                      where cameras.ini, the logs, events, recordings and snapshots are
   sara init                                a first cameras.ini from cameras.example.ini, where Sara reads it
-  sara migrate [--dry-run]                 Sara before 2026-12-19 kept them in its own folder: move them to the
-                                           places of this system (stop the cameras first)
   sara layout save NAME                    remember which cameras are open and where (in layouts/)
   sara layout list                         saved layouts
   sara start --layout NAME                 open exactly those cameras where they were saved
@@ -162,6 +160,10 @@ def keys_of(cp, sec, known, quiet=False):
 def load(path, quiet=False):
     """(defaults, env, cameras) from cameras.ini; quiet: no warnings (camera.py reads it again)."""
     if not os.path.exists(path):
+        old = os.path.join(HERE, "cameras.ini")
+        if os.path.abspath(path) == os.path.abspath(INI) and os.path.isfile(old):
+            sys.exit(f"{shown(path)} not found. The cameras.ini in Sara's folder ({places.tilde(old)}) is from a Sara before "
+                     f"2026-12-19, which kept it there: move it to {shown(path)}.")
         init = "sara init" if os.path.abspath(path) == os.path.abspath(INI) else f"sara -c {path} init"
         sys.exit(f"{shown(path)} not found.\n"
                  f"  {init}   writes it from {os.path.basename(EXAMPLE)}: then put your cameras in it.\n"
@@ -1591,7 +1593,7 @@ def recordings_folder(cam, defaults, st=None):
     if st and st.get("recordings"):
         return st["recordings"] if os.path.isdir(st["recordings"]) else None
     tokens = camera_args(cam, defaults)
-    base = option_value(tokens, "--recording-dir") or option_value(tokens, "--output-dir") or places.videos(HERE)
+    base = option_value(tokens, "--recording-dir") or option_value(tokens, "--output-dir") or places.videos()
     folder = os.path.join(DATA, base, folder_name(cam.name))       # (DATA: where cameras run)
     return folder if os.path.isdir(folder) else None
 
@@ -2946,7 +2948,7 @@ def keep_folders(cam, defaults, st=None):
     rec = (st or {}).get("recordings")
     if not rec:
         tokens = camera_args(cam, defaults)
-        base = option_value(tokens, "--recording-dir") or option_value(tokens, "--output-dir") or places.videos(HERE)
+        base = option_value(tokens, "--recording-dir") or option_value(tokens, "--output-dir") or places.videos()
         rec = os.path.join(DATA, base, folder_name(cam.name))         # (DATA: where cameras run)
     ev = events_folder(cam, defaults, st)
     return {"recording folder": os.path.abspath(rec), "events folder": os.path.abspath(ev) if ev else None}
@@ -3663,23 +3665,15 @@ def old_desktop_files(files):
     return old
 
 
-# ------------------------------------------------------------------ sara paths, sara init, sara migrate
-
-FOLDER_OPTIONS = ("--output-dir", "--recording-dir", "--snapshot-dir", "--events-dir")
-# What `sara migrate` moves, in this order. cameras.ini goes last: it is what says that the checkout keeps the
-# files (places.kept_in_checkout), so a move that stops before the end can be run again and goes on.
-MOVED = (("layouts", "layouts"), ("logs", "logs"), ("pids", "pid record"), ("events", "events"),
-         ("uri_cache", "address cache"), ("recordings", "recordings"), ("snapshots", "snapshots"),
-         ("config", "cameras.ini"))
-
+# ------------------------------------------------------------------ sara paths, sara init
 
 def paths_now(config=None):
     """{what: path} of this installation (places.py), as `sara paths --json` gives it."""
     from . import util
     return {"config": os.path.abspath(config or INI), "layouts": LAYOUTS, "logs": LOGDIR,
-            "events": os.path.join(DATA, "events"), "recordings": places.videos(HERE), "snapshots": places.pictures(HERE),
+            "events": os.path.join(DATA, "events"), "recordings": places.videos(), "snapshots": places.pictures(),
             "pids": PIDS, "data": DATA, "cache": places.cache(), "settings": util.config_dir(say=False),
-            "code": HERE, "checkout": places.kept_in_checkout(HERE)}
+            "code": HERE}
 
 
 def cmd_paths(tokens, config):
@@ -3701,9 +3695,6 @@ def cmd_paths(tokens, config):
     w = max(len(show(p)) for _, p, _ in rows)
     for name, path, note in rows:
         print((f"{name:<12} {show(path):<{w}}   ({note})" if note else f"{name:<12} {show(path)}"))
-    if at["checkout"]:
-        print(f"\nSara's files are in its folder, as Sara kept them before 2026-12-19: `sara migrate` moves them to "
-              f"the places of this system (stop the cameras first).")
     return 0
 
 
@@ -3725,166 +3716,6 @@ def cmd_init(tokens, config):
         f.write(text)
     print(f"wrote {shown(config)} from {os.path.basename(EXAMPLE)}: put your cameras in it"
           + ("" if WINDOWS else " (only you can read it: it holds their passwords)"))
-    return 0
-
-
-def _other_disk(e):
-    return e.errno == errno.EXDEV or getattr(e, "winerror", None) == 17
-
-
-def _move(a, b, left):
-    """a to b, so that a move that stopped halfway can be run again. A rename where both are on one disk; else
-    file by file, each copied under another name and renamed when it is whole (no half file has the final name).
-    A folder already at b takes what it lacks; the same name at both places stays where it is (-> left). A link
-    is made anew at b, pointing where it pointed (a relative one would point elsewhere from there)."""
-    os.makedirs(os.path.dirname(b), exist_ok=True)
-    if os.path.islink(a):
-        if os.path.lexists(b):
-            left.append(a)
-            return
-        try:
-            os.symlink(os.path.realpath(a), b)
-        except OSError:                 # Windows without the right to make links
-            left.append(a)
-            return
-        os.unlink(a)
-    elif os.path.isdir(a):
-        if not os.path.lexists(b):
-            try:
-                os.rename(a, b)         # one disk: at once
-                return
-            except OSError as e:
-                if not _other_disk(e):
-                    raise
-            os.mkdir(b)
-            with contextlib.suppress(OSError):
-                shutil.copystat(a, b)
-        elif not os.path.isdir(b):
-            left.append(a)
-            return
-        for name in sorted(os.listdir(a)):
-            _move(os.path.join(a, name), os.path.join(b, name), left)
-        with contextlib.suppress(OSError):
-            os.rmdir(a)
-    elif os.path.lexists(b):
-        left.append(a)                  # the same name at both places: the old one stays where it is
-    else:
-        try:
-            os.rename(a, b)
-        except OSError as e:
-            if not _other_disk(e):
-                raise
-            shutil.copy2(a, b + ".moving")
-            os.replace(b + ".moving", b)
-            os.unlink(a)
-
-
-def _device(path):
-    while not os.path.exists(path):
-        path = os.path.dirname(path)
-    return os.stat(path).st_dev
-
-
-def _size(path):
-    """Bytes of a file or of everything in a folder (links are not followed)."""
-    if os.path.islink(path) or not os.path.isdir(path):
-        with contextlib.suppress(OSError):
-            return os.lstat(path).st_size
-        return 0
-    total = 0
-    for root, _, files in os.walk(path):
-        for name in files:
-            with contextlib.suppress(OSError):
-                total += os.lstat(os.path.join(root, name)).st_size
-    return total
-
-
-def free_bytes(path):
-    while not os.path.exists(path):
-        path = os.path.dirname(path)
-    return shutil.disk_usage(path).free
-
-
-def cmd_migrate(tokens):
-    """`sara migrate [--dry-run]`: what a checkout keeps (Sara before 2026-12-19) to the places of this system."""
-    dry = "--dry-run" in tokens
-    if [t for t in tokens if t != "--dry-run"]:
-        sys.exit("migrate takes only --dry-run")
-    old, new = places.in_checkout(HERE), places.standard()
-    if not places.kept_in_checkout(HERE):
-        if os.path.isfile(old["config"]):
-            sys.exit(f"{shown(new['config'])} is there, and so is {shown(old['config'])}, which Sara does not read: "
-                     f"keep one of them (Sara reads the first)")
-        print(f"nothing to move: Sara keeps its files in the places of this system (`sara paths` lists them)")
-        return 0
-    with pids_locked():
-        running = sorted(cid for cid, e in read_pids().items() if alive(e["pid"]))
-        if running and not dry:
-            sys.exit(f"stop the cameras first (their logs, pid record and folders move): sara stop {' '.join(running)}")
-        if running:
-            print(f"before the move, stop the cameras (their logs, pid record and folders move): sara stop {' '.join(running)}")
-        defaults, env, cams = load(old["config"], quiet=True)
-        loose, named = [], set()
-        for cam in cams:
-            tokens_ = camera_args(cam, defaults)
-            for opt in FOLDER_OPTIONS:
-                v = option_value(tokens_, opt)
-                if v and not os.path.isabs(os.path.expanduser(v)):
-                    loose.append(f"  [{cam.id}] {opt} {v}   ->   {opt} {os.path.join(HERE, v)}")
-                elif v:
-                    named.add(os.path.abspath(os.path.expanduser(v)))
-        if loose:
-            sys.exit("these options name folders inside Sara's folder, which cameras no longer run in after the move;"
-                     " write them as full paths in cameras.ini first:\n" + "\n".join(sorted(set(loose))))
-        left = []
-        todo = []
-        for key, name in MOVED:
-            a = old[key]
-            if not os.path.lexists(a):
-                continue
-            if any(os.path.commonpath([a, n]) == a for n in named if os.path.splitdrive(n)[0] == os.path.splitdrive(a)[0]):
-                print(f"{name} stays: cameras.ini names {shown(a)} (or a folder in it) by its full path")
-                continue
-            todo.append((a, new[key], name))
-        slow = {a for a, b, _ in todo if not os.path.islink(a) and _device(a) != _device(os.path.dirname(b))}
-        need = {}                               # what is copied to another disk must fit there, before anything moves
-        for a, b, _ in todo:
-            if a in slow:
-                d = _device(os.path.dirname(b))
-                need[d] = (need.get(d, (0, b))[0] + _size(a), need.get(d, (0, b))[1])
-        for size, b in need.values():
-            free = free_bytes(os.path.dirname(b))
-            if size + (64 << 20) > free:
-                sys.exit(f"not enough room on the disk of {places.tilde(os.path.dirname(b))}: {size / 1e9:.1f} GB "
-                         f"to copy there, {free / 1e9:.1f} GB free. Nothing was moved. Make room, or name the "
-                         f"folders that stay on their disk in cameras.ini as full paths (--recording-dir, "
-                         f"--snapshot-dir, --events-dir) and run this again")
-        for a, b, name in todo:
-            print(f"{'would move' if dry else 'moving'} {name}: {shown(a)} -> {places.tilde(b)}"
-                  + ("   (another disk: copied, then removed)" if a in slow else ""), flush=True)
-            if not dry:
-                _move(a, b, left)
-        if dry:
-            return 0
-        if os.path.exists(new["pids"]):         # its cameras were launched with the old cameras.ini: now the new one
-            with open(new["pids"], encoding="utf-8") as f:
-                rec = json.load(f)
-            for e in rec.values():
-                if isinstance(e, dict) and e.get("config") and os.path.abspath(e["config"]) == old["config"]:
-                    e["config"] = new["config"]
-            with open(new["pids"] + ".tmp", "w", encoding="utf-8") as f:
-                json.dump(rec, f, indent=2)
-            os.replace(new["pids"] + ".tmp", new["pids"])
-    try:
-        os.remove(os.path.splitext(old["pids"])[0] + ".lock")
-    except OSError:
-        pass
-    for a in left:
-        print(f"left where it is (that name is at the new place too): {shown(a)}   <- Sara no longer looks there: "
-              f"move it by hand, or name the folder with its option in cameras.ini")
-    print("done: start the cameras again by their ids; whatever follows Sara and was running (`sara serve`, `sara mcp`, "
-          "`sara events --follow`, a program on Sara such as Diane) is restarted to read "
-          "the new place")
     return 0
 
 
@@ -4081,8 +3912,6 @@ def main(argv=None):
         return cmd_paths(tokens, config)
     if cmd == "init":
         return cmd_init(tokens, config)
-    if cmd == "migrate":
-        return cmd_migrate(tokens)
     if cmd in API_COMMANDS:
         return api_command(cmd, tokens, config)
     if cmd == "find":                                # works without cameras.ini: it can write the first one
