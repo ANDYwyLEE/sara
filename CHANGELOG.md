@@ -8,6 +8,8 @@ Sara keeps what is yours apart from its code, where each system keeps such thing
 - Sara no longer reads or writes these files in its own folder. An installation from before today: stop the cameras and move `cameras.ini` by hand to where `sara paths` says, and whatever else you want to keep (`layouts/`, `videos/`, `events/`) to the places it names; a `cameras.ini` still in Sara's folder is named by the message that the one in the settings folder is missing. A folder option with a relative path (`--recording-dir rec`) is now under the data folder, where the cameras run: write it as a full path to keep the folder it named.
 - On Windows, a Videos or Pictures folder that OneDrive uploads (its backup of folders) is not used: recordings and snapshots go to `Videos\Sara` and `Pictures\Sara` in the user's folder on the PC, and `sara doctor` says so.
 - `sara keep` refuses Sara's own new folders as a camera's folder, as it refused the home folder and Sara's checkout.
+- Windows: Sara's folders are made without an access list of their own. With Python 3.13 or newer, a folder Sara made from a raised process (an administrator's ssh login, "Run as administrator") refused the same user's ordinary processes: a camera started from the desktop afterwards wrote no event files. Folders made so before are mended with `icacls FOLDER /reset /T` (`sara paths` names them).
+- A camera whose event files cannot be written no longer says it writes them: `sara status` shows `(NOT on disk: FILE: reason)` in place of `(on disk)`, `events_on_disk` in `sara cameras` is false when no file is there, and `sara events --follow` refuses instead of waiting for files that never come.
 
 ## 2026-12-18 — Sara is a Python package: `pip install -e .`, the code in `src/sara/`
 

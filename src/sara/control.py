@@ -31,6 +31,8 @@ import logging
 import socket
 import threading
 
+from .util import own_dirs
+
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
@@ -88,7 +90,7 @@ class ControlServer(QObject):
             return False
         if os.path.isabs(self.address):
             try:
-                os.makedirs(os.path.dirname(self.address), mode=0o700, exist_ok=True)
+                own_dirs(os.path.dirname(self.address))
             except OSError as e:                         # the camera runs; `sara stop` falls back to a signal
                 logging.warning(f"[Control] no control channel: cannot make {os.path.dirname(self.address)} ({e})")
                 return False

@@ -88,6 +88,36 @@ def test_samples_are_written_one_line_a_minute_and_read_back_as_memory_has_them(
         assert os.stat(folder).st_mode & 0o777 == 0o700 and os.stat(folder / files[0]).st_mode & 0o777 == 0o600
 
 
+def test_after_a_failed_write_the_camera_no_longer_says_it_writes(tmp_path, monkeypatch, caplog):
+    """Seen on Windows: a folder the same user's raised process had made (util.own_dirs says how) took no file,
+    and `sara status` went on saying "(on disk)"; with `-l CRITICAL` the one warning was not in the log either."""
+    folder = tmp_path / "events" / "gate"
+    a = fresh(str(folder))
+    assert a.summary()["dir"] == str(folder) and a.summary()["refused"] is None
+
+    def refused(path, data):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(activity, "append_line", refused)
+    with caplog.at_level("WARNING"):
+        still_scene(a, 61)
+        a.video(150, False, T0 + 130)                      # two minutes are done: two writes would have failed
+    assert caplog.text.count("events are no longer written") == 1, "said once"
+    assert a.summary()["dir"] is None and os.listdir(folder) == []
+    assert a.summary()["refused"].endswith("samples.jsonl: Permission denied")
+    assert a.summary()["motion"] == 0 and a.samples(T0, T0 + 59), "memory goes on as before"
+
+
+def test_the_user_s_own_folders_take_no_mode_on_windows(tmp_path, monkeypatch):
+    from sara import util
+    made = []
+    monkeypatch.setattr(os, "makedirs", lambda path, **kw: made.append((path, kw)))
+    monkeypatch.setattr(util, "WINDOWS", True)
+    util.own_dirs("a")
+    monkeypatch.setattr(util, "WINDOWS", False)
+    util.own_dirs("b")
+    assert made == [("a", {"exist_ok": True}), ("b", {"mode": 0o700, "exist_ok": True})]
+
+
 def test_a_minute_without_anything_is_not_written(tmp_path):
     a = fresh(str(tmp_path))
     a.video(150, False, T0 + 1)

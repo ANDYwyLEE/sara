@@ -626,6 +626,31 @@ def test_events_come_from_the_files_and_from_a_running_camera_s_memory(tmp_path,
     assert ev("nobody") == 2 and "unknown_camera" in capsys.readouterr().out
 
 
+def test_a_camera_whose_event_folder_refused_is_not_followed(tmp_path, monkeypatch, capsys):
+    """Seen on Windows (util.own_dirs): the folder was there and took no file; the camera named it all the same,
+    and a client that followed its events waited for ever."""
+    from sara import activity
+    from test_activity import T0, fresh, still_scene
+    monkeypatch.setattr(cams, "DATA", str(tmp_path))
+    yard = fresh(str(tmp_path / "events" / "yard"))        # started with --events on its line: the folder is made
+
+    def refused(path, data):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(activity, "append_line", refused)
+    still_scene(yard, 61)
+    yard.video(150, False, T0 + 70)                         # the first minute is done: its write fails
+    monkeypatch.setattr(cams, "read_pids", lambda: {"yard": {"pid": 12, "control": "sock-y"}})
+    monkeypatch.setattr(cams, "alive", lambda pid: pid == 12)
+    monkeypatch.setattr(cams, "control", lambda address, request, timeout=3.0: (
+        {"ok": True, "activity": yard.summary()} if request["cmd"] == "status" else activity.answer(yard, request)))
+    listed = [cams.Camera("yard", {"url": "rtsp://x/1"})]
+    assert sara(monkeypatch, listed)("events", "yard", "--follow", "--json") == 1
+    r = json.loads(capsys.readouterr().out)
+    assert r["error"] == "not_recorded" and "yard writes no event files" in r["message"]
+    assert sara(monkeypatch, listed)("cameras", "--json") == 0
+    assert json.loads(capsys.readouterr().out)["events_on_disk"] is False
+
+
 def test_wait_prints_the_first_new_record_and_follow_every_one(tmp_path, monkeypatch, capsys):
     from sara import activity
     from test_activity import T0

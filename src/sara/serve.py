@@ -41,7 +41,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 from . import api
 from . import cams
-from .util import printable
+from .util import own_dirs, printable
 
 TOKEN_FILE = "serve-token"      # in Sara's configuration folder (config_dir)
 READ_S = 30.0                   # a connection that sends no whole request in this time is closed
@@ -101,7 +101,7 @@ def load_token(path=None):
             return token, path, False
     except FileNotFoundError:
         pass
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    own_dirs(os.path.dirname(path))
     token = secrets.token_urlsafe(32)
     with contextlib.suppress(FileNotFoundError):
         os.remove(path)                         # a file too short to be a token is made again

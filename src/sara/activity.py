@@ -31,6 +31,7 @@ import time
 from collections import deque
 
 from . import api
+from .util import own_dirs
 from .api import stamp, moment       # a moment in a record: api.py's words (stamp: also the launcher's)
 
 # ---------------------------------------------------------------------- the motion rule
@@ -319,7 +320,7 @@ class Activity:
         self._write_failed = False
         if folder:
             try:
-                os.makedirs(folder, mode=0o700, exist_ok=True)
+                own_dirs(folder)
             except OSError as e:
                 logging.warning(f"[Activity] events are not written: cannot make {folder} ({e.strerror or e})")
                 self.folder = None
@@ -584,8 +585,8 @@ class Activity:
         try:
             append_line(path, (json.dumps(obj, separators=(",", ":")) + "\n").encode())
         except OSError as e:
-            self._write_failed = True
-            logging.warning(f"[Activity] events are no longer written: {path}: {e.strerror or e}")
+            self._write_failed = f"{path}: {e.strerror or e}"       # until the camera starts again
+            logging.warning(f"[Activity] events are no longer written: {self._write_failed}")
             return
         if self._cleaned != day:
             self._cleaned = day
@@ -625,7 +626,10 @@ class Activity:
 
     def summary(self):
         """For `sara status`: the events of the last hour, {"motion": n, "sound": n, "lost": n, "last": t of
-        the last one, "dir": the folder written to or None}."""
+        the last one, "dir": the folder written to or None, "refused": the write that failed or None}. After a
+        failed write nothing more is written: "dir" is None then, so that nobody waits for files that do not come
+        (seen on Windows with a folder the same user's raised process had made: util.own_dirs), and "refused"
+        says why, for `sara status`: a log at `-l CRITICAL` does not hold the warning."""
         with self._lock:
             recs = list(self._events)
             now = self._clock()
@@ -635,7 +639,8 @@ class Activity:
             if r["kind"] in counts and r.get("state") != "end" and now - r["t"] <= HOUR_S:
                 counts[r["kind"]] += 1
                 last = r["t"]
-        return {**counts, "last": last, "dir": self.folder}
+        return {**counts, "last": last, "dir": None if self._write_failed else self.folder,
+                "refused": self._write_failed or None}
 
 
 # ---------------------------------------------------------------------- reading (memory and files alike)
@@ -947,7 +952,7 @@ def write_note(folder, rec):
     NOTES_PER_S a second), or the OSError's text.  Nothing is logged: a note's content never reaches a log."""
     per_s = notes_per_s()
     try:
-        os.makedirs(folder, mode=0o700, exist_ok=True)
+        own_dirs(folder)
         if not _rate_ok(folder, per_s):
             return "busy"
         append_line(os.path.join(folder, f"{day_of(rec['t'])}.{EVENTS}"), note_line(rec))

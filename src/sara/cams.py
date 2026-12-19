@@ -1414,7 +1414,8 @@ def live_state(st):
     act = st.get("activity")
     if act:
         counts = " ".join(f"{k} {act.get(k, 0)}" for k in ("motion", "sound", "lost"))
-        parts.append(f"events of the last hour: {counts}" + (" (on disk)" if act.get("dir") else ""))
+        disk = " (on disk)" if act.get("dir") else f" (NOT on disk: {act['refused']})" if act.get("refused") else ""
+        parts.append(f"events of the last hour: {counts}{disk}")
     rule = st.get("keep") or {}
     if rule.get("days") is not None or rule.get("gb") is not None:
         parts.append(_rule_text(rule) + (f" (refused: {rule['refused']})" if rule.get("refused") else ""))
@@ -1850,7 +1851,8 @@ def look_dir():
     """Where `sara look` writes when no place is named: memory on Linux, and gone with the session.  What is
     older than LOOK_KEPT_S there is removed, so a program that asks every minute does not fill it."""
     d = os.path.join(runtime_dir(), "look")
-    os.makedirs(d, mode=0o700, exist_ok=True)
+    from .util import own_dirs
+    own_dirs(d)
     now = time.time()
     with contextlib.suppress(OSError):
         for name in os.listdir(d):
@@ -2043,7 +2045,8 @@ def clip_dir(now=None):
     asks for clips all day does not fill the machine."""
     from . import api
     d = os.path.join(cache_dir(), "clips")
-    os.makedirs(d, mode=0o700, exist_ok=True)
+    from .util import own_dirs
+    own_dirs(d)
     now = time.time() if now is None else now
     files = []
     with contextlib.suppress(OSError):

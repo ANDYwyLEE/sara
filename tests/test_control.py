@@ -266,8 +266,14 @@ def test_events_and_samples_are_answered_from_the_camera_s_memory(app, address):
         srv.close()
     assert [(r["kind"], r.get("state")) for r in events["events"]] == [("motion", "end"), ("lost", None)]
     assert [s["pictures"] for s in samples["samples"]] == [10, 10]
-    assert status["activity"] == {"motion": 1, "sound": 0, "lost": 1, "last": round(t + 7, 3), "dir": None}
-    assert "events of the last hour: motion 1 sound 0 lost 1" in cams.live_state(dict(status, ok=True))
+    assert status["activity"] == {"motion": 1, "sound": 0, "lost": 1, "last": round(t + 7, 3), "dir": None,
+                                  "refused": None}
+    line = cams.live_state(dict(status, ok=True))
+    assert "events of the last hour: motion 1 sound 0 lost 1" in line and "disk" not in line
+    said = dict(status, ok=True, activity=dict(status["activity"], dir="/e/gate"))
+    assert "lost 1 (on disk)" in cams.live_state(said)
+    said["activity"].update(dir=None, refused="/e/gate/2026-12-19.samples.jsonl: Permission denied")
+    assert "lost 1 (NOT on disk: /e/gate/2026-12-19.samples.jsonl: Permission denied)" in cams.live_state(said)
     reply = ControlServer(address, "cam1", Core(), None, lambda: None).handle({"cmd": "events"})
     assert not reply["ok"] and reply["error"] == "not_recorded"                      # an older worker
     assert "keeps no record of what happens" in reply["message"]

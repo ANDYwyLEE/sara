@@ -49,6 +49,7 @@ import threading
 import time
 
 from . import recordings
+from .util import own_dirs
 from .activity import _DAY_FILE, append_line
 
 RULES = "keep.json"             # in Sara's settings folder (util.config_dir): {"rules": {cameras.ini: {id: rule}}}
@@ -80,7 +81,7 @@ def _audit(text):
     """One line into keep.log (whole, beside other processes' lines: activity.append_line); a disk that takes
     nothing more loses the line, not the deletion (the process's own log has it too)."""
     with contextlib.suppress(OSError):
-        os.makedirs(os.path.dirname(log_path()), mode=0o700, exist_ok=True)
+        own_dirs(os.path.dirname(log_path()))
         line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n"
         append_line(log_path(), line.encode("utf-8", "backslashreplace"))
 
@@ -130,7 +131,7 @@ def write_rules(config, changes, now=None, path=None):
     then renamed over it), under the lock, so two writers never lose each other's rules.  Raises OSError."""
     path = path or rules_path()
     now = time.time() if now is None else now
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    own_dirs(os.path.dirname(path))
     with locked(path, wait_s=LOCK_WAIT_S) as got:
         if not got:
             raise OSError(errno.EBUSY, "another Sara process holds the rules' lock")
@@ -160,7 +161,7 @@ def locked(rules=None, wait_s=LOCK_WAIT_S):
     deleting matters most."""
     path = os.path.join(os.path.dirname(rules or rules_path()), LOCK)
     try:
-        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        own_dirs(os.path.dirname(path))
         fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
     except OSError as e:
         logging.debug(f"[Keep] no lock ({e}): going on without it")

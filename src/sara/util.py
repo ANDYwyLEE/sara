@@ -18,6 +18,21 @@ SOLARIS = (_system in ["sunos", "solaris"])
 AIX = (_system == "aix")
 HPUX = (_system == "hp-ux")
 
+def own_dirs(path):
+    """Make a folder for this user's own files, with its parents; nothing when it is there.
+    Linux and macOS: mode 0700. Windows: no mode at all. A folder under the user's profile already inherits
+    that it is open to that user, SYSTEM and the administrators alone; and since Python 3.13 a mode of 0o700
+    writes an access list of its own there, which names the folder's owner. Made from a raised process (an
+    administrator's ssh login, "Run as administrator") the owner is the Administrators group, and the same
+    user's ordinary processes can no longer write in the folder: a camera started from the desktop wrote no
+    event files into the folder its first start over ssh had made (2026-12-19). Such a folder is mended with
+    `icacls FOLDER /reset /T`."""
+    if WINDOWS:
+        os.makedirs(path, exist_ok=True)
+    else:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+
+
 def utf8_stdio():
     """stdout and stderr in UTF-8 when they go to a file or a pipe (and on Windows always). Windows
     writes those in the ANSI code page (cp1252, cp949), which has no emoji: under `sara start` every
