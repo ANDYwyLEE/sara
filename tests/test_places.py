@@ -292,3 +292,31 @@ def test_a_folder_that_cameras_ini_names_by_its_full_path_stays(old, capsys):
     assert cams.main(["migrate"]) == 0
     assert "recordings stays" in capsys.readouterr().out
     assert (code / "videos" / "Yard" / "20261218_1200_1205.mp4").exists() and not (code / "logs").exists()
+
+
+def test_windows_folders_that_onedrive_uploads_are_not_used(home, monkeypatch):
+    """OneDrive's backup of folders moves Pictures (and Videos) into OneDrive: recordings and snapshots stay on the
+    PC, in the user's own folder, and doctor says so in a line each."""
+    from sara import doctor
+    tmp, code = home
+    user = tmp / "user"
+    for var in ("XDG_VIDEOS_DIR", "XDG_PICTURES_DIR"):
+        monkeypatch.delenv(var)
+    monkeypatch.setattr(places, "WINDOWS", True)
+    monkeypatch.setenv("USERPROFILE", str(user))
+    monkeypatch.setenv("OneDrive", str(user / "OneDrive"))
+    monkeypatch.setattr(places, "_windows_folder",
+                        lambda name: str(user / "OneDrive" / ("Videos" if name == "VIDEOS" else "Pictures")))
+    at = places.standard()
+    assert at["recordings"] == os.path.join(str(user), "Videos", "Sara")
+    assert at["snapshots"] == os.path.join(str(user), "Pictures", "Sara")
+    assert set(places.cloud_folders()) == {"VIDEOS", "PICTURES"}
+    monkeypatch.setattr(doctor, "HERE", str(code))
+    notes = [text for mark, text in doctor.cloud_verdicts()]
+    assert len(notes) == 2 and "OneDrive" in notes[0] and "--recording-dir" in notes[0] and "--snapshot-dir" in notes[1]
+    monkeypatch.delenv("OneDrive")                                     # a service without OneDrive's variables
+    monkeypatch.setattr(places, "_windows_folder", lambda name: str(user / "OneDrive - Contoso" / "Videos"))
+    assert places.standard()["recordings"] == os.path.join(str(user), "Videos", "Sara")
+    monkeypatch.setattr(places, "_windows_folder", lambda name: str(tmp / "D" / "Media"))     # the user's own choice
+    assert places.standard()["recordings"] == os.path.join(str(tmp / "D" / "Media"), "Sara")
+    assert not places.cloud_folders() and not doctor.cloud_verdicts()

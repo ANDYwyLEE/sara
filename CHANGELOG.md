@@ -6,6 +6,7 @@ Sara keeps what is yours apart from its code, where each system keeps such thing
 
 - `sara paths [--json]` prints where this installation keeps each of them; `sara init` writes a first `cameras.ini` from `cameras.example.ini` (readable by you alone), which a missing `cameras.ini` now points to.
 - A checkout with a `cameras.ini` of its own (every installation before today) keeps everything in its folder, as before, and `sara doctor` says so. `sara migrate` moves it all, once, after the cameras are stopped: a rename on one disk, however large the recordings; `--dry-run` shows where each thing goes. To another disk it first checks that the folders fit there, copies file by file (no half file ever has its final name), and moves `cameras.ini` last, so a move that stopped is run again and goes on. A linked folder is linked from the new place; a folder that `cameras.ini` names by its full path stays. A folder option that names a folder inside Sara's folder by a relative path is to be written as a full path first (`sara migrate` lists them).
+- On Windows, a Videos or Pictures folder that OneDrive uploads (its backup of folders) is not used: recordings and snapshots go to `Videos\Sara` and `Pictures\Sara` in the user's folder on the PC, and `sara doctor` says so.
 - `sara keep` refuses Sara's own new folders as a camera's folder, as it refused the home folder and Sara's checkout.
 
 ## 2026-12-18 — Sara is a Python package: `pip install -e .`, the code in `src/sara/`

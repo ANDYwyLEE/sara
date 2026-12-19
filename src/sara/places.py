@@ -87,6 +87,33 @@ def _windows_folder(name):
         return None
 
 
+def in_cloud(path):
+    """Is this folder one that OneDrive keeps in step with the cloud: inside the folder its variables name, or
+    inside one called OneDrive or "OneDrive - Organisation" (a service's environment may lack the variables)."""
+    p = os.path.normcase(os.path.normpath(path))
+    for var in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        v = os.environ.get(var)
+        if v and os.path.isabs(v):
+            r = os.path.normcase(os.path.normpath(v))
+            if p == r or p.startswith(r + os.sep):
+                return True
+    return any(part == "onedrive" or part.startswith("onedrive - ") for part in p.lower().split(os.sep))
+
+
+def cloud_folders():
+    """Windows: {"VIDEOS": path, "PICTURES": path} for each of the system's two folders that OneDrive uploads
+    (its backup of folders moves Pictures, and Videos where asked, into OneDrive). Sara does not put recordings
+    and snapshots there by itself: they would leave the PC and fill the account."""
+    if not WINDOWS:
+        return {}
+    out = {}
+    for name in ("VIDEOS", "PICTURES"):
+        v = None if os.environ.get(f"XDG_{name}_DIR") else _windows_folder(name)
+        if v and in_cloud(v):
+            out[name] = v
+    return out
+
+
 def _desktop_folder(name):
     """XDG_<NAME>_DIR from user-dirs.dirs (`XDG_VIDEOS_DIR="$HOME/Videos"`, in the user's language), None where
     it is not set or names the home folder itself (the desktop's way of turning a folder off)."""
@@ -106,8 +133,9 @@ def _user_folder(name, english):
     v = os.environ.get(f"XDG_{name}_DIR")
     if v and os.path.isabs(v):
         return v
-    if WINDOWS:
-        return _windows_folder(name) or os.path.join(os.environ.get("USERPROFILE") or _home(), english)
+    if WINDOWS:                 # the system's own folder, unless OneDrive uploads it: then the one in the user's folder
+        v = _windows_folder(name)
+        return v if v and not in_cloud(v) else os.path.join(os.environ.get("USERPROFILE") or _home(), english)
     if MAC:
         return _home("Movies" if name == "VIDEOS" else english)
     return _desktop_folder(name) or _home(english)

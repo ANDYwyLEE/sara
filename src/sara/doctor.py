@@ -796,6 +796,18 @@ def storage_line():
     return f"{used}{_gb(u.free)} free of {_gb(u.total)} on the volume of {cams.shown(target)}", u.free
 
 
+
+def cloud_verdicts():
+    """Windows whose Videos or Pictures folder is in OneDrive: where Sara's files go instead, in one line each."""
+    out = []
+    for name, path in places.cloud_folders().items():
+        mine = places.videos(HERE) if name == "VIDEOS" else places.pictures(HERE)
+        what, option = ("recordings", "--recording-dir") if name == "VIDEOS" else ("snapshots", "--snapshot-dir")
+        out.append(("ℹ", f"Windows keeps {'Videos' if name == 'VIDEOS' else 'Pictures'} in OneDrive "
+                         f"({places.tilde(path)}), which uploads what is put there: Sara's {what} go to "
+                         f"{places.tilde(mine)} on this PC instead ({option} names another folder)"))
+    return out
+
 def log_lines(limit=5):
     from . import cams
     logdir = cams.LOGDIR
@@ -1106,6 +1118,8 @@ def report(config=None, gl=True, python=None):
         verdicts.append(("ℹ", "cameras.ini, the logs and the recordings are in Sara's folder, as Sara kept them before "
                               "2026-12-19: `sara migrate` moves them to the places of this system (stop the cameras "
                               "first; `sara migrate --dry-run` shows where each goes)"))
+
+    verdicts.extend(cloud_verdicts())
 
     width = 11
     lines = [f"Sara doctor, {datetime.datetime.now():%Y-%m-%d %H:%M} (paste this into a bug report; passwords and stream keys are masked)", ""]

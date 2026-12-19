@@ -619,6 +619,8 @@ Apart from its code, in the places each system has for them; `sara paths` prints
 
 On Linux the videos and pictures folders are the desktop's own, in your language (`xdg-user-dir VIDEOS`); on Windows the system's, wherever OneDrive or you moved them. `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_VIDEOS_DIR` and `XDG_PICTURES_DIR` name other folders on Linux and macOS. `--recording-dir`, `--snapshot-dir`, `--events-dir` and `--output-dir` in a camera's `opts` choose its own; a relative path there is under the data folder, where the cameras run.
 
+**Windows with OneDrive.** Where OneDrive's backup of folders has moved Pictures or Videos into OneDrive, what is put there is uploaded. Sara's recordings and snapshots then go to `Videos\Sara` and `Pictures\Sara` in your user folder on the PC instead (`C:\Users\you\Videos\Sara`), and `sara doctor` says so in a line. To have them in OneDrive all the same, name the folder: `--recording-dir`, `--snapshot-dir`.
+
 A checkout that holds a `cameras.ini` of its own keeps everything in its folder, as Sara did before 2026-12-19 (`logs/`, `layouts/`, `events/`, `videos/`, `snapshots/`, `.sara-pids.json`, `.uri_cache.json`), until `sara migrate` moves it to the places above: stop the cameras first; `sara migrate --dry-run` shows where each thing goes, and `sara doctor` reminds you while it has not been done.
 
 ### Window places
