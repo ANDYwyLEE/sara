@@ -286,7 +286,8 @@ def _encoder(container, w, h, rate):
         try:
             s = container.add_stream(name, rate=rate)
             s.codec_context.width, s.codec_context.height, s.codec_context.pix_fmt = w, h, "yuv420p"
-            s.codec_context.time_base = TB
+            s.codec_context.sample_aspect_ratio = Fraction(1, 1)   # square pixels, said: a player without it may
+            s.codec_context.time_base = TB                         # guess another shape (Telegram, 12-19)
             s.time_base = TB
             s.codec_context.options = dict(ENCODER_OPTS.get(name, {}))
             s.codec_context.open()

@@ -168,6 +168,8 @@ def test_a_clip_is_never_wider_than_the_camera_s_pictures(cam, tmp_path):
     path = str(tmp_path / "wide.mp4")
     info = fill(cam).clip(path, T0, at(20), as_="video", width=4000)
     assert (info["width"], info["height"]) == (W, H) and (info["source_width"], info["source_height"]) == (W, H)
+    with av.open(path) as c:                    # square pixels, said in the file (it was "N/A" before 12-19)
+        assert c.streams.video[0].codec_context.sample_aspect_ratio == Fraction(1, 1)
 
 
 def test_a_codec_this_build_decodes_only_on_a_gpu_is_named_but_copied(cam, tmp_path, monkeypatch):
