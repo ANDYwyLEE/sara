@@ -5,6 +5,7 @@ import json
 import os
 import socket
 import struct
+import signal
 import subprocess
 import sys
 import threading
@@ -701,6 +702,9 @@ def test_sara_stream_ended_by_its_reader_ends_quietly_with_its_last_line(tmp_pat
     0, and the video read up to then decodes to its end.  A closed pipe is noticed while the camera sends nothing
     (it would hold one of the camera's streams).  (The first client met a traceback for SIGINT and no last line
     for SIGTERM, 2026-12-12.)"""
+    if how == "SIGINT" and signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+        pytest.skip("SIGINT is ignored here (the suite runs as a background job, as under nohup): the stream "
+                    "inherits that, like every program")
     env = dict(os.environ, FAKE_SARA_DIR=str(tmp_path), FAKE_SARA_OPEN="1", QT_QPA_PLATFORM="offscreen")
     p = subprocess.Popen([sys.executable, str(fake_sara(tmp_path)), "stream", "gate"] + ["--json"] * as_json,
                          env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **GROUP)
