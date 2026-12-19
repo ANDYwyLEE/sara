@@ -113,7 +113,10 @@ if [ ! -f "$B/libpyside6.abi3.6.4.dylib" ]; then
         "$D/aqt/bin/python" -m pip install -q aqtinstall
         "$D/aqt/bin/aqt" install-qt mac desktop 6.4.3 clang_64 --archives qtbase -O "$D/qt" >/dev/null
     fi
-    # the venv's Python: its headers, its NumPy (NumPy support in libshiboken), its setuptools (PySide's embedding step)
+    # the venv's Python: its headers, its NumPy (NumPy support in libshiboken), and setuptools for PySide's
+    # embedding step (its build scripts take distutils from it; a venv of Python 3.12 has none, and Sara's
+    # packages no longer bring it)
+    $PIP install -q setuptools
     rm -rf "$B"
     "$SARA/tools/catalina/build-pyside-runtime.sh" "$S/pyside" "$PY" "$D/qt/6.4.3/macos" "$B" >/dev/null
 fi
