@@ -99,7 +99,7 @@ def _desktop_folder(name):
     if not m:
         return None
     v = m.group(1).replace("$HOME", os.path.expanduser("~"))
-    return v if os.path.isabs(v) and os.path.normpath(v) != os.path.normpath(_home()) else None
+    return os.path.normpath(v) if os.path.isabs(v) and os.path.normpath(v) != os.path.normpath(_home()) else None
 
 
 def _user_folder(name, english):
