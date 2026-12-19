@@ -14,6 +14,7 @@ on:
       - src/sara/control.py
       - src/sara/activity.py               # the event files: notes and the camera's records appended together (the Windows lock)
       - src/sara/serve.py
+      - src/sara/places.py                 # where each system keeps the user's files (known folders, OneDrive)
       - sara.bat
       - .github/workflows/cross-platform.yml
 
