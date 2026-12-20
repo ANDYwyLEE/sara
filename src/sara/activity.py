@@ -285,7 +285,8 @@ class _Open:
         return "both" if sizes and pictures else "pictures" if pictures else "sizes"
 
     def end_at(self):
-        return max(t for t in (self.last if self.n or self.peak else None, self.last_pic) if t is not None)
+        return max((t for t in (self.last if self.n or self.peak else None, self.last_pic) if t is not None),
+                   default=self.begin)
 
 
 class Activity:
@@ -545,7 +546,9 @@ class Activity:
                 self._end(ev, ev.end_at() if ev.kind == "motion" else ev.last, False, note)
         self._sound_pending = None
 
-    def _end(self, ev, end, more, note=None):
+    @staticmethod
+    def _end_record(ev, end, more, note=None):
+        """The end record of the open event `ev` if it ends at `end`; nothing is changed."""
         rec = {"kind": ev.kind, "state": "end", "t": round(end, 3), "time": stamp(end), "from": moment(ev.begin),
                "to": moment(end), "seconds": round(end - ev.begin, 1), "more": bool(more),
                "notes": [note] if note else []}
@@ -555,12 +558,33 @@ class Activity:
                        region_at=None if ev.region is None else moment(ev.region_at),
                        peak_ratio=round(ev.peak, 1) if ev.peak else None, pictures=ev.n, bytes=ev.bytes,
                        key_pictures=ev.keys)
+        else:
+            rec.update(base_dbfs=ev.base, peak_dbfs=ev.peak, sound_frames=ev.n)
+        return rec
+
+    def going_on(self):
+        """The events that have begun and not ended, each as {"kind", "from", "so_far"}: `so_far` holds what its
+        end record would say if it ended now (api.SO_FAR), for the begin record of a search's answer.  An event's
+        records are written when it begins and when it has ended; what the pictures found meanwhile (a region for
+        an event that the sizes began) was known here and told to nobody before its end."""
+        with self._lock:
+            out = []
+            for ev in (self._motion, self._sound):
+                if ev is None:
+                    continue
+                rec = self._end_record(ev, max(ev.end_at() if ev.kind == "motion" else ev.last, ev.begin), False)
+                out.append({"kind": ev.kind, "from": rec["from"],
+                            "so_far": {k: rec[k] for k in api.SO_FAR if k in rec}})
+            return out
+
+    def _end(self, ev, end, more, note=None):
+        rec = self._end_record(ev, end, more, note)
+        if ev.kind == "motion":
             self._motion = None
             if more:
                 # a change that stays (the light, the camera turned, day to night) is the picture now
                 self._sizes.relearn()
         else:
-            rec.update(base_dbfs=ev.base, peak_dbfs=ev.peak, sound_frames=ev.n)
             self._sound = None
             if more:
                 m = self._minute
@@ -964,7 +988,8 @@ def write_note(folder, rec):
 # ---------------------------------------------------------------------- a request from the control channel
 
 def answer(activity, request):
-    """`{"cmd": "events" | "samples", "from": T, "to": T, "kinds": [...]}` -> its reply, from memory."""
+    """`{"cmd": "events" | "samples", "from": T, "to": T, "kinds": [...]}` -> its reply, from memory.  With the
+    events: `going_on`, what is known now of those that have not ended (Activity.going_on)."""
     from .api import failure
     try:
         start, end = (None if request.get(k) is None else float(request[k]) for k in ("from", "to"))
@@ -976,4 +1001,5 @@ def answer(activity, request):
     if kinds is not None and (not isinstance(kinds, list) or not all(isinstance(k, str) and NOTE_KIND.match(k)
                                                                      for k in kinds)):
         return failure("bad_parameter", f"kinds are words: some of {', '.join(KINDS)}, or a note's kind.")
-    return {"ok": True, "events": activity.events(start, end, kinds, ends=bool(request.get("ends", True)))}
+    return {"ok": True, "events": activity.events(start, end, kinds, ends=bool(request.get("ends", True))),
+            "going_on": activity.going_on()}

@@ -2251,6 +2251,10 @@ def cmd_events(values, defaults, env, cams, as_json):
                 reply = {"ok": True, "camera": cid, "from": api.moment(start), "to": api.moment(to or now),
                          "source": "files", "events": activity.read_events(folder, start, to, kinds), "notes": []}
                 reply = _limited(reply, values)
+                if st is not None and any(r.get("state") == "begin" for r in reply.get("events") or []):
+                    # an event goes on: its begin record is in the file, what is known of it since in the camera
+                    asked = control(running[cid].get("control"), {"cmd": "events", "from": now, "to": now})
+                    reply = _so_far(reply, (asked or {}).get("going_on"))
             elif st is not None:
                 begins = _memory_from(st, now)
                 if (to or now) < begins:
@@ -2272,9 +2276,10 @@ def cmd_events(values, defaults, env, cams, as_json):
                         notes = [] if start >= begins - 60 else [
                             f"{cid} writes no event files (--events): its memory holds events since "
                             f"{api.stamp(begins)} (an hour at most); nothing before that can be searched"]
-                        reply = _limited({"ok": True, "camera": cid, "from": api.moment(max(start, begins)),
-                                          "to": api.moment(to or now), "source": "memory",
-                                          "events": reply.get("events") or [], "notes": notes}, values)
+                        reply = _so_far(_limited({"ok": True, "camera": cid, "from": api.moment(max(start, begins)),
+                                                  "to": api.moment(to or now), "source": "memory",
+                                                  "events": reply.get("events") or [], "notes": notes}, values),
+                                        reply.get("going_on"))
             elif cid in running:
                 reply = api.failure("timeout", f"{cid} runs and does not answer.", cid, hint="sara cameras")
             elif named:
@@ -2323,6 +2328,21 @@ def cmd_events(values, defaults, env, cams, as_json):
         _put("events", api.failure("timeout", f"no new record in {values['wait']:g} s.", cid, hint=" ".join(again)),
              as_json)
     return rc
+
+
+def _so_far(reply, going_on):
+    """A search's reply with `so_far` in the begin record of each event that still goes on: what the running camera
+    knows of it now (activity.Activity.going_on; a camera of an older Sara tells none, and the records stay as
+    they are)."""
+    known = {(g.get("kind"), (g.get("from") or {}).get("t")): g.get("so_far")
+             for g in going_on or [] if isinstance(g, dict) and isinstance(g.get("so_far"), dict)}
+    if not known or "events" not in reply:
+        return reply
+
+    def with_it(rec):
+        got = known.get((rec.get("kind"), (rec.get("from") or {}).get("t"))) if rec.get("state") == "begin" else None
+        return dict(rec, so_far=got) if got else rec
+    return dict(reply, events=[with_it(r) for r in reply["events"]])
 
 
 def _limited(reply, values):

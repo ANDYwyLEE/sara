@@ -462,6 +462,48 @@ def test_sizes_and_pictures_at_the_same_time_are_one_event_found_by_both():
     assert recs[1]["region"] == "0.5,0.25,0.25,0.222" and recs[1]["seconds"] == 4.0
 
 
+def test_an_event_that_goes_on_says_what_is_known_of_it_so_far():
+    """A car's lights at a gate by night begin an event by sizes, with no region; a key picture shows where some
+    seconds later, and the records said so only when the event had ended.  A program that looks at an event while
+    it goes on (a first word after 3 s) needs the region then: `going_on` is what a search puts into the begin
+    record as `so_far`."""
+    a = fresh()
+    t = still_scene(a, 60)
+    assert a.going_on() == []
+    end = moving(a, t, 3.0)
+    (begin,) = a.events()
+    assert begin["state"] == "begin" and begin["found_by"] == "sizes" and begin["region"] is None
+    (g,) = a.going_on()
+    assert g["kind"] == "motion" and g["from"] == begin["from"] and list(g["so_far"]) == [
+        "to", "seconds", "found_by", "region", "region_at", "peak_ratio", "key_pictures"]
+    assert g["so_far"]["found_by"] == "sizes" and g["so_far"]["region"] is None and g["so_far"]["key_pictures"] == 0
+    assert g["so_far"]["region_at"] is None and g["so_far"]["peak_ratio"] > 2
+    a.pictures(t + 1.01, 4, (0.5, 0.25, 0.25, 0.222))
+    (g,) = a.going_on()
+    assert g["so_far"]["found_by"] == "both" and g["so_far"]["region"] == "0.5,0.25,0.25,0.222"
+    assert g["so_far"]["region_at"]["t"] == pytest.approx(t + 1.01, abs=1e-3) and g["so_far"]["key_pictures"] == 1
+    # the control channel's answer carries it beside the records, which stay as they were written
+    reply = activity.answer(a, {"cmd": "events", "from": t, "to": None})
+    assert reply["going_on"] == [g] and reply["events"] == [begin] and "so_far" not in begin
+    # what it said so far is what the end record says once the event has ended (the last second was still being
+    # counted when it was asked: the end is a second later)
+    still_scene(a, 20, start=end)
+    done = a.events()[-1]
+    assert done["state"] == "end" and a.going_on() == []
+    assert {k: done[k] for k in g["so_far"] if k not in ("to", "seconds")} == {
+        k: v for k, v in g["so_far"].items() if k not in ("to", "seconds")}
+    assert g["so_far"]["seconds"] == 2.0 and done["seconds"] == 3.0 and g["so_far"]["to"]["t"] == done["to"]["t"] - 1
+
+
+def test_a_sound_that_goes_on_says_its_level_so_far():
+    a = fresh()
+    a._sound = activity._Open("sound", T0, -50.0)
+    a._sound.last, a._sound.peak, a._sound.n = T0 + 2.0, -21.5, 40
+    (g,) = a.going_on()
+    assert g["kind"] == "sound" and g["so_far"] == {"to": activity.moment(T0 + 2.0), "seconds": 2.0,
+                                                    "peak_dbfs": -21.5, "sound_frames": 40}
+
+
 def test_a_long_key_picture_interval_keeps_a_pictures_event_open_between_them():
     """A camera with a key picture every 8 s ("smart codec"): the event ends 1.5 intervals after the last."""
     a = fresh()
@@ -660,7 +702,8 @@ def test_the_control_channel_s_request():
     rows = activity.answer(a, {"cmd": "samples", "from": T0 + 10, "to": T0 + 19})["samples"]
     assert [r["t"] for r in rows] == list(range(int(T0) + 10, int(T0) + 20)) and rows[0]["pictures"] == 10
     assert not activity.answer(a, {"cmd": "events", "from": "noon"})["ok"]
-    assert activity.answer(a, {"cmd": "events", "kinds": ["fox"]}) == {"ok": True, "events": []}   # (a note's kind)
+    assert activity.answer(a, {"cmd": "events", "kinds": ["fox"]}) == {"ok": True, "events": [],     # (a note's kind)
+                                                                    "going_on": []}
     fox = activity.answer(a, {"cmd": "events", "kinds": ["Fox!"]})
     assert fox["error"] == "bad_parameter" and "kinds are words" in fox["message"]
 

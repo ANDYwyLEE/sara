@@ -696,3 +696,25 @@ def test_samples_one_line_a_second(tmp_path, monkeypatch, capsys):
                         (("gate", "--x"), "does not know")):
         assert sm(*words) in (1, 2)
         assert word in capsys.readouterr().out, words
+
+
+def test_a_search_puts_what_the_camera_knows_so_far_into_the_begin_record_of_an_event_that_goes_on():
+    """activity.Activity.going_on, as the camera's answer carries it; the records of the files stay as written."""
+    def moment(t):
+        return {"t": t, "time": "x"}
+    begin = {"kind": "motion", "state": "begin", "t": 100.0, "from": moment(100.0), "found_by": "sizes", "region": None}
+    done = {"kind": "motion", "state": "end", "t": 90.0, "from": moment(80.0), "to": moment(90.0), "region": None}
+    sound = {"kind": "sound", "state": "begin", "t": 101.0, "from": moment(101.0)}
+    note = {"kind": "plate", "t": 100.0, "from": moment(100.0), "to": moment(100.0)}
+    reply = {"ok": True, "camera": "gate", "events": [done, note, begin, sound]}
+    so_far = {"to": moment(106.0), "seconds": 6.0, "found_by": "both", "region": "0.5,0.2,0.2,0.3",
+              "region_at": moment(105.0), "peak_ratio": 400.0, "key_pictures": 1}
+    going_on = [{"kind": "motion", "from": moment(100.0), "so_far": so_far}]
+    got = cams._so_far(reply, going_on)
+    assert got["events"] == [done, note, dict(begin, so_far=so_far), sound] and "so_far" not in begin
+    assert cams._so_far(reply, None) is reply and cams._so_far(reply, []) is reply, "a camera of an older Sara"
+    assert cams._so_far(reply, [{"kind": "motion", "from": moment(80.0), "so_far": so_far}])["events"] == reply["events"]
+    assert cams._so_far(reply, ["x", {"kind": "motion"}, {"kind": "motion", "from": None, "so_far": 3}]) is reply
+    counted = {"ok": True, "camera": "gate", "counts": {"motion": 2}}
+    assert cams._so_far(counted, going_on) is counted
+

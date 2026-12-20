@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-20 — An event that goes on says what is known of it so far: `so_far`
+
+A motion event's records are written when it begins and when it has ended. An event that the pictures' sizes begin (a car's lights at night, something that enters between two key pictures) has no `region` in its begin record; the key pictures find where it is a few seconds later, and until now Sara said so only in the end record, 5 s after the movement stopped. A program that looks at an event while it goes on had to look at the whole picture, or wait.
+
+- `sara events` (the command, `GET /v1/events` and the MCP tool, a search) gives the begin record of an event that still goes on at a running camera one more field, `so_far`: what its end record would say if it ended now (`to`, `seconds`, `found_by`, `region`, `region_at`, `peak_ratio`, `key_pictures`; of sound `peak_dbfs`, `sound_frames`). Ask again and it has grown. The records in the event files are as before, and so are `--follow` and `--wait`.
+- A camera started before this version answers without `so_far` until it is restarted (`sara restart ID`).
+- Runs: seen on a test camera (a square crossing a grey picture: `so_far` grew every second from 4 s and 3 key pictures to 12 s and 7, and its last values were the end record's); the suite passes on the Linux PC (1325 passed, 13 skipped).
+
 ## 2026-12-19 — Your files in the places of your system: `sara paths`, `sara init`
 
 Sara keeps what is yours apart from its code, where each system keeps such things: `cameras.ini` and `layouts/` in the settings folder (`~/.config/sara`, Windows `%APPDATA%\sara`, beside the window places), events in the data folder (`~/.local/share/sara`, macOS `~/Library/Application Support/sara`, Windows `%LOCALAPPDATA%\sara`; the cameras run there), logs and the pid record in the state folder (`~/.local/state/sara` on Linux), recordings in `~/Videos/Sara` (macOS `~/Movies/Sara`, Windows `Videos\Sara`) and snapshots in `~/Pictures/Sara`, clips and the shortcut cache in the cache folder. The user guide's [Where Sara keeps your files](docs/user-guide.md#where-sara-keeps-your-files) has the table.

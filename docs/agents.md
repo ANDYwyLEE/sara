@@ -262,10 +262,11 @@ Give `--wait` or `--follow`, not both. `--count` does not go with `--follow`: it
 | `seconds` | number | end records, back | How long the event lasted; of `back`: how long the connection was gone. |
 | `more` | boolean | end records | true: cut at its longest (5 min) while it went on; a new event follows. |
 | `notes` | list of string | end records | Why it ended otherwise ("Sara stopped"); usually empty. |
-| `found_by` | string | motion | What found the motion: `sizes` (the pictures' sizes), `pictures` (the key pictures compared) or `both` (the two at the same time). In a begin record: what began it. |
-| `base_bytes` | integer or null | motion | The baseline of the sizes: of each second's mean size of a picture that is not a key picture (without the second's largest), over the last 90 s that were not active, the one 90 % of the way up when sorted; null while it is learned. |
+| `so_far` | object | begin records | In a search, while it goes on at a running camera: what its end record would say now (`to`, `seconds`, `found_by`, `region`, `region_at`, `peak_ratio`, `key_pictures`; sound: `peak_dbfs`, `sound_frames`). |
+| `found_by` | string | motion | What found the motion: `sizes`, `pictures` or `both` (the two signals below). In a begin record: what began it. |
+| `base_bytes` | integer or null | motion | The sizes' baseline when the event began (`sara api samples` says how it is made); null while it is learned. |
 | `peak_ratio` | number or null | motion end | The largest second's mean size (without its largest picture) as a multiple of the baseline; null where the sizes found nothing. |
-| `pictures` | integer | motion end | Pictures in the seconds the sizes found active (0 where the sizes found none: what the key pictures found is in `key_pictures`). |
+| `pictures` | integer | motion end | Pictures in the seconds the sizes found active (0 where they found none). |
 | `bytes` | integer | motion end | Their bytes. |
 | `key_pictures` | integer | motion end | Key pictures the comparison found active (0 where it found none). |
 | `base_dbfs` | number | sound | The room's own level: the median of each second's loudest sound frame over the last 5 min. |

@@ -352,6 +352,8 @@ HELD_FIELDS = [F("from", "moment", "Its oldest key picture: the earliest moment 
                                    "while it holds none.", null=True),
                F("to", "moment", "Its newest packet; null while it holds none.", null=True),
                F("seconds", "number", "From `from` to `to`."), F("bytes", "integer", "The packets' size.")]
+# `so_far` in the begin record of an event that goes on: these fields of the end record it would get now
+SO_FAR = ("to", "seconds", "found_by", "region", "region_at", "peak_ratio", "key_pictures", "peak_dbfs", "sound_frames")
 EVENT = [
     F("kind", "string", "motion, sound, lost or back: Sara's; any other word: a note's."),
     F("t", "number", "The record's moment: an event's begin in its begin record, its end in its end record; a "
@@ -366,17 +368,17 @@ EVENT = [
     F("more", "boolean", "true: cut at its longest (5 min) while it went on; a new event follows.",
       kinds="end records"),
     F("notes", "list of string", "Why it ended otherwise (\"Sara stopped\"); usually empty.", kinds="end records"),
-    F("found_by", "string", "What found the motion: `sizes` (the pictures' sizes), `pictures` (the key pictures "
-                            "compared) or `both` (the two at the same time). In a begin record: what began it.",
+    F("so_far", "object", "In a search, while it goes on at a running camera: what its end record would say now "
+                          "(`to`, `seconds`, `found_by`, `region`, `region_at`, `peak_ratio`, `key_pictures`; "
+                          "sound: `peak_dbfs`, `sound_frames`).", kinds="begin records", optional=True),
+    F("found_by", "string", "What found the motion: `sizes`, `pictures` or `both` (the two signals below). In a "
+                            "begin record: what began it.",
       kinds="motion"),
-    F("base_bytes", "integer", "The baseline of the sizes: of each second's mean size of a picture that is not a "
-                               "key picture (without the second's largest), over the last "
-                               f"{MOTION_BASE_S} s that were not active, the one {round(MOTION_BASE_Q * 100)} % of "
-                               "the way up when sorted; null while it is learned.", kinds="motion", null=True),
+    F("base_bytes", "integer", "The sizes' baseline when the event began (`sara api samples` says how it is made); "
+                               "null while it is learned.", kinds="motion", null=True),
     F("peak_ratio", "number", "The largest second's mean size (without its largest picture) as a multiple of the "
                               "baseline; null where the sizes found nothing.", kinds="motion end", null=True),
-    F("pictures", "integer", "Pictures in the seconds the sizes found active (0 where the sizes found none: "
-                             "what the key pictures found is in `key_pictures`).",
+    F("pictures", "integer", "Pictures in the seconds the sizes found active (0 where they found none).",
       kinds="motion end"),
     F("bytes", "integer", "Their bytes.", kinds="motion end"),
     F("key_pictures", "integer", "Key pictures the comparison found active (0 where it found none).",
