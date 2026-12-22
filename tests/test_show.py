@@ -214,7 +214,7 @@ class Camera:
     """A camera's control channel as Stream sees it: a reply, then pieces from a queue ((kind, body), None = cut)."""
 
     def __init__(self, monkeypatch, reply=None, status=None):
-        self.q, self.status = queue.Queue(), status or {"ok": True, "playing": True}
+        self.q, self.status = queue.Queue(), status or {"ok": True, "playing": True, "fps": 12.5}
         self.closed = threading.Event()
         reply = reply or {"ok": True}
         monkeypatch.setattr(cams, "control_stream", lambda a, r: (reply, self if reply["ok"] else None))
@@ -233,6 +233,7 @@ def test_the_pieces_are_read_in_order_in_any_size_and_the_end_says_why(monkeypat
     for item in (("D", b"abcdef"), ("D", b"ghi"), ("E", {"ended": "changed", "message": "other video"}), None):
         c.q.put(item)
     s = c.stream
+    assert s.shown.rate == 12.5
     assert [s.read(4), s.read(4), s.read(4), s.read(4)] == [b"abcd", b"ef", b"ghi", b""]
     assert s.why == ("changed", "other video") and s.read(4) == b"" and c.closed.wait(2)
 
@@ -265,6 +266,63 @@ def test_a_camera_whose_readers_are_taken_says_so_over_the_window(monkeypatch):
     assert c.stream is None and c.said == ["four programs read it already"]
 
 
+# ---------------------------------------------------------------- R and T: the camera's recording and stream
+
+def test_the_window_s_switches_ask_the_camera_and_show_what_it_says(monkeypatch):
+    """A press is a command with the state wanted; the icons follow the camera's own word; a camera that was
+    restarted is found again by its record; what it refuses is said; the window's end switches nothing."""
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import Qt
+    asked, camera_ = [], {"at": "one", "record": "off", "stream": "n/a", "refuse": None}
+
+    def control(address, request, timeout=3.0):
+        if address != camera_["at"]:
+            return None
+        if request["cmd"] == "status":
+            return {"ok": True, "record": camera_["record"], "stream": camera_["stream"]}
+        asked.append((request["what"], request["on"]))
+        if camera_["refuse"]:
+            return camera_["refuse"]
+        camera_[request["what"]] = "on" if request["on"] else "off"
+        return {"ok": True}
+
+    monkeypatch.setattr(cams, "control", control)
+    monkeypatch.setattr(showing, "LOOK_S", 0.05)
+    shown = showing.Shown("a")
+    monkeypatch.setattr(shown, "entry", lambda: {"control": camera_["at"]})
+    s, said = showing.Switches(shown), []
+    s.told.connect(said.append, Qt.DirectConnection)
+
+    def until(what, seconds=5):
+        end = time.monotonic() + seconds
+        while not what() and time.monotonic() < end:
+            time.sleep(0.01)
+        return what()
+
+    s.start()
+    try:
+        assert s.recorder.is_off() and s.streamer.target_url is None         # no target: no icon for it
+        s.recorder.on()
+        assert until(s.recorder.is_on) and asked == [("record", True)]
+        camera_["record"], camera_["stream"] = "off", "waiting"               # changed by somebody else
+        assert until(s.recorder.is_off) and until(s.streamer.is_on) and s.streamer.target_url == ""
+        camera_["at"] = "two"                                                 # restarted: another address
+        s.streamer.off()
+        assert until(s.streamer.is_off) and asked[-1] == ("stream", False)
+        camera_["refuse"] = {"ok": False, "error": "unknown_command"}
+        s.recorder.on()
+        assert until(lambda: said) and "`sara restart a`" in said[0]
+        camera_["refuse"] = {"ok": False, "error": "failed", "message": "a has no picture yet"}
+        s.recorder.on()
+        assert until(lambda: len(said) == 2) and said[1] == "a has no picture yet" and s.recorder.is_off()
+        n = len(asked)
+        s.recorder.close(); s.streamer.close()
+    finally:
+        s.stop()
+    time.sleep(0.2)
+    assert len(asked) == n
+
+
 # ---------------------------------------------------------------- the window's decoder on a real camera process
 
 def test_a_window_shows_a_running_camera_through_its_restart_and_closes_when_it_is_gone(tmp_path, monkeypatch):
@@ -283,7 +341,7 @@ def test_a_window_shows_a_running_camera_through_its_restart_and_closes_when_it_
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=os.path.join(root, "src"))
         with open(tmp_path / "camera.log", "ab") as log:
             p = subprocess.Popen([sys.executable, "-u", "-m", "sara.camera", "--headless", "--recent", "30s", "-i", src,
-                                  "-n", "shown", "--control", address], cwd=tmp_path, env=env, stdout=log, stderr=log)
+                                  "-n", "shown", "--recording-dir", str(tmp_path / "rec"), "--control", address], cwd=tmp_path, env=env, stdout=log, stderr=log)
         cams.write_pids({"shown": {"pid": p.pid, "mode": "headless", "control": address}})
         return p
 
@@ -307,7 +365,17 @@ def test_a_window_shows_a_running_camera_through_its_restart_and_closes_when_it_
     try:
         log = lambda: (tmp_path / "camera.log").read_text(errors="replace")[-2000:]        # noqa: E731
         assert wait(lambda: frames, 40), (said, log())
+        assert w.shown.rate is None or 20 <= w.shown.rate <= 30             # (the test's camera sends 25 a second)
         assert (w.width(), w.height()) == (W, H) and w.recent is None and w.activity is None
+        ask = lambda **r: cams.control(cams.read_pids()["shown"]["control"], r, timeout=20)      # noqa: E731
+        assert ask(cmd="switch", what="record", on=True) == {"ok": True, "state": "on"}, log()
+        assert wait(lambda: any((tmp_path / "rec").rglob("*.mp4")), 20), log()  # (it decoded nothing until now)
+        time.sleep(1.0)
+        assert ask(cmd="switch", what="record", on=False) == {"ok": True, "state": "off"}, log()
+        assert ask(cmd="switch", what="stream", on=True)["error"] == "failed"   # it has no -t
+        import av
+        with av.open(str(next((tmp_path / "rec").rglob("*.mp4")))) as f:
+            assert sum(1 for _ in f.decode(video=0)) > 5
         p.kill(); p.wait()
         assert wait(lambda: "The camera has stopped" in said, 10), said
         frames.clear()

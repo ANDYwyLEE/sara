@@ -325,3 +325,31 @@ def test_a_window_is_hidden_and_shown_and_a_camera_without_one_says_so(app, addr
     assert hidden == shown == {"ok": True} and st["hidden"] is True and st2["hidden"] is False
     assert "window hidden" in cams.live_state(st) and "window hidden" not in cams.live_state(st2)
     assert none["error"] == "no_window"
+
+
+def test_recording_and_the_stream_are_switched_on_or_off_never_toggled(app, address):
+    """What R and T of a window `sara show` opened ask of the camera (showing.Switches)."""
+    class Out(Player):
+        target_url, picture, asked = "rtmp://x/y", True, 0
+        def on(self): self.asked += 1; self._state = "on" if self.picture else "off"
+        def off(self): self.asked += 1; self._state = "off"
+
+    core = Core()
+    core.recorder, core.streamer = Out("off"), Out("on")
+    server = ControlServer(address, "cam1", core, None, lambda: None)
+    switch = lambda what, on: server.handle({"cmd": "switch", "what": what, "on": on})      # noqa: E731
+    try:
+        assert switch("record", True) == switch("record", True) == {"ok": True, "state": "on"}
+        assert core.recorder.asked == 1                                      # on already: nothing done
+        assert switch("record", False) == {"ok": True, "state": "off"}
+        assert switch("stream", False) == {"ok": True, "state": "off"}
+        core.streamer.target_url = None
+        assert "no -t URL" in switch("stream", True)["message"]
+        core.recorder.picture = False
+        assert "no picture yet" in switch("record", True)["message"]
+        for what, on in (("sound", True), ("record", "yes"), ("record", None)):
+            assert switch(what, on)["error"] == "bad_parameter"
+        core.standby = object()
+        assert "standby" in switch("record", True)["message"] and core.recorder.asked == 3
+    finally:
+        server.server.close()

@@ -111,7 +111,6 @@ class Sara(QOpenGLWindow):
         self._m_x = 0 # left-top x-coordinate
         self._m_y = 0 # left-top y-coordinate
         self._m_area = (0,0,0,0)
-        self._m_strm = self.core.streamer.target_url is not None
         self._said = None   # the words say() put over the picture last
 
         self.key_hdlr = KeyHdlr(self)
@@ -213,6 +212,9 @@ class Sara(QOpenGLWindow):
         self.core.sz_sig.connect(self.set_vid_sz)
         self.core.init_done_sig.connect(self.set_bt)
         self.core.bt_sig.connect(self.set_bt)
+        if getattr(self.core, "switches", None) is not None:
+            self.core.switches.told.connect(self.say)
+            self.core.bt_sig.connect(self.update)       # (switched by another process: nothing else repaints a still)
         self.helper.hlp_sig.connect(self.set_hlp)
         self.core.exit_sig.connect(lambda: QTimer.singleShot(1000, self.close))
 
@@ -507,12 +509,11 @@ class Sara(QOpenGLWindow):
             _y1 = _y + (sz + gap) * idx
             p.drawImage(QRect(_x, _y1, sz, sz), icon)
 
-        own = self._m_flag and not self._shows_only()       # (the camera's switches are not this window's there)
-        if self.core.is_streamer_on() or (own and self._m_strm):
+        if self.core.is_streamer_on() or (self._m_flag and self._can_stream()):
             icon_at(self.core.get_streamer_icon(), 0)
-        if self.core.is_recorder_on() or own:
+        if self.core.is_recorder_on() or self._m_flag:
             icon_at(self.core.get_recorder_icon(), 1)
-        if self.core.is_audio_on() or own:
+        if self.core.is_audio_on() or (self._m_flag and not self._shows_only()):
             icon_at(self.core.get_audio_icon(), 2)
         if self.helper.is_on() or self._m_flag:
             icon_at(self.helper.get_icon(), 4)
@@ -521,8 +522,8 @@ class Sara(QOpenGLWindow):
 
 
     def in_bt(self, pos, idx):
-        if idx == 0 and not self._m_strm: return False
-        if idx in (0, 1, 2) and self._shows_only(): return False       # (no such icon there)
+        if idx == 0 and not self._can_stream(): return False
+        if idx == 2 and self._shows_only(): return False       # (no such icon there)
         ex, ey = pos.x(), pos.y()
         x = self._m_x
         # Calculate y for the idx-th button
@@ -704,27 +705,23 @@ class Sara(QOpenGLWindow):
                 self.set_hlp(None)
         QTimer.singleShot(int(seconds * 1000), done)
 
-    def _camera_s_own(self, what):
-        """R, T and A in a window that only shows a camera -> True once it has said so."""
-        if not self._shows_only():
-            return False
-        self.say(f"This window only shows the camera. {what}")
-        return True
+    def _can_stream(self):
+        return self.core.streamer.target_url is not None
 
     def toggle_streamer(self):
-        if self._camera_s_own("Its live stream is the camera's own."): return
         self.core.toggle_streamer()
         self.set_bt()
         self.update()
 
     def toggle_recorder(self):
-        if self._camera_s_own("Recording is the camera's own: it goes on, or not, without this window."): return
         self.core.toggle_recorder()
         self.set_bt()
         self.update()
 
     def toggle_audio(self):
-        if self._camera_s_own("There is no sound here: `sara start` opens a window with sound."): return
+        if self._shows_only():
+            self.say("This window shows a camera that runs without one, and has no sound")
+            return
         self.core.toggle_audio()
         self.set_bt()
         self.update()

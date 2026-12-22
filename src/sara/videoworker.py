@@ -1650,7 +1650,8 @@ class VideoWorker(QThread):
     def _frame_rate(self, video_stream):
         """The camera's frame rate, from the stream header; a value above FPS_MAX is a clock rate
         (RTP's 90 kHz), not a frame rate."""
-        for rate in (video_stream.average_rate, video_stream.guessed_rate):
+        told = self.shown.rate if self.shown is not None else None         # sara show: the running camera counts them
+        for rate in (told, video_stream.average_rate, video_stream.guessed_rate):
             try:
                 r = float(rate) if rate else 0.0
             except (TypeError, ValueError, ZeroDivisionError):

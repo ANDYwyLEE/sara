@@ -15,12 +15,20 @@ closes when it is asked to, and while nothing comes it asks the camera what its 
 
 VideoWorker._run_shown() goes round: the camera restarted, its video changed, or the window fell behind: the stream
 ends and is opened again.  A camera that has ended is waited for (GONE_S: `sara restart`), then the window closes; one
-that came back with a window of its own (`sara start ID`) needs this one no more."""
+that came back with a window of its own (`sara start ID`) needs this one no more.
+
+Switches are the window's R and T: the camera records and streams, not the window.  A press goes to the camera as a
+command on a connection of its own beside the stream's (control.py takes any number), and once a second the camera is
+asked what is on, for the window's icons: another window or a restart may have changed it."""
 import logging
 import queue
 import socket
 import threading
 import time
+
+from PySide6.QtCore import QObject, Signal
+
+from .player import Player
 
 LOOK_UP_S = 0.25        # a read that waits looks this often whether the window is to close
 TELL_AFTER_S = 3.0      # nothing has come for this long: the camera is asked why ...
@@ -28,6 +36,8 @@ TELL_EVERY_S = 1.0      # ... and again this often
 SILENT_S = 5.0          # video that comes after a silence this long is begun anew, from the camera's newest key picture:
                         # a decoder that waited through the silence holds a picture from before it
 GONE_S = 60.0           # the window of a camera that has ended waits this long for it to run again, then closes
+SWITCHED_S = 20.0       # a camera that ends a recording closes its file before it answers
+LOOK_S = 1.0            # the camera is asked this often whether it records and streams
 PIECES = 256            # packets that wait for the window's decoder; the camera drops a reader that falls behind
 
 
@@ -36,6 +46,7 @@ class Shown:
 
     def __init__(self, camera_id):
         self.camera_id = camera_id
+        self.rate = None                    # pictures a second, as the camera counts them (its stream does not say)
 
     def entry(self):
         """The camera's entry in the launcher's record while it runs, else None."""
@@ -66,8 +77,11 @@ class Shown:
     def open(self, entry, going, say):
         """The camera's stream from its newest key picture on, as a file for av.open(); None where there is none (the
         reason has been said).  `going()`: False once the window is to close; `say(text)`: the window's overlay."""
+        from . import cams
         s = Stream(self, entry, going, say)
         if s.begin():
+            fps = (cams.control(entry.get("control"), {"cmd": "status"}, timeout=1.0) or {}).get("fps")
+            self.rate = fps if isinstance(fps, (int, float)) and fps > 0 else None
             return s
         s.close()
         return None
@@ -174,3 +188,91 @@ class Stream:
                 s.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+
+
+class Switch(Player):
+    """The camera's recorder (`what` record) or live stream (`stream`) in the place of the window's own."""
+    stat_sig = Signal(bool)
+
+    def __init__(self, switches, what, icon):
+        super().__init__(what, icon)
+        self.switches, self.what = switches, what
+        self.now = "n/a" if what == "stream" else "off"        # as the camera's status says it
+
+    def state(self): return self.now
+    def available(self): return self.now != "n/a"
+    def is_on(self): return self.now in ("on", "waiting")
+    def is_off(self): return not self.is_on()
+    def on(self): self.switches.ask(self.what, True)
+    def off(self): self.switches.ask(self.what, False)
+    def close(self): pass                   # the window closes: the camera goes on with what it does
+    def get_icon(self): return self.icon if self.now == "on" else self.icon_gray
+
+    @property
+    def target_url(self):
+        """Not None where the camera has a target to stream to (its address stays with the camera)."""
+        return "" if self.available() else None
+
+
+class Switches(QObject):
+    """What of the camera its window switches: `recorder` and `streamer`, kept as the camera says they are."""
+    told = Signal(str)                      # words for the window: why a key did nothing
+
+    def __init__(self, shown):
+        super().__init__()
+        self.shown = shown
+        self.recorder, self.streamer = Switch(self, "record", "rec.png"), Switch(self, "stream", "strm.png")
+        self.q, self.entry = queue.Queue(), None
+        self.going = True
+
+    def start(self):
+        threading.Thread(target=self._run, name="switches", daemon=True).start()
+
+    def stop(self):
+        self.going = False
+        self.q.put(None)
+
+    def ask(self, what, on):
+        self.q.put((what, on))
+
+    def _run(self):
+        while self.going:
+            try:
+                item = self.q.get(timeout=LOOK_S)
+            except queue.Empty:
+                item = None
+            try:
+                if item is not None and self.going:
+                    self._switch(*item)
+                if self.going:
+                    self._look()
+            except RuntimeError:            # the window has gone, and its Qt objects with it
+                return
+
+    def _control(self, request, timeout):
+        """The camera's answer; its entry in the record is read again only when it did not answer (a restart)."""
+        from . import cams
+        for again in (False, True):
+            if again or self.entry is None:
+                self.entry = self.shown.entry()
+            reply = cams.control(self.entry.get("control"), request, timeout=timeout) if self.entry else None
+            if reply is not None:
+                return reply
+        return None
+
+    def _switch(self, what, on):
+        reply = self._control({"cmd": "switch", "what": what, "on": on}, SWITCHED_S)
+        if reply is None:
+            self.told.emit("The camera does not answer")
+        elif reply.get("error") == "unknown_command":
+            self.told.emit(f"This camera was started by an older Sara. After `sara restart {self.shown.camera_id}` "
+                           f"R and T work here")
+        elif not reply.get("ok"):
+            self.told.emit(reply.get("message") or "The camera refused")
+
+    def _look(self):
+        st = self._control({"cmd": "status"}, 3.0) or {}
+        for player, now in ((self.recorder, st.get("record", "off")), (self.streamer, st.get("stream", "n/a"))):
+            if now != player.now:
+                player.now = now
+                player.stat_sig.emit(player.is_on())

@@ -1194,22 +1194,24 @@ def test_a_hidden_window_comes_back_where_it_was(make, app):
     assert w.isVisible() and w.window_state()["geometry"] == "100,120,640,360"
 
 
-def test_the_window_of_a_camera_that_runs_already_leaves_the_camera_s_switches_alone(make, app):
-    """R, T and A in a window `sara show` opened: a few words over the picture, nothing switched, no such icons."""
+def test_the_window_of_a_camera_that_runs_already_switches_its_recording_and_stream_and_has_no_sound(make, app):
+    """R and T in a window `sara show` opened go to the core (there the camera's recorder and stream); A says a few
+    words, and has no icon."""
     w, core = make()
     core.shown = object()
-    for key in (Qt.Key_R, Qt.Key_T, Qt.Key_A):
-        w.set_hlp(None)
+    for key in (Qt.Key_R, Qt.Key_T):
         w.keyPressEvent(QKeyEvent(QEvent.KeyPress, key, Qt.NoModifier))
-        assert not w.osd_hlp.isNull(), key
-    assert core.calls == []
-    w._m_strm, w._m_flag = True, True
+        assert w.osd_hlp.isNull(), key
+    w.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_A, Qt.NoModifier))
+    assert core.calls == ["rec", "strm"] and not w.osd_hlp.isNull()
+    w._m_flag = True
     w.set_bt()
     centre = QPointF(w._m_x + w._m_sz / 2, w._m_y + w._m_sz / 2)
-    assert not w.in_bt(centre, 0) and w.in_bt(centre + QPointF(0, 4 * (w._m_sz + 4)), 4)      # help stays
+    at = lambda i: w.in_bt(centre + QPointF(0, i * (w._m_sz + 4)), i)       # noqa: E731
+    assert [at(i) for i in (0, 1, 2, 4)] == [False, True, False, True]      # no target to stream to, no sound
+    core.streamer.target_url = ""                                           # the camera has one, and keeps it to itself
     core.shown = None
-    w.toggle_recorder()
-    assert core.calls == ["rec"]
+    assert at(0) and at(2)
 
 
 def test_words_over_the_picture_go_by_themselves(make, app):

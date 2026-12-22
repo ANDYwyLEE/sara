@@ -1553,10 +1553,13 @@ def cmd_hide(defaults, env, cams, args):
     ids = args.ids or [k for k in {**running, **shown}
                        if launched_with(running.get(k) or shown[k], args.config)]
     closed, rc, said = close_windows(ids), 0, 0
+    records = {cid for cid, st in _ask_windows({c: running[c] for c in closed if c in running}, {"cmd": "status"}).items()
+               if (st or {}).get("record") in ("on", "waiting")}        # (R in the window began it, and it goes on)
     for cid in ids:
         own = cid in running and str(running[cid].get("mode", "")).startswith("window")
         if cid in closed:
-            print(f"{cid}: window closed" + (", the camera runs on" if cid in running else ""))
+            print(f"{cid}: window closed" + (", the camera runs on" if cid in running else "")
+                  + (" and records" if cid in records else ""))
         elif own:
             reply = control(running[cid].get("control"), {"cmd": "hide"})
             if reply and reply.get("ok"):

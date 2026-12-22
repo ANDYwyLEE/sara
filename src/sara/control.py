@@ -12,6 +12,8 @@ a named pipe, both accessible to this user only. One JSON line in, one JSON line
                         `notes` say what was done in place of what was asked
   {"cmd": "hide"} / {"cmd": "show"}  -> the window off the screen, or on it again and in front (`sara hide`, `sara
                         show`); the camera runs on
+  {"cmd": "switch", "what": "record" | "stream", "on": true | false}  -> {"ok": true, "state": "on"}: the camera
+                        begins or ends its recording or its live stream (R and T of a window `sara show` opened)
   {"cmd": "window"}  -> where the window is: {"ok": true, "geometry", "shown", "zoom", "state", "video"} (view.py)
   {"cmd": "screens"} -> the monitors as the window sees them: {"ok": true, "screens": [...]} (util.qt_screens)
   {"cmd": "look", "path": FILE, "at": T | "from": T, "to": T, "tiles": N, "zoom": ..., "width": W}
@@ -242,6 +244,8 @@ class ControlServer(QObject):
                 return self._no_window()
             (self.view.put_away if cmd == "hide" else self.view.bring_back)()
             return {"ok": True}
+        if cmd == "switch":
+            return self.switch(req.get("what"), req.get("on"))
         if cmd in ("window", "screens"):
             if self.view is None or not hasattr(self.view, "window_state"):
                 return self._no_window()
@@ -382,6 +386,24 @@ class ControlServer(QObject):
             if hasattr(self.view, "isVisible"):
                 st["hidden"] = not self.view.isVisible()             # (`sara hide`)
         return st
+
+    def switch(self, what, on):
+        """Recording or the live stream on or off, whichever was asked for (never a toggle: two windows may ask)."""
+        def no(code, message):
+            return {"ok": False, "error": code, "message": message}
+        player = {"record": getattr(self.core, "recorder", None), "stream": getattr(self.core, "streamer", None)}.get(what)
+        if player is None or not isinstance(on, bool):
+            return no("bad_parameter", "`what` is record or stream, `on` true or false")
+        if _standby(self.core) is not None:
+            return no("failed", f"{self.camera_id} is on standby: it neither records nor streams")
+        if what == "stream" and getattr(player, "target_url", None) is None:
+            return no("failed", f"{self.camera_id} has no live stream (no -t URL)")
+        if on != player.is_on():
+            logging.info(f"[Control] {what} {'on' if on else 'off'} asked for")
+            (player.on if on else player.off)()
+        if on and not player.is_on():
+            return no("failed", f"{self.camera_id} has no picture yet: nothing to {what}")
+        return {"ok": True, "state": _player_state(player)}
 
     def _notes(self):
         """What runs in place of what was asked for: --accel that is not in use, an encoder that is not the

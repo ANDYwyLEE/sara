@@ -117,6 +117,11 @@ class SaraCore(QObject):
             self.recorder.set_interval(record_interval)
 
         self.streamer = AVStreamer(target_url, self.stream_q, self.vid_worker, accel, encoder)
+        self.switches = None
+        if shown is not None:           # the camera's recorder and stream in place of this window's own
+            from .showing import Switches
+            self.switches = Switches(shown)
+            self.recorder, self.streamer = self.switches.recorder, self.switches.streamer
         self.pending_auto_streamer = target_url is not None
 
         self.pending_auto_record = auto_record
@@ -137,7 +142,7 @@ class SaraCore(QObject):
     @Slot(bool)
     def _bt_stat(self, stat):
         logging.trace(f"[SaraCore] button status changed: {stat}")
-        if self.awake.set(self.recorder.is_on() or self.streamer.is_on()):
+        if self.shown is None and self.awake.set(self.recorder.is_on() or self.streamer.is_on()):
             QTimer.singleShot(AWAKE_CHECK_MS, self.awake.check)
         self.bt_sig.emit()
 
@@ -184,9 +189,13 @@ class SaraCore(QObject):
 
     def start(self):
         self.vid_worker.start()
+        if self.switches is not None:
+            self.switches.start()
 
     def stop(self):
         """Close outputs, then the decoder; False if the decoder thread is still busy (a blocking open)."""
+        if self.switches is not None:
+            self.switches.stop()
         self.recorder.close()
         self.streamer.close()
         self.audio.close()
