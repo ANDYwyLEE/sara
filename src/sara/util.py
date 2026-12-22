@@ -106,6 +106,46 @@ NO_DISPLAY = ("no display in this session (DISPLAY and WAYLAND_DISPLAY are not s
               "Windows that run are reached from any shell (`sara place`, `sara screens`).")
 
 
+DISPLAY_ANSWER_S = 5.0      # an X server that takes a connection and stays silent is not waited for longer
+
+
+def display_refuses(env):
+    """Why a window cannot open on the X display that `env` names, or None: it can, or that cannot be told (another
+    platform, no libxcb).  A DISPLAY outlives its desktop (a tmux or ssh shell after a logout), and one may be another
+    user's; Qt then aborts with the advice to install the application again."""
+    if not LINUX or not env.get("DISPLAY"):
+        return None
+    platform = (window_platform(env)[0] or env.get("SARA_QT_PLATFORM") or env.get("QT_QPA_PLATFORM") or "")
+    if platform.split(":")[0].strip() not in ("", "xcb"):
+        return None
+    if env.get("XAUTHORITY") != os.environ.get("XAUTHORITY"):
+        return None                     # libxcb reads this process's own
+    box = []
+
+    def ask():
+        import ctypes
+        try:
+            xcb = ctypes.CDLL("libxcb.so.1")
+            xcb.xcb_connect.restype = ctypes.c_void_p
+            xcb.xcb_connect.argtypes = [ctypes.c_char_p, ctypes.c_void_p]
+            xcb.xcb_connection_has_error.argtypes = xcb.xcb_disconnect.argtypes = [ctypes.c_void_p]
+            c = xcb.xcb_connect(os.fsencode(env["DISPLAY"]), None)
+            box.append(xcb.xcb_connection_has_error(c) != 0)
+            xcb.xcb_disconnect(c)
+        except (OSError, AttributeError):
+            pass                        # no such library: Qt says what it finds
+
+    import threading
+    t = threading.Thread(target=ask, daemon=True)
+    t.start()
+    t.join(DISPLAY_ANSWER_S)
+    if not box or not box[0]:
+        return None
+    return (f"the display {env['DISPLAY']} cannot be opened: no desktop session answers there now, or it does not let "
+            f"this login in. A camera window needs the display of a desktop session that is logged in (`echo $DISPLAY` "
+            f"in one of its terminals says its name)")
+
+
 def is_msys():
     # MSYS2, Cygwin, Git Bash 등을 탐지
     term = os.environ.get("MSYSTEM", "").lower()

@@ -54,6 +54,7 @@ class SaraCore(QObject):
                  events_dir=None,
                  motion_regions=None,
                  standby=None,
+                 shown=None,
         ):
         super().__init__()
 
@@ -89,8 +90,9 @@ class SaraCore(QObject):
         os.makedirs(self.snapshot_dir, exist_ok=True)
 
         self.standby = standby          # standby.Standby of `sara standby ID`; None: a camera as ever
+        self.shown = shown              # showing.Shown of `sara show ID`: a window on a camera that runs already
         self.vid_worker = VideoWorker(url, fps, opengl, accel, headless, ffmpeg, gpu=gpu, recent=recent,
-                                      standby=standby)
+                                      standby=standby, shown=shown)
         self.vid_worker.kept_only = bool(headless and recent and not auto_record and target_url is None)
         if events_dir:                  # --events: what happened goes to events/NAME/ as well (activity.py)
             from .activity import Activity

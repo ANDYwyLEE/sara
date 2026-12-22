@@ -1107,9 +1107,10 @@ COMMANDS = {
             "**As it was, and the launcher.** Before rearranging windows a person arranged, keep their arrangement "
             "with `sara layout save NAME` (the open windows' places and zooms, written to `NAME.json` in "
             "Sara's layouts folder); `sara layout apply NAME` moves the open windows back there, `sara layout list` names "
-            "the saved ones. These and `sara start ID ...` (opens a camera's window) and `sara stop ID ...` (ends "
-            "the camera) are the launcher's commands: run them as written here; they print lines for people, take "
-            "no `--json` (exit code 0 when done) and have no page of their own (`sara --help` lists them all). Start a camera only when the person asked for that camera's "
+            "the saved ones. These and `sara start ID ...` (starts a camera with its window), `sara stop ID ...` "
+            "(ends the camera), `sara show ID ...` (a window on a camera that runs without one) and `sara hide ID ...` "
+            "(the window off the screen, the camera runs on) are the launcher's commands: run them as written here; "
+            "they print lines for people, take no `--json` (exit code 0 when done) and have no page of their own (`sara --help` lists them all). Start a camera only when the person asked for that camera's "
             "window, and stop only one they named. Windows also remember their own place and zoom across "
             "restarts.",
             "**The shape.** Without `--fill` a window has the shape of what it shows (its zoomed region, else the "
@@ -3001,8 +3002,7 @@ EXAMPLES = {'GET /v1/cameras': {'status': 401,
                       'stdout': 'porch  not_running: porch is not running: its window is placed once it runs.\n'
                                 '       hint: sara start porch\n'
                                 'gate  no_window: gate has no window (it runs headless, as `sara record` starts '
-                                'it): there is nothing to place; its owner opens one with `sara stop gate` and '
-                                '`sara start gate`.\n'},
+                                'it): there is nothing to place; `sara show gate` opens a window on it.\n'},
  'samples gate --from 02:13:18 --to 02:13:24 --json': {'exit': 0,
                                                        'stdout': '{"ok": true, "camera": "gate", "from": {"t": '
                                                                  '1797041598.0, "time": "2026-12-12 02:13:18.0"}, '

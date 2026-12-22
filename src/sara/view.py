@@ -112,6 +112,7 @@ class Sara(QOpenGLWindow):
         self._m_y = 0 # left-top y-coordinate
         self._m_area = (0,0,0,0)
         self._m_strm = self.core.streamer.target_url is not None
+        self._said = None   # the words say() put over the picture last
 
         self.key_hdlr = KeyHdlr(self)
         km = self.key_hdlr.get_modifier()
@@ -433,7 +434,8 @@ class Sara(QOpenGLWindow):
         p.end()
         self.osd_txt = img
 
-    def set_hlp(self, text=None):
+    def set_hlp(self, text=None, size=None):
+        """The help over the picture, or a few words of say() in the size of the status texts (`size`)."""
         if not self.is_running: return
         if not text:
             # Helper.off() emits None through a Signal(str), which arrives here as "": treat both as
@@ -446,7 +448,7 @@ class Sara(QOpenGLWindow):
         _min, _max, _base = 6, 12, 80
         if MAC: _min, _max, _base = 5, 14, 50
         if WINDOWS: _min, _max, _base = 5, 14, 70
-        fsize = min(_max, max(_min, int(dim / _base)))
+        fsize = size or min(_max, max(_min, int(dim / _base)))
         img = self._osd_image()
         p = QPainter(img)
         p.setRenderHint(QPainter.Antialiasing, True)
@@ -505,11 +507,12 @@ class Sara(QOpenGLWindow):
             _y1 = _y + (sz + gap) * idx
             p.drawImage(QRect(_x, _y1, sz, sz), icon)
 
-        if self.core.is_streamer_on() or (self._m_flag and self._m_strm):
+        own = self._m_flag and not self._shows_only()       # (the camera's switches are not this window's there)
+        if self.core.is_streamer_on() or (own and self._m_strm):
             icon_at(self.core.get_streamer_icon(), 0)
-        if self.core.is_recorder_on() or self._m_flag:
+        if self.core.is_recorder_on() or own:
             icon_at(self.core.get_recorder_icon(), 1)
-        if self.core.is_audio_on() or self._m_flag:
+        if self.core.is_audio_on() or own:
             icon_at(self.core.get_audio_icon(), 2)
         if self.helper.is_on() or self._m_flag:
             icon_at(self.helper.get_icon(), 4)
@@ -519,6 +522,7 @@ class Sara(QOpenGLWindow):
 
     def in_bt(self, pos, idx):
         if idx == 0 and not self._m_strm: return False
+        if idx in (0, 1, 2) and self._shows_only(): return False       # (no such icon there)
         ex, ey = pos.x(), pos.y()
         x = self._m_x
         # Calculate y for the idx-th button
@@ -621,6 +625,30 @@ class Sara(QOpenGLWindow):
         self.update()
         return notes
 
+    def put_away(self):
+        """`sara hide`: the window off the screen while the camera runs on (its recording, stream and memory too)."""
+        self._persist(force=True)
+        self.hide()
+
+    def bring_back(self):
+        """`sara show`: the window on the screen again where it was, in front of others."""
+        if self.isVisible() and self._away():
+            self.hide()                         # on another workspace: a window that is mapped again comes to this one
+        if self.windowState() & Qt.WindowMinimized:
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        if self.visibility() in (QWindow.Visibility.Hidden, QWindow.Visibility.Minimized):
+            normal, g = self._is_normal_state(), self._normal_geometry()
+            if normal and not self.wm:
+                self.setGeometry(g)             # asked for anew: a window manager places a window that is mapped again
+            self.show()
+            if self.wm:                         # (the compositor maps it as a new window)
+                self.wm = Placer.for_session()
+                self._set_geometry(g.x(), g.y(), g.width(), g.height())
+                self._wm_attach_t0 = time.monotonic()
+                self._wm_timer.start()
+        self.raise_()
+        self.update()
+
     def _away(self):
         """On another workspace than the one in view (`sara place`'s state hidden): Qt says hidden, or on X11 the
         window's workspace is not the current one (a window manager may call it minimized there, or say nothing)."""
@@ -636,7 +664,7 @@ class Sara(QOpenGLWindow):
         ("x,y,w,h": its normal geometry also while it is fullscreen, maximized, minimized or hidden, where it
         returns to), `shown` the rectangle it covers now (null while minimized or hidden), `zoom` the region it
         shows, `state` normal, fullscreen, maximized, minimized or hidden (not shown and not minimized: on another
-        workspace, where the window manager unmaps it), `video` the picture's width and height (null before
+        workspace, where the window manager unmaps it, or put away by `sara hide`), `video` the picture's width and height (null before
         the first picture)."""
         vis = self.visibility()
         state = ("hidden" if self._away() else
@@ -659,17 +687,44 @@ class Sara(QOpenGLWindow):
         from .util import qt_screens
         return qt_screens()
 
+    def _shows_only(self):
+        """Is this the window `sara show` opened on a camera that runs without one (showing.py)?"""
+        return getattr(self.core, "shown", None) is not None
+
+    def say(self, text, seconds=4.0):
+        """A few words over the picture, for a moment."""
+        if self.helper.is_on():
+            self.helper.off()
+        self.set_hlp(text, 14)
+        self.update()
+        self._said = said = object()
+
+        def done():
+            if self._said is said and not self.helper.is_on():
+                self.set_hlp(None)
+        QTimer.singleShot(int(seconds * 1000), done)
+
+    def _camera_s_own(self, what):
+        """R, T and A in a window that only shows a camera -> True once it has said so."""
+        if not self._shows_only():
+            return False
+        self.say(f"This window only shows the camera. {what}")
+        return True
+
     def toggle_streamer(self):
+        if self._camera_s_own("Its live stream is the camera's own."): return
         self.core.toggle_streamer()
         self.set_bt()
         self.update()
 
     def toggle_recorder(self):
+        if self._camera_s_own("Recording is the camera's own: it goes on, or not, without this window."): return
         self.core.toggle_recorder()
         self.set_bt()
         self.update()
 
     def toggle_audio(self):
+        if self._camera_s_own("There is no sound here: `sara start` opens a window with sound."): return
         self.core.toggle_audio()
         self.set_bt()
         self.update()

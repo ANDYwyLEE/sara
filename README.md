@@ -50,6 +50,7 @@ More than one camera: put them in `cameras.ini`, which lives in Sara's settings 
 ./sara init                             # or by hand: a cameras.ini from the example to edit, one [section] per camera
 ./sara start                            # a window per enabled camera (Windows: sara start)
 ./sara record                           # the same without windows, recording from the first frame
+./sara show                             # windows on cameras that run without one; ./sara hide takes them away, the cameras run on
 ./sara run frontdoor -r                 # one camera in this terminal; extra args go to the camera
 ./sara layout save work                 # remember the whole wall; ./sara start --layout work brings it back
 ./sara place a b c d e f --screen 1 --grid 3x2   # six windows three by two on the left monitor (sara screens: the monitors)
@@ -148,13 +149,14 @@ The code is the package `sara` in `src/sara/` (`pip install -e .` installs it fr
 | File | Role |
 |---|---|
 | `camera.py` | one camera's process: command line, logging, Qt application, shutdown |
-| `cams.py`, and `sara`, `sara.bat`, `cameras.example.ini` in the checkout | the `sara` command (`sara start / record / run / stop / restart / status / list / find / layout`), its implementation and the camera-list template (`cameras.ini` is git-ignored) |
+| `cams.py`, and `sara`, `sara.bat`, `cameras.example.ini` in the checkout | the `sara` command (`sara start / record / run / show / hide / stop / restart / status / list / find / layout`), its implementation and the camera-list template (`cameras.ini` is git-ignored) |
 | `saracore.py` | per-camera controller: worker, recorder, streamer, audio, snapshots |
 | `awake.py` | the computer does not go to sleep by itself while a camera records or streams (macOS, Windows, Linux) |
 | `control.py` | the camera's control channel (`sara stop / status / layout apply` talk to a running camera through it) |
 | `camfind.py` | `sara find`: the search for cameras on the network (ONVIF discovery, RTSP), the question to a camera for its stream, the section written to `cameras.ini` |
 | `doctor.py` | `sara doctor`: versions, GPU and OpenGL driver, the FFmpeg build, audio devices, a masked summary of the configuration, checks |
 | `videoworker.py` | connect / decode thread, HW decoder selection, URI resolution, frame fan-out |
+| `showing.py` | `sara show`: a window's video from the running camera's control channel in place of the camera |
 | `view.py`, `saragl.py` | frameless window, OSD, geometry, zoom; OpenGL shader renderer |
 | `avwriter.py` | encoder selection, timestamps, `-vf` graph, muxing to files and live targets |
 | `recorder.py`, `streamer.py`, `recworker.py` | segment rotation, stream lifecycle, encoder threads |

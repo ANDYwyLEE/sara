@@ -215,7 +215,7 @@ def test_fullscreen_on_another_screen_and_back(windows):
 def test_cameras_without_a_window_and_a_camera_that_does_not_run(windows):
     got, out = run(windows, "place porch gate kitchen --json")
     assert out["exit"] == 1 and [r.get("error") for r in got] == ["not_running", "no_window", None]
-    assert got[0]["hint"] == "sara start porch" and "sara stop gate" in got[1]["message"]
+    assert got[0]["hint"] == "sara start porch" and "`sara show gate`" in got[1]["message"]
     got, _ = run(windows, "place --json")
     assert "gate" not in [r["camera"] for r in got]                          # without ids: windows alone
 

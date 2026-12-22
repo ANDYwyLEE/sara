@@ -30,7 +30,7 @@ def test_a_picture_is_converted_on_the_thread_that_asks():
     before = _threads()
     rgba = dispframe.rgba_array(frame)              # the scaler lives as long as the picture it was made for
     assert rgba.shape == (1080, 1920, 4)
-    assert _threads() == before, "the conversion started threads of its own"
+    assert _threads() <= before, "the conversion started threads of its own"
     assert util.CONV_THREADS == 1
 
 

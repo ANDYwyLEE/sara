@@ -35,6 +35,7 @@ from .recent import Recent
 from .activity import Activity
 from .keypictures import KeyPictures, enabled as key_pictures_enabled
 from .standby import facts_text as standby_facts_text
+from .showing import GONE_S as SHOWN_GONE_S
 
 import av
 from av.codec.hwaccel import HWAccel, hwdevices_available
@@ -832,8 +833,11 @@ class VideoWorker(QThread):
     sz_sig = Signal(int, int) # (w, h)
     exit_sig = Signal()
 
-    def __init__(self, url, fps_disp, opengl, accel, headless, ffmpeg, gpu=None, recent=0.0, standby=None):
+    def __init__(self, url, fps_disp, opengl, accel, headless, ffmpeg, gpu=None, recent=0.0, standby=None,
+                 shown=None):
         super().__init__()
+        # sara show: the video comes from the camera that runs already, not from its address (showing.Shown)
+        self.shown = shown
         # sara standby: no connection until a picture is asked for (standby.Standby; None: a camera as ever)
         self.standby = standby
         self._short_ok = True           # (on standby) short probing gives this camera's codec and size
@@ -921,9 +925,11 @@ class VideoWorker(QThread):
         # motion by pictures: each key picture made small and compared with the one before, on a thread of its
         # own (keypictures.py); None where SARA_MOTION_PICTURES=0
         self.key_pictures = KeyPictures(lambda t, cells, region: self._note("pictures", t, cells, region)) \
-            if key_pictures_enabled() and standby is None else None
-        if standby is not None:
+            if key_pictures_enabled() and standby is None and shown is None else None
+        if standby is not None or shown is not None:
             self.activity = None        # on standby nothing is recorded of what happens, and no motion is looked for
+        if shown is not None:
+            self.recent = None          # (`sara look` and the rest ask the camera itself, never its window)
 
     def width(self): return self._size[0]
     def height(self): return self._size[1]
@@ -984,6 +990,10 @@ class VideoWorker(QThread):
 
         if self.standby is not None:
             self._run_standby()
+            logging.debug("[VideoWorker] loop finished")
+            return
+        if self.shown is not None:
+            self._run_shown()
             logging.debug("[VideoWorker] loop finished")
             return
 
@@ -1179,6 +1189,57 @@ class VideoWorker(QThread):
             logging.trace(f"[VideoWorker] Exception Traceback: {traceback.format_exc()}")
             self.clock.sleep(10000)
         return None
+
+    # ------------------------------------------------------------------ sara show (showing.py)
+    def _run_shown(self):
+        """The window of a camera that runs without one: the running camera's stream, opened again whenever it ends
+        (the camera was restarted, its video changed, this window fell behind).  The window closes when the camera
+        has been gone for SHOWN_GONE_S, or runs with a window of its own."""
+        shown, gone = self.shown, None
+        while self.run_flag:
+            entry = shown.entry()
+            if entry is None:
+                now = time.monotonic()
+                if gone is None:
+                    gone = now
+                    logging.info(f"[Show] {shown.camera_id} has stopped: waiting {SHOWN_GONE_S:.0f} s for it to run again")
+                if now - gone >= SHOWN_GONE_S:
+                    logging.info(f"[Show] {shown.camera_id} did not come back: the window closes")
+                    self.exit_sig.emit()
+                    return
+                self.stat_sig.emit("The camera has stopped")
+                self.clock.sleep(500)
+                continue
+            gone = None
+            if shown.has_window(entry):
+                logging.info(f"[Show] {shown.camera_id} runs with a window of its own: this one closes")
+                self.exit_sig.emit()
+                return
+            self._session_frames, self._read_limit_s = 0, None
+            stream = shown.open(entry, lambda: self.run_flag, self.stat_sig.emit)
+            if stream is None:
+                self.clock.sleep(1000)
+                continue
+            container = None
+            try:
+                container = av.open(stream, format="matroska")
+                self._stream_loop(container, f"the running {shown.camera_id}")
+            except Exception as e:
+                if self.run_flag and stream.why is None:
+                    errstr = _short_err(e)
+                    self.stat_sig.emit(f"Stream error:\n{errstr}")
+                    self._log_fail(errstr, f"[Show] the camera's stream failed: {_mask(str(e))}", logging.ERROR)
+                    logging.trace(f"[Show] Exception Traceback: {traceback.format_exc()}")
+            finally:
+                if container is not None:
+                    with contextlib.suppress(Exception):
+                        container.close()
+                stream.close()
+            if self.run_flag:
+                if stream.why:
+                    logging.info(f"[Show] the camera's stream ended ({stream.why[0]}): {stream.why[1]}")
+                # at once after an ordinary end; a stream that gives no picture is not asked for in a hurry
+                self.clock.sleep(100 if self._session_frames else 1000)
 
     # ------------------------------------------------------------------ sara standby (standby.py)
     def _run_standby(self):

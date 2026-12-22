@@ -12,6 +12,7 @@ on:
       - requirements-dev.txt
       - src/sara/cams.py
       - src/sara/control.py
+      - src/sara/showing.py              # the window of a camera that runs without one reads its control channel
       - src/sara/activity.py               # the event files: notes and the camera's records appended together (the Windows lock)
       - src/sara/serve.py
       - src/sara/places.py                 # where each system keeps the user's files (known folders, OneDrive)

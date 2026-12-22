@@ -204,6 +204,9 @@ def build_parser():
     # `sara standby ID` (cams.cmd_standby): no connection until a picture is asked for (standby.py); the camera's own
     # options that would show, record, stream, encode, write events or use a GPU do not apply then
     parser.add_argument("--standby", action="store_true", help=argparse.SUPPRESS)
+    # `sara show ID` (cams.cmd_show): a window on the camera that runs already (showing.py); of the camera's own
+    # options those of the window and of the decoder apply
+    parser.add_argument("--show", action="store_true", help=argparse.SUPPRESS)
     return parser
 
 

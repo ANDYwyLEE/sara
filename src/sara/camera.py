@@ -21,6 +21,7 @@ except ImportError as e:          # Windows' Smart App Control refusing a module
 from . import places    # noqa: E402  (where recordings and snapshots go)
 from . import logsync   # installs logging.verbose / logging.trace before any module logs
 from .util import (parse_time, mask_url, NATIVE_APP_ID, window_platform, no_display, NO_DISPLAY, utf8_stdio, MAC,
+                  display_refuses,
                   driver_own_libgl, opengl_needs, opaque_windows)
 from .saraargs import build_parser
 
@@ -152,6 +153,19 @@ if __name__ == "__main__":
         args.target, args.encoder, args.accel, args.gpu = None, None, None, None
         args.events, args.events_dir = False, None
         recent = standby.idle_s             # memory as long as the idle time; emptied at every disconnect
+    shown = None
+    if args.show:
+        # `sara show ID` (showing.py): a window on the camera that runs already, and nothing but that.  Recording,
+        # streaming, events and memory are the running camera's, whatever its opts say (-r, -t URL, --events ...);
+        # its address is not opened, it names the window's remembered place
+        if not camera_id:
+            sys.exit("--show is what `sara show ID` starts a window with: it needs --camera ID")
+        from .showing import Shown
+        shown = Shown(camera_id)
+        args.headless, args.auto_record, args.auto_audio = False, False, False
+        args.target, args.encoder = None, None
+        args.events, args.events_dir, motion_area, motion_ignore = False, None, [], []
+        recent = 0
 
     # Validate the log level
     log_level = args.log_level
@@ -200,6 +214,10 @@ if __name__ == "__main__":
     else:
         if no_display(os.environ):
             logging.critical("❌ " + NO_DISPLAY[0].upper() + NO_DISPLAY[1:])
+            sys.exit(-1)
+        why = display_refuses(os.environ)
+        if why:                      # Qt would abort here, with the advice to install it again
+            logging.critical("❌ " + why[0].upper() + why[1:])
             sys.exit(-1)
         platform, note = window_platform(os.environ)     # XWayland on a Wayland session, whatever the desktop exports
         if platform:
@@ -276,6 +294,7 @@ if __name__ == "__main__":
         events_dir=events_dir,
         motion_regions=(motion_area, motion_ignore),
         standby=standby,
+        shown=shown,
     )
 
     sara = None
@@ -302,7 +321,7 @@ if __name__ == "__main__":
 
     # `sara keep`: a camera started from cameras.ini enforces its own rule (keep.py); one started by hand has none
     keeper = None
-    if camera_id and config and standby is None:        # (on standby it writes nothing: no rule to keep)
+    if camera_id and config and standby is None and shown is None:      # (those write nothing: no rule to keep)
         keeper = start_keeper(config, camera_id, core)
 
     control = None

@@ -10,6 +10,8 @@ a named pipe, both accessible to this user only. One JSON line in, one JSON line
   {"cmd": "place", "geometry": "x,y,w,h", "zoom": "rx,ry,rw,rh", "fullscreen": "on" | "off", "screen": "x,y,w,h",
    "front": true}    -> moves the window (`sara layout apply`, `sara place`), each part optional; the reply's
                         `notes` say what was done in place of what was asked
+  {"cmd": "hide"} / {"cmd": "show"}  -> the window off the screen, or on it again and in front (`sara hide`, `sara
+                        show`); the camera runs on
   {"cmd": "window"}  -> where the window is: {"ok": true, "geometry", "shown", "zoom", "state", "video"} (view.py)
   {"cmd": "screens"} -> the monitors as the window sees them: {"ok": true, "screens": [...]} (util.qt_screens)
   {"cmd": "look", "path": FILE, "at": T | "from": T, "to": T, "tiles": N, "zoom": ..., "width": W}
@@ -235,6 +237,11 @@ class ControlServer(QObject):
         if cmd == "place":
             return self.place(req.get("geometry"), req.get("zoom"), req.get("fullscreen"), req.get("screen"),
                               bool(req.get("front")))
+        if cmd in ("hide", "show"):
+            if self.view is None or not hasattr(self.view, "put_away"):
+                return self._no_window()
+            (self.view.put_away if cmd == "hide" else self.view.bring_back)()
+            return {"ok": True}
         if cmd in ("window", "screens"):
             if self.view is None or not hasattr(self.view, "window_state"):
                 return self._no_window()
@@ -372,6 +379,8 @@ class ControlServer(QObject):
             g = self.view.geometry()
             st["geometry"] = f"{g.x()},{g.y()},{g.width()},{g.height()}"
             st["fullscreen"] = bool(self.view.is_fullscreen())
+            if hasattr(self.view, "isVisible"):
+                st["hidden"] = not self.view.isVisible()             # (`sara hide`)
         return st
 
     def _notes(self):

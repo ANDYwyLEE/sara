@@ -303,3 +303,25 @@ def test_status_carries_the_regions_motion_by_pictures_watches(app, address):
         assert "motion_area" not in st and "motion_ignore" not in st
     finally:
         server.server.close()
+
+
+def test_a_window_is_hidden_and_shown_and_a_camera_without_one_says_so(app, address):
+    class Window(View):
+        on = True
+        def put_away(self): self.on = False
+        def bring_back(self): self.on = True
+        def isVisible(self): return self.on
+
+    view = Window()
+    server = ControlServer(address, "cam1", Core(), view, lambda: None)
+    assert server.listen()
+    try:
+        hidden, st, shown, st2 = ask_all(app, server, [{"cmd": "hide"}, {"cmd": "status"}, {"cmd": "show"},
+                                                       {"cmd": "status"}])
+        server.view = None
+        none, = ask_all(app, server, [{"cmd": "hide"}])
+    finally:
+        server.close()
+    assert hidden == shown == {"ok": True} and st["hidden"] is True and st2["hidden"] is False
+    assert "window hidden" in cams.live_state(st) and "window hidden" not in cams.live_state(st2)
+    assert none["error"] == "no_window"

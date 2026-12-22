@@ -86,6 +86,10 @@ sara - start and stop the Sara cameras listed in cameras.ini (template: cameras.
   sara restart [ID ...] [camera options]  stop, then start again as launched (record stays record, layout stays)
   sara standby ID [ID ...]                 cameras that wait without a connection: a still, clip or stream asked of
                                            one connects it, a minute without use disconnects it (start takes it over)
+  sara show   [ID ...] [--layout NAME]     a window on cameras that run without one (every one, or the given ids);
+                                           the camera runs on as it is, and closing the window does not end it
+  sara show   [ID ...] --toggle            the windows off the screen where one is on it, else on it (for a hotkey)
+  sara hide   [ID ...]                     the windows off the screen; the cameras run on
   sara status                              launched cameras: running or exited, uptime, recording/stream state
 {api_usage}
   sara list                                cameras, enabled state and options (passwords masked)
@@ -117,7 +121,8 @@ restart remembers each camera's mode and layout, not options typed after start: 
 """
 
 try:
-    from .util import mask_url, window_title, printable, parse_geom, parse_zoom, no_display, NO_DISPLAY, parse_when
+    from .util import mask_url, window_title, printable, parse_geom, parse_zoom, no_display, NO_DISPLAY, parse_when, \
+        display_refuses
 except Exception:  # pragma: no cover - util.py missing only in a broken checkout
     def mask_url(u): return u
     def window_title(n): return f"Sara - {n}" if n else "Sara"
@@ -125,6 +130,7 @@ except Exception:  # pragma: no cover - util.py missing only in a broken checkou
     def parse_geom(t): return t
     def parse_zoom(t): return t
     def no_display(env): return False
+    def display_refuses(env): return None
     def parse_when(t, now=None): raise ValueError("util.py is missing")
     NO_DISPLAY = ""
 from . import api                          # noqa: E402  (the five commands for programs: their lines below come from it)
@@ -306,7 +312,8 @@ def tile_flags(chosen, pids, defaults, extra, record, layout):
         if old and alive(old["pid"]):
             continue
         argv = command(cam, defaults, extra, record, layout)
-        if not mode_of(argv).startswith("window") or has_flag(argv, {"--geometry", "--tile"}):
+        window = "--show" in extra or mode_of(argv).startswith("window")       # (show: whatever the camera's opts say)
+        if not window or has_flag(argv, {"--geometry", "--tile"}):
             continue
         try:
             if store is not None and store.read(url_hash(cam.url))[0]:
@@ -585,12 +592,50 @@ def read_pids():
     return {k: (v if isinstance(v, dict) else {"pid": int(v), "mode": "?"}) for k, v in raw.items()}
 
 
-def write_pids(d):
-    os.makedirs(os.path.dirname(PIDS), exist_ok=True)
-    tmp = PIDS + ".tmp"                  # replace, never truncate: a reader must not see a half-written file
+def write_pids(d, path=None):
+    path = path or PIDS
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"                  # replace, never truncate: a reader must not see a half-written file
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(d, f, indent=2)
-    os.replace(tmp, PIDS)
+    os.replace(tmp, path)
+
+
+def shown_path():
+    """The record of the windows `sara show` opened, beside the pid file: {camera id: its window's process}, entries
+    like the pid file's.  A file of its own: every entry of the pid file is a camera."""
+    return os.path.join(os.path.dirname(PIDS), "windows.json")
+
+
+def read_shown():
+    """The windows of `sara show` that are open: {camera id: entry}, each with mode `window`."""
+    try:
+        with open(shown_path(), encoding="utf-8") as f:
+            raw = json.load(f)
+        return {k: dict(v, mode="window") for k, v in raw.items() if window_runs(v)}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return {}                        # (a window more than one is no harm; a camera started twice is)
+
+
+def window_runs(entry):
+    """Is this entry of windows.json a window that runs?  The record outlives a reboot, after which its process ids are
+    others': a camera may have got one, and `sara hide` must not end that camera."""
+    pid = int(entry["pid"])
+    if not alive(pid):
+        return False
+    if not WINDOWS:
+        return "--show" in (cmdline(pid) or "").split()
+    return (time.time() - entry.get("started", 0) < START_ANSWER_S                      # (it may still be loading)
+            or control(entry.get("control"), {"cmd": "status"}, timeout=1.0) is not None)
+
+
+def with_windows(entries):
+    """Entries of running cameras, for the commands that are about windows: where `sara show` opened a window on a
+    camera, the entry of that window's process in place of the camera's (`place`, `screens`, `layout`).  Every other
+    command goes to the camera."""
+    return {**entries, **{k: v for k, v in read_shown().items() if k in entries}}
 
 
 @contextlib.contextmanager
@@ -978,6 +1023,7 @@ class Args:
     def __init__(self, ids=(), extra=(), layout=None, timeout=None, id=None, config=INI):
         self.ids, self.extra, self.layout, self.timeout, self.id = list(ids), list(extra), layout, timeout, id
         self.config = config
+        self.toggle = False                             # sara show --toggle
 
 
 def stop_entries(pids, targets, timeout):
@@ -1125,7 +1171,7 @@ def cmd_start(defaults, env, cams, args, record=False, standby=False):
     pids = read_pids()
     sweep_controls(pids)
     stagger = float(defaults.get("stagger", 0.5)) if defaults else 0.5
-    launched, failed, mac_said = [], 0, False
+    launched, failed, mac_said, no_window = [], 0, False, None
     layout = load_layout(args.layout) if args.layout else None
     if layout and not args.ids:
         # a layout says which cameras are open, `enabled` does not apply
@@ -1146,7 +1192,10 @@ def cmd_start(defaults, env, cams, args, record=False, standby=False):
                 continue
             old = None
         if old and alive(old["pid"]):
-            print(f"{cam.id}: already running (pid {old['pid']}, {old['mode']})")
+            print(f"{cam.id}: already running (pid {old['pid']}, {old['mode']})"
+                  + (f"; `sara show {cam.id}` opens a window on it" if str(old["mode"]).startswith("headless")
+                     and not standby and not record and not has_flag(["", "", *CAMERA, *args.extra], HEADLESS_FLAGS)
+                     else ""))
             continue
         if old:
             forget_control(old)             # it ended without a `sara stop`: its entry is replaced below
@@ -1159,8 +1208,10 @@ def cmd_start(defaults, env, cams, args, record=False, standby=False):
             failed += 1
             continue
         why = refusal(cam, defaults)
-        if not why and mode.startswith("window") and no_display(child_env(env)):
-            why = NO_DISPLAY if not failed else "no display in this session"       # the long form once
+        if not why and mode.startswith("window"):
+            if no_window is None:
+                no_window = window_refusal(env)                          # (asked once for all of them)
+            why = no_window[1 if failed else 0] if no_window else None          # (the long form once)
         if why:
             print(f"{cam.id}: refused - {why}")
             failed += 1
@@ -1299,6 +1350,7 @@ def left_alone(pids, config):
 def cmd_stop(defaults, env, cams, args):
     pids = read_pids()
     sweep_controls(pids)
+    close_windows([k for k, v in read_shown().items() if (k in args.ids if args.ids else launched_with(v, args.config))])
     targets = {k: v for k, v in pids.items() if (k in args.ids if args.ids else launched_with(v, args.config))}
     notes = [] if args.ids else left_alone(pids, args.config)
     if not targets:
@@ -1351,12 +1403,185 @@ def cmd_restart(defaults, env, cams, args):
     return rc
 
 
+def window_refusal(env):
+    """Why no camera window can open from here: (in full, in short), or () where one can."""
+    e = child_env(env)
+    if no_display(e):
+        return NO_DISPLAY, "no display in this session"
+    why = display_refuses(e)
+    return (why, f"the display {e['DISPLAY']} cannot be opened") if why else ()
+
+
+def window_log(cid):
+    """The name of a window's log among the cameras' (log_shown, open_log): ID.window.log."""
+    return f"{cid}.window"
+
+
+SHOW_STAGGER_S = 0.1        # between the windows of one `sara show`: they ask nothing of the cameras' network
+
+
+def close_windows(ids, timeout=10.0):
+    """Close the windows `sara show` opened on these cameras and wait until they have gone -> the ids that had one.
+    The cameras run on."""
+    shown = read_shown()
+    mine = {cid: shown[cid] for cid in ids if cid in shown}
+    if not mine:
+        return []
+    for cid, e in mine.items():
+        with contextlib.suppress(OSError):
+            interrupt(e["pid"], e.get("control"))
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and any(alive(e["pid"]) for e in mine.values()):
+        time.sleep(0.1)
+    for cid, e in mine.items():
+        if alive(e["pid"]):                             # nothing is lost with it: the camera is another process
+            with contextlib.suppress(OSError):
+                os.kill(e["pid"], signal.SIGTERM if WINDOWS else signal.SIGKILL)
+        forget_control(e)
+        shown.pop(cid, None)
+    write_pids(shown, shown_path())
+    return list(mine)
+
+
+def cmd_show(defaults, env, cams, args):
+    """`sara show`: a window on cameras that run already.  One that runs without a window gets a process of its own
+    that shows the running camera's stream (showing.py); a window that `sara hide` put away comes back.  No camera
+    is started or stopped by it."""
+    running = {k: v for k, v in read_pids().items() if alive(v["pid"])}
+    layout = load_layout(args.layout) if args.layout else None
+    if args.ids:
+        chosen = select(cams, args.ids, only_enabled=False)
+    else:
+        chosen = [c for c in cams if c.id in running and launched_with(running[c.id], args.config)
+                  and (not layout or c.id in layout["cameras"])]
+        waiting = [c.id for c in chosen if running[c.id].get("mode") == STANDBY and not layout]
+        chosen = [c for c in chosen if c.id not in waiting]
+        if waiting and not args.toggle:         # a window would keep it connected, which standby is there to avoid
+            print(f"on standby, shown only by name: {', '.join(waiting)}")
+        if not chosen:
+            print("no camera runs that could be shown" + (f" from layout {args.layout}" if layout else "")
+                  + " (`sara start` starts cameras with their windows)")
+            return 1
+    if args.toggle and _on_screen([c.id for c in chosen], running):
+        return cmd_hide(defaults, env, cams, Args([c.id for c in chosen], config=args.config))
+    os.makedirs(LOGDIR, exist_ok=True)
+    shown, failed, launched, refused = read_shown(), 0, [], None
+    tiles = tile_flags([c for c in chosen if c.id in running and c.id not in shown], {}, defaults, ["--show"], False,
+                       layout)
+    for cam in chosen:
+        cid, camera = cam.id, running.get(cam.id)
+        if camera is None:
+            print(f"{cid}: not running; `sara start {cid}` starts it with its window")
+            failed += 1
+            continue
+        own = str(camera.get("mode", "")).startswith("window")
+        if own or cid in shown:
+            entry = camera if own else shown[cid]
+            place = ((layout or {}).get("cameras") or {}).get(cid)
+            if isinstance(place, dict):
+                control(entry.get("control"), {"cmd": "place", "geometry": place.get("geometry"), "zoom": place.get("zoom")})
+            reply = control(entry.get("control"), {"cmd": "show"})
+            if reply and reply.get("ok"):
+                print(f"{cid}: its window is on the screen, in front")
+            else:
+                print(f"{cid}: its window does not answer" + ("" if own else f" (`sara hide {cid}` ends it)")
+                      if reply is None else
+                      f"{cid}: its window was started by an older Sara: `sara restart {cid}`, then show and hide work")
+                failed += 1
+            continue
+        if refused is None:
+            refused = window_refusal(env)
+            if refused:
+                print(refused[0].replace("sara start ID", "sara show ID"))
+        if refused:
+            print(f"{cid}: no window - {refused[1]}; the camera runs on")
+            failed += 1
+            continue
+        address = control_address(window_log(cid))
+        argv = launch_argv(cam, defaults, ["--show"] + tiles.get(cid, []), args.config, address, layout=layout)
+        with open_log(window_log(cid)) as log:
+            log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} sara show {cid} =====\n".encode())
+            log.flush()
+            kw = {"cwd": DATA if os.path.isdir(DATA) else None, "env": process_env(env, camera.get("gpu")), "stdout": log,
+                  "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL}
+            if WINDOWS:
+                kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+            else:
+                kw["start_new_session"] = True
+            p = subprocess.Popen(argv, **kw)
+        shown[cid] = {"pid": p.pid, "started": int(time.time()), "control": address, "layout": args.layout,
+                      "config": os.path.abspath(args.config)}
+        write_pids(shown, shown_path())
+        launched.append((cid, p, time.time(), address))
+        time.sleep(SHOW_STAGGER_S)
+    for cid, p, t0, address in launched:
+        if survived(p, address, t0):
+            print(f"{cid}: window open (pid {p.pid}); the camera runs on when it is closed")
+            continue
+        failed += 1
+        shown.pop(cid, None)
+        print(f"{cid}: the window {how_it_ended(p.returncode)} right after its start, the camera runs on; "
+              f"{log_shown(window_log(cid))} ends with:")
+        for line in log_tail(window_log(cid)):
+            print(f"    {line}")
+    if launched:
+        write_pids(shown, shown_path())
+    return 1 if failed else 0
+
+
+def _on_screen(ids, running):
+    """Is a window of one of these cameras on the screen (`sara show --toggle`)?  Not one that is minimized, and not
+    one that `sara hide` put away."""
+    shown = read_shown()
+    doors = {cid: running[cid] for cid in ids
+             if cid in running and str(running[cid].get("mode", "")).startswith("window")}
+    doors.update({cid: shown[cid] for cid in ids if cid in shown and cid in running})
+    for cid, st in _ask_windows(doors, {"cmd": "window"}).items():
+        state = (st or {}).get("state")
+        if state != "minimized" and (cid in shown or state != "hidden"):
+            return True             # (a window of `sara show` that is hidden is on another workspace)
+    return False
+
+
+def cmd_hide(defaults, env, cams, args):
+    """`sara hide`: camera windows off the screen; the cameras run on.  A window `sara show` opened closes; the window
+    of a camera started with one stays in its process, unseen, until `sara show`."""
+    if args.ids:
+        select(cams, args.ids, only_enabled=False)          # unknown ids end here
+    running = {k: v for k, v in read_pids().items() if alive(v["pid"])}
+    shown = read_shown()
+    ids = args.ids or [k for k in {**running, **shown}
+                       if launched_with(running.get(k) or shown[k], args.config)]
+    closed, rc, said = close_windows(ids), 0, 0
+    for cid in ids:
+        own = cid in running and str(running[cid].get("mode", "")).startswith("window")
+        if cid in closed:
+            print(f"{cid}: window closed" + (", the camera runs on" if cid in running else ""))
+        elif own:
+            reply = control(running[cid].get("control"), {"cmd": "hide"})
+            if reply and reply.get("ok"):
+                print(f"{cid}: window hidden, the camera runs on (`sara show {cid}` brings it back)")
+            else:
+                print(f"{cid}: its window does not answer" if reply is None else
+                      f"{cid}: its window was started by an older Sara: `sara restart {cid}`, then show and hide work")
+                rc = 1
+        elif args.ids:
+            print(f"{cid}: no window is open" if cid in running else f"{cid}: not running")
+        else:
+            continue
+        said += 1
+    if not said:
+        print("no camera window is open")
+    return rc
+
+
 def cmd_status(defaults, env, cams, args):
     pids = read_pids()
     if not pids:
         print("no launched cameras (use `sara start` or `sara record`)")
         return
     w = max(len(k) for k in pids)
+    windows = read_shown()
     groups = {None: {k: v for k, v in pids.items() if launched_with(v, args.config)}}
     for k, v in pids.items():
         if k not in groups[None]:
@@ -1372,8 +1597,11 @@ def cmd_status(defaults, env, cams, args):
             lay = f"layout {e['layout']}" if e.get("layout") else ""
             st = control(e.get("control"), {"cmd": "status"}) if running else None
             live = live_state(st)
+            win = windows.get(cid) if running else None
             print(f"{cid:<{w}}  pid {e['pid']:<8} {state}  {up:<14} {e['mode']:<16} {gpu:<6} {lay:<18} {log_shown(cid)}"
                   + (f"\n{'':<{w}}  {live}" if live else "")
+                  + (f"\n{'':<{w}}  window open (`sara show`): pid {win['pid']}, up "
+                     f"{fmt_uptime(time.time() - win.get('started', time.time()))}, {log_shown(window_log(cid))}" if win else "")
                   + "".join(f"\n{'':<{w}}  ! {note}" for note in status_notes(st)))
 
 
@@ -1424,6 +1652,8 @@ def live_state(st):
         parts.append(f"key pictures compared {kp['compared']}" + (f", skipped {kp['skipped']}" if kp.get("skipped") else ""))
     if st.get("status"):
         parts.append(" ".join(str(st["status"]).split()))
+    if st.get("hidden"):
+        parts.append("window hidden (`sara show` brings it back)")
     return ", ".join(parts)
 
 
@@ -3172,7 +3402,7 @@ PICTURE_WAIT_RECENT_S = 20.0    # ... whose camera started at most this long ago
 
 
 def _window_cameras(cams, running):
-    """Ids of the running cameras that were started with a window, in cameras.ini's order."""
+    """Ids of the running cameras that have a window, in cameras.ini's order (`running`: with_windows())."""
     return [c.id for c in cams if c.id in running and str(running[c.id].get("mode", "window")).startswith("window")]
 
 
@@ -3228,8 +3458,7 @@ def _no_answer(cmd, cid, reply):
     from . import api
     if reply and reply.get("error") == "no_window":
         return api.failure("no_window", f"{cid} has no window ({str(reply.get('message')).split(': ', 1)[-1]}): there "
-                                        f"is nothing to place; its owner opens one with `sara stop {cid}` and "
-                                        f"`sara start {cid}`.", cid)
+                                        f"is nothing to place; `sara show {cid}` opens a window on it.", cid)
     return _from_camera(cmd, cid, reply, {}, 3)
 
 
@@ -3290,7 +3519,7 @@ def screens_line(r):
 
 def cmd_screens(values, defaults, env, cams, as_json):
     from . import api
-    running = _running()
+    running = with_windows(_running())
     windows = _window_cameras(cams, running)
     screens, bad = _screens_now(defaults, env, windows, running)
     if bad:
@@ -3391,7 +3620,7 @@ def _settled(entries, ids):
 def cmd_place(values, defaults, env, cams, as_json):
     from . import api
     from .util import screen_at, overlap, grid_cells, choose_grid, grid_rects, geom_text
-    running = _running()
+    running = with_windows(_running())
     windows = _window_cameras(cams, running)
     named = list(dict.fromkeys(values["camera"]))
     ids = named or windows
@@ -3811,7 +4040,7 @@ def cmd_layout(defaults, env, cams, args):
     qs = window_settings()
     if qs is None:
         sys.exit("layout save needs PySide6: run it as ./sara (or sara.bat) so the project venv is used")
-    pids = read_pids()
+    pids = with_windows(read_pids())
     running = [c for c in cams if c.id in pids and alive(pids[c.id]["pid"])
                and not pids[c.id].get("mode", "").startswith("headless")]
     chosen = running or [c for c in cams if c.enabled]
@@ -3837,7 +4066,7 @@ def cmd_layout(defaults, env, cams, args):
 
 def layout_apply(layout, name):
     """Move the open windows to the layout's places (and zoom) without restarting them."""
-    pids = read_pids()
+    pids = with_windows(read_pids())
     moved, rc = 0, 0
     for cid, e in layout["cameras"].items():
         entry = pids.get(cid)
@@ -3858,7 +4087,8 @@ def layout_apply(layout, name):
 
 
 COMMANDS = {"list": cmd_list, "start": cmd_start, "record": cmd_record, "stop": cmd_stop, "restart": cmd_restart,
-            "status": cmd_status, "run": cmd_run, "layout": cmd_layout, "standby": cmd_standby}
+            "status": cmd_status, "run": cmd_run, "layout": cmd_layout, "standby": cmd_standby, "show": cmd_show,
+            "hide": cmd_hide}
 
 
 def take_option(extra, name):
@@ -3943,7 +4173,7 @@ def main(argv=None):
         return camfind.main(config, tokens, cams, EXAMPLE)
     if cmd not in COMMANDS:
         sys.exit(f"unknown command '{cmd}'\n\n{USAGE.rstrip()}")
-    if cmd in ("start", "record", "run", "restart", "layout", "standby") and util.cpu_message():
+    if cmd in ("start", "record", "run", "restart", "layout", "standby", "show") and util.cpu_message():
         # the launcher reads window places through PySide6, and every camera would end as this would
         sys.exit("sara: " + util.cpu_message())
     head = tokens[:tokens.index("--")] if "--" in tokens else tokens
@@ -3964,6 +4194,15 @@ def main(argv=None):
         args.layout, _ = take_option(args.extra, "--layout")
         if cmd == "record" and args.layout:
             print("note: --layout is ignored by record (no windows)"); args.layout = None
+    if cmd in ("show", "hide"):
+        if cmd == "show":
+            args.layout, _ = take_option(args.extra, "--layout")
+            args.toggle = "--toggle" in args.extra
+            args.extra = [t for t in args.extra if t != "--toggle"]
+        if args.extra:
+            sys.exit(f"{cmd} takes camera ids" + (", --layout NAME and --toggle" if cmd == "show" else "") +
+                     f", and no camera options (not {' '.join(map(mask_url, args.extra))})"
+                     + (": the camera runs with its own; `sara place ID` moves and zooms a window" if cmd == "show" else ""))
     if cmd == "run":
         if len(args.ids) > 1:
             sys.exit("run takes one camera id")
@@ -3978,7 +4217,7 @@ def main(argv=None):
                      f"GPU; its source and the input side of its --ffmpeg come from cameras.ini")
 
     defaults, env, cams = load(config)
-    if cmd in ("start", "record", "stop", "restart", "standby"):
+    if cmd in ("start", "record", "stop", "restart", "standby", "show", "hide"):
         with pids_locked():
             return COMMANDS[cmd](defaults, env, cams, args)
     return COMMANDS[cmd](defaults, env, cams, args)

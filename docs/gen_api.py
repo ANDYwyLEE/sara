@@ -44,7 +44,7 @@ def run_examples():
 
 
 def write_examples(examples):
-    path = os.path.join(ROOT, "api.py")
+    path = os.path.join(ROOT, "src", "sara", "api.py")
     text = open(path, encoding="utf-8").read()
     body = "EXAMPLES = " + pprint.pformat(examples, width=116, sort_dicts=True)
     new = re.sub(r"(# <examples>\n).*?(\n# </examples>)", lambda m: m.group(1) + body + m.group(2), text, flags=re.S)

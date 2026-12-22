@@ -1179,3 +1179,44 @@ def test_a_compositor_that_never_shows_the_window_is_left_alone(make, app, monke
     assert sum("never showed this window" in r.message for r in caplog.records) == 1
     monkeypatch.setattr(w, "windowState", lambda: Qt.WindowMaximized)
     assert not w._is_normal_state()
+
+
+# ---------------------------------------------------------------- sara show, sara hide
+
+def test_a_hidden_window_comes_back_where_it_was(make, app):
+    w, core = make("100,120,640,360")
+    assert w.isVisible()
+    w.put_away()
+    app.processEvents()
+    assert not w.isVisible() and stored(core)[0] == "100,120,640,360" and w.window_state()["state"] == "hidden"
+    w.bring_back()
+    app.processEvents()
+    assert w.isVisible() and w.window_state()["geometry"] == "100,120,640,360"
+
+
+def test_the_window_of_a_camera_that_runs_already_leaves_the_camera_s_switches_alone(make, app):
+    """R, T and A in a window `sara show` opened: a few words over the picture, nothing switched, no such icons."""
+    w, core = make()
+    core.shown = object()
+    for key in (Qt.Key_R, Qt.Key_T, Qt.Key_A):
+        w.set_hlp(None)
+        w.keyPressEvent(QKeyEvent(QEvent.KeyPress, key, Qt.NoModifier))
+        assert not w.osd_hlp.isNull(), key
+    assert core.calls == []
+    w._m_strm, w._m_flag = True, True
+    w.set_bt()
+    centre = QPointF(w._m_x + w._m_sz / 2, w._m_y + w._m_sz / 2)
+    assert not w.in_bt(centre, 0) and w.in_bt(centre + QPointF(0, 4 * (w._m_sz + 4)), 4)      # help stays
+    core.shown = None
+    w.toggle_recorder()
+    assert core.calls == ["rec"]
+
+
+def test_words_over_the_picture_go_by_themselves(make, app):
+    w, _ = make()
+    w.say("a few words", seconds=0.05)
+    assert not w.osd_hlp.isNull()
+    end = time.monotonic() + 3
+    while not w.osd_hlp.isNull() and time.monotonic() < end:
+        app.processEvents()
+    assert w.osd_hlp.isNull()

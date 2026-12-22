@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-23 — A window on a camera that runs without one: `sara show`, `sara hide`
+
+A camera that runs without a window (`sara record`, `--headless`: for its recordings, or for a program that watches it) could be seen only by stopping it and starting it again with a window, or by a second connection to the camera.
+
+- `sara show [ID ...]` opens a window on cameras that run already. The camera's process, its connection, memory and recording stay as they are; the window is a process of its own that shows the running camera's stream. `--layout NAME` puts the windows where a layout has them. No camera is started by it.
+- `sara hide [ID ...]` takes the windows off the screen, and the cameras run on; the window of a camera started with one is hidden in its process and comes back with `sara show`. `sara show --toggle` does the one or the other, for a hotkey.
+- `sara stop` closes a camera's window with it, `sara restart` leaves it open; `sara status` names it. `sara place`, `sara screens` and `sara layout` are about these windows too, every other command is answered by the camera.
+- In such a window **R**, **T** and **A** only say that recording and streaming are the camera's own and that there is no sound there.
+- A window that cannot open because the X display does not answer (a `DISPLAY` left over from a session that ended, or another user's) is refused in Sara's words, by `sara start` too. Until now Qt ended the camera with the advice to install the application again.
+
 ## 2026-12-20 — An event that goes on says what is known of it so far: `so_far`
 
 A motion event's records are written when it begins and when it has ended. An event that the pictures' sizes begin (a car's lights at night, something that enters between two key pictures) has no `region` in its begin record; the key pictures find where it is a few seconds later, and until now Sara said so only in the end record, 5 s after the movement stopped. A program that looks at an event while it goes on had to look at the whole picture, or wait.
