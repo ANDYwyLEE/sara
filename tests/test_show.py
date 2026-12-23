@@ -483,3 +483,39 @@ def test_a_window_shows_a_running_camera_through_its_restart_and_closes_when_it_
         w.wait(5000)
         if p.poll() is None:
             p.kill()
+
+
+def test_the_sound_of_a_running_camera_reaches_a_window(tmp_path, monkeypatch):
+    """Both ends over the system's own channel (a socket, on Windows a named pipe): samples while A is on, and
+    nobody left listening in the camera when it is off."""
+    pytest.importorskip("PySide6.QtNetwork")
+    import numpy as np
+    from test_activity import camera_with_sound
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(cams, "PIDS", str(tmp_path / "pids.json"))
+    root, address = os.path.dirname(os.path.dirname(os.path.abspath(__file__))), cams.control_address("heard")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=os.path.join(root, "src"))
+    with open(tmp_path / "camera.log", "ab") as log:
+        p = subprocess.Popen([sys.executable, "-u", "-m", "sara.camera", "--headless", "--recent", "30s", "-i",
+                              camera_with_sound(tmp_path, 20), "-n", "heard", "--control", address], cwd=tmp_path, env=env,
+                             stdout=log, stderr=log)
+    cams.write_pids({"heard": {"pid": p.pid, "mode": "headless", "control": address}})
+    q, no = queue.Queue(maxsize=10), []
+    s = showing.Sound(showing.Shown("heard"), q, no.append)
+    try:
+        s.set_audio_on(True)                                                 # (it may not have its connection yet)
+        said = (tmp_path / "camera.log").read_text
+        pcm, rate, channels = q.get(timeout=40)
+        loud = [np.abs(np.frombuffer(q.get(timeout=10)[0], np.int16)).max() for _ in range(5)]
+        assert rate >= 8000 and channels in (1, 2) and len(pcm) % (2 * channels) == 0, said()
+        assert not no and max(loud) > 0
+        s.set_audio_on(False)
+        time.sleep(1.5)
+        while not q.empty():
+            q.get_nowait()
+        time.sleep(0.5)
+        assert q.empty()
+    finally:
+        s.set_audio_on(False)
+        p.kill()
+        p.wait()
