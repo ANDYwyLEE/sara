@@ -307,6 +307,7 @@ class Relay:
             if buf:
                 r.sock.sendall(b"".join(buf))
             buf = []
+            history.clear()     # (serve's list too: what the memory lets go is not held for as long as this runs)
             while r.ended is None or r.q:             # (what came before the camera stopped goes out first)
                 if not r.q:
                     r.idle.set()

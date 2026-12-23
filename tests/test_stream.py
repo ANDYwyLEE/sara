@@ -386,6 +386,23 @@ def test_a_stream_begun_from_far_back_may_take_its_time_to_catch_up(cam, monkeyp
     assert end["pictures"] == 100
 
 
+def test_a_stream_does_not_hold_what_memory_has_let_go(cam):
+    """The packets a stream began with (half an hour of them, asked for from there) are its own only until they are
+    written: a stream that goes on for days does not keep them beside the camera's memory."""
+    r = Recent(60.0, clock=lambda: T0 + 99 * STEP)
+    begin(r, cam)
+    pkts = packets(cam)
+    before = [sys.getrefcount(p[0]) for p in pkts]
+    feed(r, pkts, T0)
+    s = Stream(r, start=T0)
+    assert caught_up(r)
+    r.clear()
+    held = [i for i, p in enumerate(pkts) if sys.getrefcount(p[0]) > before[i]]
+    assert set(held) <= {0, 99}             # (the first and the last one it wrote)
+    r.relay.end_all("stopped", relay.STOPPED, wait=5)
+    assert s.all()[1]["pictures"] == 100
+
+
 def test_four_streams_at_once_and_one_more_is_told_busy(cam):
     r = Recent(60.0)
     begin(r, cam)
