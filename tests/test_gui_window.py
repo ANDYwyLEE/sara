@@ -1194,24 +1194,19 @@ def test_a_hidden_window_comes_back_where_it_was(make, app):
     assert w.isVisible() and w.window_state()["geometry"] == "100,120,640,360"
 
 
-def test_the_window_of_a_camera_that_runs_already_switches_its_recording_and_stream_and_has_no_sound(make, app):
-    """R and T in a window `sara show` opened go to the core (there the camera's recorder and stream); A says a few
-    words, and has no icon."""
+def test_r_t_and_a_go_to_the_core_and_the_stream_has_an_icon_where_there_is_a_target(make, app):
+    """The window knows no difference between its own camera and one `sara show` shows: the core does."""
     w, core = make()
-    core.shown = object()
-    for key in (Qt.Key_R, Qt.Key_T):
+    for key in (Qt.Key_R, Qt.Key_T, Qt.Key_A):
         w.keyPressEvent(QKeyEvent(QEvent.KeyPress, key, Qt.NoModifier))
-        assert w.osd_hlp.isNull(), key
-    w.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_A, Qt.NoModifier))
-    assert core.calls == ["rec", "strm"] and not w.osd_hlp.isNull()
+    assert core.calls == ["rec", "strm", "aud"]
     w._m_flag = True
     w.set_bt()
     centre = QPointF(w._m_x + w._m_sz / 2, w._m_y + w._m_sz / 2)
     at = lambda i: w.in_bt(centre + QPointF(0, i * (w._m_sz + 4)), i)       # noqa: E731
-    assert [at(i) for i in (0, 1, 2, 4)] == [False, True, False, True]      # no target to stream to, no sound
+    assert [at(i) for i in (0, 1, 2, 4)] == [False, True, True, True]       # no target to stream to
     core.streamer.target_url = ""                                           # the camera has one, and keeps it to itself
-    core.shown = None
-    assert at(0) and at(2)
+    assert at(0)
 
 
 def test_words_over_the_picture_go_by_themselves(make, app):

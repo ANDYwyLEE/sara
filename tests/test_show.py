@@ -208,6 +208,19 @@ def test_a_display_that_does_not_answer_is_said_and_others_are_left_to_qt(monkey
     assert util.display_refuses({**env, "QT_QPA_PLATFORM": "offscreen"}) is None
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Wayland displays")
+def test_a_wayland_session_that_is_gone_is_said_too(tmp_path):
+    import socket
+    env = {"WAYLAND_DISPLAY": "wayland-9", "XDG_RUNTIME_DIR": str(tmp_path)}
+    assert "wayland-9 cannot be opened" in util.display_refuses(env)
+    with socket.socket(socket.AF_UNIX) as s:
+        s.bind(str(tmp_path / "wayland-9"))
+        s.listen(1)
+        assert util.display_refuses(env) is None
+    assert "wayland-9 cannot be opened" in util.display_refuses(env)         # its socket file is left behind
+    assert util.display_refuses({**env, "QT_QPA_PLATFORM": "offscreen"}) is None
+
+
 # ---------------------------------------------------------------- the running camera's stream as a file
 
 class Camera:
@@ -290,7 +303,7 @@ def test_the_window_s_switches_ask_the_camera_and_show_what_it_says(monkeypatch)
     monkeypatch.setattr(showing, "LOOK_S", 0.05)
     shown = showing.Shown("a")
     monkeypatch.setattr(shown, "entry", lambda: {"control": camera_["at"]})
-    s, said = showing.Switches(shown), []
+    s, said = showing.Switches(shown, queue.Queue()), []
     s.told.connect(said.append, Qt.DirectConnection)
 
     def until(what, seconds=5):
@@ -321,6 +334,85 @@ def test_the_window_s_switches_ask_the_camera_and_show_what_it_says(monkeypatch)
         s.stop()
     time.sleep(0.2)
     assert len(asked) == n
+
+
+# ---------------------------------------------------------------- A: the camera's sound
+
+class Heard:
+    """Both ends of the sound: relay.Sound as the camera has it, showing.Sound as the window has it, a socket pair
+    for each time the window asks."""
+
+    def __init__(self, monkeypatch, refused=None):
+        import socket
+        from sara import relay
+        self.camera, self.refused, self.asked, self.no = relay.Sound(), refused, 0, []
+        self.q = queue.Queue(maxsize=10)
+
+        def control_stream(address, request, timeout=0):
+            assert request == {"cmd": "sound"}
+            self.asked += 1
+            mine, theirs = socket.socketpair()
+            threading.Thread(target=self._serve, args=(theirs,), daemon=True).start()
+            f = mine.makefile("rb")
+            reply = json.loads(f.readline())
+            return reply, cams._Owned(f, mine) if reply["ok"] else None
+
+        monkeypatch.setattr(cams, "control_stream", control_stream)
+        monkeypatch.setattr(showing, "LOOK_S", 0.05)
+        shown = showing.Shown("a")
+        monkeypatch.setattr(shown, "entry", lambda: {"control": "x"})
+        self.window = showing.Sound(shown, self.q, self.no.append)
+
+    def _serve(self, sock):
+        self.camera.serve(sock, self.refused)
+        sock.close()
+
+    def listeners(self, n, seconds=5):
+        end = time.monotonic() + seconds
+        while len(self.camera.listeners) != n and time.monotonic() < end:
+            time.sleep(0.01)
+        return len(self.camera.listeners) == n
+
+
+def test_the_camera_s_sound_comes_while_a_is_on_and_again_after_a_restart(monkeypatch):
+    h = Heard(monkeypatch)
+    h.camera.hand(b"nobody listens", 8000, 1)
+    h.window.set_audio_on(True)
+    assert h.listeners(1)
+    h.camera.hand(b"\1\0" * 160, 8000, 1)
+    h.camera.hand(b"\2\0" * 320, 48000, 2)
+    assert h.q.get(timeout=5) == (b"\1\0" * 160, 8000, 1) and h.q.get(timeout=5) == (b"\2\0" * 320, 48000, 2)
+    old, h.camera = h.camera, type(h.camera)()                              # the camera ends, another process comes
+    old.closed = True
+    assert h.listeners(1) and h.asked == 2
+    h.camera.hand(b"\3\0", 8000, 1)
+    assert h.q.get(timeout=5) == (b"\3\0", 8000, 1)
+    h.window.set_audio_on(False)
+    assert h.listeners(0)                                                   # off: nothing is decoded for it any more
+    h.camera.hand(b"\4\0", 8000, 1)
+    time.sleep(0.2)
+    assert h.q.empty() and h.asked == 2 and not h.no
+
+
+def test_a_camera_without_sound_says_so_once(monkeypatch):
+    h = Heard(monkeypatch, refused={"ok": False, "error": "failed", "message": "a sends no sound"})
+    h.window.set_audio_on(True)
+    end = time.monotonic() + 5
+    while not h.no and time.monotonic() < end:
+        time.sleep(0.01)
+    time.sleep(0.2)
+    assert [r["message"] for r in h.no] == ["a sends no sound"] and h.asked == 1
+
+
+def test_a_listener_that_stops_reading_costs_the_camera_two_seconds_of_sound(monkeypatch):
+    from sara import relay
+    h = Heard(monkeypatch)
+    q, wake = relay.deque(maxlen=relay.SOUND_WAITS), threading.Event()
+    h.camera.listeners.append((q, wake))
+    t0 = time.monotonic()
+    for i in range(5000):
+        h.camera.hand(b"\0\0" * 160, 8000, 1)
+    assert time.monotonic() - t0 < 1.0 and len(q) == relay.SOUND_WAITS
 
 
 # ---------------------------------------------------------------- the window's decoder on a real camera process
@@ -373,6 +465,8 @@ def test_a_window_shows_a_running_camera_through_its_restart_and_closes_when_it_
         time.sleep(1.0)
         assert ask(cmd="switch", what="record", on=False) == {"ok": True, "state": "off"}, log()
         assert ask(cmd="switch", what="stream", on=True)["error"] == "failed"   # it has no -t
+        reply, f = cams.control_stream(cams.read_pids()["shown"]["control"], {"cmd": "sound"}, timeout=10)
+        assert f is None and reply["error"] == "failed" and "shown sends no sound" in reply["message"]
         import av
         with av.open(str(next((tmp_path / "rec").rglob("*.mp4")))) as f:
             assert sum(1 for _ in f.decode(video=0)) > 5

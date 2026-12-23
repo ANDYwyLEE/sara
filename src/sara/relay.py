@@ -35,7 +35,8 @@ SEND_S = 30.0           # a write the reader takes nothing of for this long ends
                         # that reads on is told why it was dropped)
 WAIT_KEY_S = 10.0       # a stream asked for before the camera's first key picture waits this long for it
 PIECE = 256 << 10       # bytes written at once at most (what is queued goes in one write)
-DATA, END = b"D", b"E"
+DATA, END, SOUND = b"D", b"E", b"A"
+SOUND_WAITS = 100       # buffers of sound that wait for a listener (about 2 s); the oldest go first: sound is of now
 ENDED = ("fell_behind", "changed", "stopped")
 STOPPED = "the camera was stopped (its owner starts it again)"
 
@@ -345,6 +346,48 @@ def _gone(sock):
         return True
 
 
+class Sound:
+    """The camera's sound, decoded, for the windows of `sara show` that play it (control.py's `sound`; the other end
+    is showing.Sound).  One per camera.  As with the pictures, the decoder's thread waits for nobody."""
+
+    def __init__(self):
+        self.listeners = []                     # (deque, Event) each
+        self._lock = threading.Lock()
+        self.closed = False
+
+    def hand(self, pcm, rate, channels):
+        """The decoder's thread: a buffer of interleaved 16-bit samples."""
+        for q, wake in list(self.listeners):
+            q.append((pcm, rate, channels))
+            wake.set()
+
+    def serve(self, sock, refused=None):
+        """The reply line, then pieces b"A" + length + rate (4 bytes) + channels (1) + samples, until the listener
+        or the camera goes.  `refused`: the failure to answer with in place of it."""
+        me = (deque(maxlen=SOUND_WAITS), threading.Event())
+        try:
+            sock.settimeout(SEND_S)
+            with self._lock:
+                if refused is None and len(self.listeners) >= READERS:
+                    refused = {"ok": False, "error": "busy", "message": f"{READERS} windows play this camera's sound"}
+                if refused is None:
+                    self.listeners.append(me)
+            sock.sendall((json.dumps(refused or {"ok": True}) + "\n").encode())
+            while refused is None and not self.closed:
+                if not me[1].wait(1.0) and _gone(sock):
+                    break
+                me[1].clear()
+                while me[0]:
+                    pcm, rate, channels = me[0].popleft()
+                    sock.sendall(SOUND + struct.pack(">IIB", len(pcm) + 5, rate, channels) + pcm)
+        except (OSError, ValueError) as e:      # the listener left
+            logging.debug(f"[Relay] a listener left: {type(e).__name__}: {e}")
+        finally:
+            with self._lock:
+                if me in self.listeners:
+                    self.listeners.remove(me)
+
+
 class _Changed(Exception):
     def __init__(self, conn):
         super().__init__()
@@ -384,7 +427,8 @@ def _first(kept, start):
 
 def read_pieces(f):
     """The pieces of a stream from the camera (a binary file-like object, after the reply line) -> yields
-    ("D", bytes) and at last ("E", dict); ends without "E" where the camera's process went."""
+    ("D", bytes) and at last ("E", dict); ends without "E" where the camera's process went.  Of its sound: ("A",
+    (samples, rate, channels))."""
     while True:
         head = _read(f, 5)
         if len(head) < 5:
@@ -395,6 +439,9 @@ def read_pieces(f):
             return
         if kind == DATA:
             yield "D", body
+        elif kind == SOUND:
+            rate, channels = struct.unpack(">IB", body[:5])
+            yield "A", (body[5:], rate, channels)
         elif kind == END:
             yield "E", json.loads(body.decode("utf-8"))
             return

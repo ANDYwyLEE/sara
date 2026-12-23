@@ -109,7 +109,11 @@ class SaraCore(QObject):
                              "compared (SARA_MOTION_PICTURES=0)")
         self.audio_q, self.rec_q, self.stream_q, self.frame_q = self.vid_worker.get_queues()
 
-        self.audio = AudioPlayer(self.audio_q, self.vid_worker)
+        self.switches = None
+        if shown is not None:           # the camera's recorder, stream and sound in place of this process's own
+            from .showing import Switches
+            self.switches = Switches(shown, self.audio_q)
+        self.audio = AudioPlayer(self.audio_q, self.vid_worker if shown is None else self.switches.sound)
         self.recorder = AVRecorder(self.camera_name, self.rec_q, self.vid_worker, accel, encoder)
         if recording_dir:
             self.recorder.set_dir(recording_dir)
@@ -117,11 +121,9 @@ class SaraCore(QObject):
             self.recorder.set_interval(record_interval)
 
         self.streamer = AVStreamer(target_url, self.stream_q, self.vid_worker, accel, encoder)
-        self.switches = None
-        if shown is not None:           # the camera's recorder and stream in place of this window's own
-            from .showing import Switches
-            self.switches = Switches(shown)
+        if shown is not None:
             self.recorder, self.streamer = self.switches.recorder, self.switches.streamer
+            self.switches.silent.connect(self.audio.off)
         self.pending_auto_streamer = target_url is not None
 
         self.pending_auto_record = auto_record

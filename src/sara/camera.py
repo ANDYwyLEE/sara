@@ -162,7 +162,7 @@ if __name__ == "__main__":
             sys.exit("--show is what `sara show ID` starts a window with: it needs --camera ID")
         from .showing import Shown
         shown = Shown(camera_id)
-        args.headless, args.auto_record, args.auto_audio = False, False, False
+        args.headless, args.auto_record = False, False
         args.target, args.encoder = None, None
         args.events, args.events_dir, motion_area, motion_ignore = False, None, [], []
         recent = 0

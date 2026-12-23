@@ -110,13 +110,19 @@ DISPLAY_ANSWER_S = 5.0      # an X server that takes a connection and stays sile
 
 
 def display_refuses(env):
-    """Why a window cannot open on the X display that `env` names, or None: it can, or that cannot be told (another
+    """Why a window cannot open on the display that `env` names, or None: it can, or that cannot be told (another
     platform, no libxcb).  A DISPLAY outlives its desktop (a tmux or ssh shell after a logout), and one may be another
     user's; Qt then aborts with the advice to install the application again."""
-    if not LINUX or not env.get("DISPLAY"):
+    if not LINUX:
         return None
     platform = (window_platform(env)[0] or env.get("SARA_QT_PLATFORM") or env.get("QT_QPA_PLATFORM") or "")
-    if platform.split(":")[0].strip() not in ("", "xcb"):
+    platform = platform.split(":")[0].strip()
+    if not env.get("DISPLAY"):
+        name = env.get("WAYLAND_DISPLAY")
+        if not name or platform not in ("", "wayland", "wayland-egl") or wayland_answers(env, name):
+            return None
+        return _refusal(name, "WAYLAND_DISPLAY")
+    if platform not in ("", "xcb"):
         return None
     if env.get("XAUTHORITY") != os.environ.get("XAUTHORITY"):
         return None                     # libxcb reads this process's own
@@ -141,9 +147,25 @@ def display_refuses(env):
     t.join(DISPLAY_ANSWER_S)
     if not box or not box[0]:
         return None
-    return (f"the display {env['DISPLAY']} cannot be opened: no desktop session answers there now, or it does not let "
-            f"this login in. A camera window needs the display of a desktop session that is logged in (`echo $DISPLAY` "
-            f"in one of its terminals says its name)")
+    return _refusal(env["DISPLAY"], "DISPLAY")
+
+
+def wayland_answers(env, name):
+    """Does a compositor take a connection on the Wayland socket of this name?"""
+    import socket
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(DISPLAY_ANSWER_S)
+            s.connect(os.path.join(env.get("XDG_RUNTIME_DIR") or "", name))     # (a whole path stays as it is)
+        return True
+    except OSError:
+        return False
+
+
+def _refusal(display, variable):
+    return (f"the display {display} cannot be opened: no desktop session answers there now, or it does not let "
+            f"this login in. A camera window needs the display of a desktop session that is logged in "
+            f"(`echo ${variable}` in one of its terminals says its name)")
 
 
 def is_msys():

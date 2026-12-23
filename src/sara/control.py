@@ -12,6 +12,8 @@ a named pipe, both accessible to this user only. One JSON line in, one JSON line
                         `notes` say what was done in place of what was asked
   {"cmd": "hide"} / {"cmd": "show"}  -> the window off the screen, or on it again and in front (`sara hide`, `sara
                         show`); the camera runs on
+  {"cmd": "sound"}   -> the reply line, then the camera's sound as it comes until the caller leaves (relay.Sound):
+                        what A plays in a window `sara show` opened; a connection of its own, as `stream` has
   {"cmd": "switch", "what": "record" | "stream", "on": true | false}  -> {"ok": true, "state": "on"}: the camera
                         begins or ends its recording or its live stream (R and T of a window `sara show` opened)
   {"cmd": "window"}  -> where the window is: {"ok": true, "geometry", "shown", "zoom", "state", "video"} (view.py)
@@ -107,6 +109,9 @@ class ControlServer(QObject):
 
     def close(self):
         """The camera stops: its streams are told so (and given a moment to say it), then the channel closes."""
+        sound = getattr(getattr(self.core, "vid_worker", None), "sound", None)
+        if sound is not None:
+            sound.closed = True
         recent = _recent(self.core)
         relay = getattr(recent, "relay", None)
         if relay is not None and relay.count():
@@ -141,6 +146,8 @@ class ControlServer(QObject):
             req = json.loads(line.decode("utf-8"))
             if isinstance(req, dict) and req.get("cmd") == "stream" and self._stream_from(s, req):
                 return                                   # written by the stream's own thread from now on
+            if isinstance(req, dict) and req.get("cmd") == "sound" and self._sound_from(s):
+                return
             if isinstance(req, dict) and req.get("cmd") in ("look", "clip") and _recent(self.core) is not None:
                 threading.Thread(target=self._work, args=(s, req), name=req["cmd"], daemon=True).start()
                 return                                   # answered when the still or the clip is written
@@ -155,19 +162,9 @@ class ControlServer(QObject):
         recent = _recent(self.core)
         if recent is None or getattr(recent, "relay", None) is None:
             return False
-        try:
-            fd = int(s.socketDescriptor())                # (Windows: the pipe's handle)
-            if fd in (-1, 0):
-                return False
-            from . import relay
-            sock = relay.sock_of(fd)
-        except (OSError, ValueError, TypeError) as e:
-            logging.warning(f"[Control] a stream cannot have this connection: {type(e).__name__}: {e}")
+        sock = self._own_socket(s)
+        if sock is None:
             return False
-        try:
-            s.readyRead.disconnect()                     # nothing more is read from it here
-        except (RuntimeError, TypeError):
-            pass
         try:
             start = None if req.get("from") is None else float(req["from"])
         except (TypeError, ValueError):
@@ -195,13 +192,55 @@ class ControlServer(QObject):
             finally:
                 if sb is not None:
                     sb.done()
-                for how in (lambda: sock.shutdown(socket.SHUT_RDWR), sock.close):
-                    try:
-                        how()                            # the caller sees the end; Qt sees it and drops its socket
-                    except OSError:
-                        pass
+                self._end_socket(sock)
 
         threading.Thread(target=run, name="stream", daemon=True).start()
+        return True
+
+    @staticmethod
+    def _own_socket(s):
+        """A connection's socket for a thread that writes into it from now on; None where it cannot be had."""
+        try:
+            fd = int(s.socketDescriptor())                # (Windows: the pipe's handle)
+            if fd in (-1, 0):
+                return None
+            from . import relay
+            sock = relay.sock_of(fd)
+        except (OSError, ValueError, TypeError) as e:
+            logging.warning(f"[Control] a stream cannot have this connection: {type(e).__name__}: {e}")
+            return None
+        try:
+            s.readyRead.disconnect()                     # nothing more is read from it here
+        except (RuntimeError, TypeError):
+            pass
+        return sock
+
+    @staticmethod
+    def _end_socket(sock):
+        for how in (lambda: sock.shutdown(socket.SHUT_RDWR), sock.close):
+            try:
+                how()                                    # the caller sees the end; Qt sees it and drops its socket
+            except OSError:
+                pass
+
+    def _sound_from(self, s):
+        """Hand this connection to a thread that writes the camera's sound into it (relay.Sound.serve)."""
+        worker = getattr(self.core, "vid_worker", None)
+        sound = getattr(worker, "sound", None)
+        sock = self._own_socket(s) if sound is not None else None
+        if sock is None:
+            return False
+        why = ("is on standby: its sound is not read" if _standby(self.core) is not None else
+               "sends no sound" if getattr(worker, "has_audio", None) is False else None)
+        refused = {"ok": False, "error": "failed", "message": f"{self.camera_id} {why}"} if why else None
+
+        def run():
+            try:
+                sound.serve(sock, refused)
+            finally:
+                self._end_socket(sock)
+
+        threading.Thread(target=run, name="sound", daemon=True).start()
         return True
 
     def _work(self, s, req):
@@ -265,6 +304,8 @@ class ControlServer(QObject):
                 return answer(recent, req)
             from . import clip
             return clip.answer(recent, req)
+        if cmd == "sound":
+            return {"ok": False, "error": "failed", "message": "the camera could not hand its sound to this connection"}
         if cmd == "stream":
             if _recent(self.core) is None:
                 return {"ok": False, "error": "no_pictures",

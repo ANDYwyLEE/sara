@@ -1164,6 +1164,28 @@ def cmd_list(defaults, env, cams, args):
     print(f"python: {python_exe(defaults)}")
 
 
+def launch(argv, log_name, what, env):
+    """Start a camera's process, or the window's of `sara show`, apart from this terminal, its output in the log
+    `log_name` under the line `what` -> (the process, on macOS: why it depends on this terminal, or None)."""
+    with open_log(log_name) as log:
+        log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} {what} =====\n".encode())
+        log.flush()
+        kw = {"cwd": DATA, "env": env, "stdout": log, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL}
+        argv, why = answering_for_itself(argv, env)
+        if WINDOWS:
+            # no console of its own: closing the terminal no longer takes the cameras with it;
+            # stop goes through the control channel
+            kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        else:
+            kw["start_new_session"] = True
+        return subprocess.Popen(argv, **kw), why
+
+
+def log_end(log_name):
+    """How a process that ended right after its start says why: where its log is, and the last lines of it."""
+    return f"{log_shown(log_name)} ends with:" + "".join(f"\n    {line}" for line in log_tail(log_name))
+
+
 def cmd_start(defaults, env, cams, args, record=False, standby=False):
     """`sara start`, `sara record` and `sara standby` (standby: the cameras wait without a connection, standby.py)."""
     os.makedirs(LOGDIR, exist_ok=True)
@@ -1220,24 +1242,11 @@ def cmd_start(defaults, env, cams, args, record=False, standby=False):
         address = control_address(cam.id)
         run = launch_argv(cam, defaults, extra, args.config, address, record, layout)
         verb = "standby" if standby else "record" if record else "start"
-        with open_log(cam.id) as log:
-            log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} sara {verb} "
-                      f"{cam.id} ({mode}) =====\n".encode())
-            log.flush()
-            kw = {"cwd": DATA, "env": process_env(env, gpu), "stdout": log, "stderr": subprocess.STDOUT,
-                  "stdin": subprocess.DEVNULL}
-            run, why = answering_for_itself(run, kw["env"])
-            if why and not mac_said:
-                mac_said = True
-                print(f"macOS: the cameras depend on this Terminal (or ssh login) for the local network and lose "
-                      f"their pictures when it ends: {why}")
-            if WINDOWS:
-                # no console of its own: closing the terminal no longer takes the cameras with it;
-                # stop goes through the control channel
-                kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-            else:
-                kw["start_new_session"] = True
-            p = subprocess.Popen(run, **kw)
+        p, why = launch(run, cam.id, f"sara {verb} {cam.id} ({mode})", process_env(env, gpu))
+        if why and not mac_said:
+            mac_said = True
+            print(f"macOS: the cameras depend on this Terminal (or ssh login) for the local network and lose "
+                  f"their pictures when it ends: {why}")
         pids[cam.id] = {"pid": p.pid, "mode": mode, "gpu": gpu, "layout": args.layout, "started": int(time.time()),
                         "control": address, "config": os.path.abspath(args.config)}
         write_pids(pids)
@@ -1252,9 +1261,7 @@ def cmd_start(defaults, env, cams, args, record=False, standby=False):
             continue
         failed += 1
         pids.pop(cam.id, None)
-        print(f"{cam.id}: {how_it_ended(p.returncode)} right after start; {log_shown(cam.id)} ends with:")
-        for line in log_tail(cam.id):
-            print(f"    {line}")
+        print(f"{cam.id}: {how_it_ended(p.returncode)} right after start; {log_end(cam.id)}")
     write_pids(pids)
     if standby:
         return standby_report(launched, failed)
@@ -1409,7 +1416,7 @@ def window_refusal(env):
     if no_display(e):
         return NO_DISPLAY, "no display in this session"
     why = display_refuses(e)
-    return (why, f"the display {e['DISPLAY']} cannot be opened") if why else ()
+    return (why, f"the display {e.get('DISPLAY') or e.get('WAYLAND_DISPLAY')} cannot be opened") if why else ()
 
 
 def window_log(cid):
@@ -1465,6 +1472,7 @@ def cmd_show(defaults, env, cams, args):
     if args.toggle and _on_screen([c.id for c in chosen], running):
         return cmd_hide(defaults, env, cams, Args([c.id for c in chosen], config=args.config))
     os.makedirs(LOGDIR, exist_ok=True)
+    os.makedirs(DATA, exist_ok=True)
     shown, failed, launched, refused = read_shown(), 0, [], None
     tiles = tile_flags([c for c in chosen if c.id in running and c.id not in shown], {}, defaults, ["--show"], False,
                        layout)
@@ -1499,16 +1507,7 @@ def cmd_show(defaults, env, cams, args):
             continue
         address = control_address(window_log(cid))
         argv = launch_argv(cam, defaults, ["--show"] + tiles.get(cid, []), args.config, address, layout=layout)
-        with open_log(window_log(cid)) as log:
-            log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} sara show {cid} =====\n".encode())
-            log.flush()
-            kw = {"cwd": DATA if os.path.isdir(DATA) else None, "env": process_env(env, camera.get("gpu")), "stdout": log,
-                  "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL}
-            if WINDOWS:
-                kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-            else:
-                kw["start_new_session"] = True
-            p = subprocess.Popen(argv, **kw)
+        p, _ = launch(argv, window_log(cid), f"sara show {cid}", process_env(env, camera.get("gpu")))
         shown[cid] = {"pid": p.pid, "started": int(time.time()), "control": address, "layout": args.layout,
                       "config": os.path.abspath(args.config)}
         write_pids(shown, shown_path())
@@ -1521,9 +1520,7 @@ def cmd_show(defaults, env, cams, args):
         failed += 1
         shown.pop(cid, None)
         print(f"{cid}: the window {how_it_ended(p.returncode)} right after its start, the camera runs on; "
-              f"{log_shown(window_log(cid))} ends with:")
-        for line in log_tail(window_log(cid)):
-            print(f"    {line}")
+              f"{log_end(window_log(cid))}")
     if launched:
         write_pids(shown, shown_path())
     return 1 if failed else 0

@@ -19,7 +19,10 @@ that came back with a window of its own (`sara start ID`) needs this one no more
 
 Switches are the window's R and T: the camera records and streams, not the window.  A press goes to the camera as a
 command on a connection of its own beside the stream's (control.py takes any number), and once a second the camera is
-asked what is on, for the window's icons: another window or a restart may have changed it."""
+asked what is on, for the window's icons: another window or a restart may have changed it.
+
+Sound is the window's A: the camera, which decodes its sound anyway, sends it over one more connection for as long as
+A is on, and the window's own player plays it, so nothing of the computer's sound system runs in the camera."""
 import logging
 import queue
 import socket
@@ -182,12 +185,17 @@ class Stream:
 
     def close(self):
         self.closed = self.over = True
-        s = getattr(self.f, "s", None)      # a socket is cut at once; Windows' pipe ends with its next piece
-        if s is not None:
-            try:
-                s.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+        _cut(self.f)
+
+
+def _cut(f):
+    """End a connection that another thread reads: a socket at once; Windows' pipe ends with its next piece."""
+    s = getattr(f, "s", None)
+    if s is not None:
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
 
 class Switch(Player):
@@ -214,13 +222,58 @@ class Switch(Player):
         return "" if self.available() else None
 
 
-class Switches(QObject):
-    """What of the camera its window switches: `recorder` and `streamer`, kept as the camera says they are."""
-    told = Signal(str)                      # words for the window: why a key did nothing
+class Sound:
+    """The camera's sound into `q`, the queue of the window's AudioPlayer, which switches it as it switches a decoder
+    (set_audio_on).  `refused(reply)` where the camera gives none."""
 
-    def __init__(self, shown):
+    def __init__(self, shown, q, refused):
+        self.shown, self.q, self.refused = shown, q, refused
+        self.turn = self.f = None
+
+    def set_audio_on(self, on):
+        self.turn = turn = object() if on else None
+        _cut(self.f)
+        if on:
+            threading.Thread(target=self._run, args=(turn,), name="sound", daemon=True).start()
+
+    def _run(self, turn):
+        from . import cams
+        from . import relay
+        from .videoworker import _queue_nowait_put
+        while self.turn is turn:
+            entry = self.shown.entry()
+            reply, f = cams.control_stream(entry.get("control"), {"cmd": "sound"}, timeout=5.0) if entry else (None, None)
+            if f is None:
+                if reply is not None:
+                    if self.turn is turn:
+                        self.refused(reply)
+                    return
+                time.sleep(LOOK_S)              # it restarts: its sound comes again with it
+                continue
+            self.f = f
+            try:
+                for kind, body in relay.read_pieces(f):
+                    if self.turn is not turn:
+                        break
+                    if kind == "A":
+                        _queue_nowait_put(self.q, body)
+            except (OSError, ValueError):       # cut, by set_audio_on() or by the camera's end
+                pass
+            finally:
+                f.close()
+            time.sleep(0.2)                     # (a camera that is closing takes the question and ends it at once)
+
+
+class Switches(QObject):
+    """What of the camera its window switches: `recorder` and `streamer`, kept as the camera says they are, and the
+    `sound` it listens to."""
+    told = Signal(str)                      # words for the window: why a key did nothing
+    silent = Signal()                       # the camera gives no sound: the window's player goes off again
+
+    def __init__(self, shown, audio_q):
         super().__init__()
         self.shown = shown
+        self.sound = Sound(shown, audio_q, self._no_sound)
         self.recorder, self.streamer = Switch(self, "record", "rec.png"), Switch(self, "stream", "strm.png")
         self.q, self.entry = queue.Queue(), None
         self.going = True
@@ -230,6 +283,7 @@ class Switches(QObject):
 
     def stop(self):
         self.going = False
+        self.sound.set_audio_on(False)
         self.q.put(None)
 
     def ask(self, what, on):
@@ -264,10 +318,18 @@ class Switches(QObject):
         reply = self._control({"cmd": "switch", "what": what, "on": on}, SWITCHED_S)
         if reply is None:
             self.told.emit("The camera does not answer")
-        elif reply.get("error") == "unknown_command":
-            self.told.emit(f"This camera was started by an older Sara. After `sara restart {self.shown.camera_id}` "
-                           f"R and T work here")
         elif not reply.get("ok"):
+            self._say(reply)
+
+    def _no_sound(self, reply):
+        self._say(reply)
+        self.silent.emit()
+
+    def _say(self, reply):
+        if reply.get("error") == "unknown_command":
+            self.told.emit(f"This camera was started by an older Sara. After `sara restart {self.shown.camera_id}` "
+                           f"R, T and A work here")
+        else:
             self.told.emit(reply.get("message") or "The camera refused")
 
     def _look(self):

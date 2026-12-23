@@ -777,3 +777,20 @@ def test_a_record_that_fails_is_not_the_camera_s_trouble(app, tmp_path, caplog):
     w._note("take", object())
     assert w.activity is None and "no longer recorded (sara events)" in caplog.text
     w._note("lost", "the stream ended")                    # nothing to hand it to: nothing happens
+
+
+def test_the_rate_of_a_camera_that_has_just_started_is_counted_over_the_seconds_it_ran():
+    """Over ten seconds of which it ran three it was a third of the camera's: what a window of `sara show` asks for
+    when the camera was restarted."""
+    now = [T0 + 0.5]
+    a = Activity(None, clock=lambda: now[0])
+    assert a.fps() is None
+    rates = {}
+    for i in range(25 * 20):
+        now[0] = T0 + 0.5 + i / 25
+        a.video(130, i % 50 == 0)
+        rates[int(now[0] - T0)] = a.fps()
+    assert rates[0] is None                                                  # half a second says nothing yet
+    assert {rates[s] for s in range(2, 20)} == {25.0}
+    now[0] += 6                                                             # it sends nothing for six seconds
+    assert a.fps() == 11.2                                                  # (four whole seconds and a half one of ten)

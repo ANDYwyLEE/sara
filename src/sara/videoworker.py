@@ -35,6 +35,7 @@ from .recent import Recent
 from .activity import Activity
 from .keypictures import KeyPictures, enabled as key_pictures_enabled
 from .standby import facts_text as standby_facts_text
+from .relay import Sound
 from .showing import GONE_S as SHOWN_GONE_S
 
 import av
@@ -876,6 +877,7 @@ class VideoWorker(QThread):
         self.channels = 0
         self.audio_codec = None         # 'pcm_alaw 8000 Hz mono' once connected (sara status, the log)
         self.audio_q = queue.Queue(maxsize=10)
+        self.sound = Sound()            # the windows of `sara show` that play this camera's sound (relay.py)
         # ~1.6 s at 25 fps: audio frames (~50/s) share the queues. When a writer cannot keep up the
         # oldest items are dropped and counted (_put); larger queues would hold GBs of decoded 4K frames.
         self.rec_q = queue.Queue(maxsize=120)
@@ -2000,10 +2002,12 @@ class VideoWorker(QThread):
                         self.sample_rate = sr
                         self.channels = _nb_channels(frame)
 
-                        if self.audio_on:
+                        if self.audio_on or self.sound.listeners:
                             pcm_bytes, ch = _frame_to_pcm16(frame, self.channels)
-                            if pcm_bytes:
+                            if pcm_bytes and self.audio_on:
                                 _queue_nowait_put(self.audio_q, (pcm_bytes, sr, ch))
+                            if pcm_bytes:
+                                self.sound.hand(pcm_bytes, sr, ch)
 
                         self._note("sound_frame", frame)
                         self._dispatch_av(2, frame)

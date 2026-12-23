@@ -7,8 +7,9 @@ A camera that runs without a window (`sara record`, `--headless`: for its record
 - `sara show [ID ...]` opens a window on cameras that run already. The camera's process, its connection, memory and recording stay as they are; the window is a process of its own that shows the running camera's stream. `--layout NAME` puts the windows where a layout has them. No camera is started by it.
 - `sara hide [ID ...]` takes the windows off the screen, and the cameras run on; the window of a camera started with one is hidden in its process and comes back with `sara show`. `sara show --toggle` does the one or the other, for a hotkey.
 - `sara stop` closes a camera's window with it, `sara restart` leaves it open; `sara status` names it. `sara place`, `sara screens` and `sara layout` are about these windows too, every other command is answered by the camera.
-- **R** and **T** in such a window switch the camera's own recording and live stream: they go on when the window closes, and the icons follow the camera. A camera started before this version answers them after a `sara restart ID`. There is no sound in such a window; **A** says so.
-- A window that cannot open because the X display does not answer (a `DISPLAY` left over from a session that ended, or another user's) is refused in Sara's words, by `sara start` too. Until now Qt ended the camera with the advice to install the application again.
+- **R** and **T** in such a window switch the camera's own recording and live stream: they go on when the window closes, and the icons follow the camera. **A** plays the camera's sound there; the running camera hands it over while it is on. A camera started before this version answers these keys after a `sara restart ID`.
+- A window that cannot open because the X display does not answer (a `DISPLAY` left over from a session that ended, or another user's) is refused in Sara's words, by `sara start` too, and so is a Wayland display whose session is gone. Until now Qt ended the camera with the advice to install the application again.
+- `fps` in `sara cameras` and `sara status --json` of a camera that has just started is counted over the seconds it has run; it was the pictures of those seconds divided by ten.
 
 ## 2026-12-20 — An event that goes on says what is known of it so far: `so_far`
 

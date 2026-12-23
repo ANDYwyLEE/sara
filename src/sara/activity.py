@@ -298,6 +298,7 @@ class Activity:
         # samples: the second being counted, the minute it belongs to, and the minutes before it
         self._minute = None             # {"t": minute start, "n": [60], "b", "k", "a"}
         self._minutes = deque()         # finished minutes of the last hour
+        self._first = None              # the second the first picture came in
         # motion
         self._sizes = SizeSignal(self.rule)
         self._motion = None             # the open motion event
@@ -340,6 +341,8 @@ class Activity:
             slot = self._slot(t)
             m = self._minute
             m["n"][slot] += 1
+            if self._first is None:
+                self._first = m["t"] + slot
             m["k" if key else "b"][slot] += int(size)
             if not key and size > m["l"][slot]:
                 m["l"][slot] = int(size)
@@ -636,10 +639,12 @@ class Activity:
         return out
 
     def fps(self, seconds=10):
-        """Pictures a second over the last `seconds` whole seconds; None when none came."""
+        """Pictures a second over the last `seconds` whole seconds, of a camera that has just started over those after
+        its first picture's; None when none came."""
         now = math.floor(self._clock())
-        got = [s["pictures"] for s in self.samples(now - seconds, now - 1)]
-        return round(sum(got) / float(seconds), 1) if any(got) else None
+        start = now - seconds if self._first is None else max(now - seconds, self._first + 1)
+        got = [s["pictures"] for s in self.samples(start, now - 1)] if start < now else []
+        return round(sum(got) / float(now - start), 1) if any(got) else None
 
     def events(self, start=None, end=None, kinds=None, ends=False):
         """The records of memory from start to end; `ends`: without the begin records of events that ended."""

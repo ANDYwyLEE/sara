@@ -513,7 +513,7 @@ class Sara(QOpenGLWindow):
             icon_at(self.core.get_streamer_icon(), 0)
         if self.core.is_recorder_on() or self._m_flag:
             icon_at(self.core.get_recorder_icon(), 1)
-        if self.core.is_audio_on() or (self._m_flag and not self._shows_only()):
+        if self.core.is_audio_on() or self._m_flag:
             icon_at(self.core.get_audio_icon(), 2)
         if self.helper.is_on() or self._m_flag:
             icon_at(self.helper.get_icon(), 4)
@@ -523,7 +523,6 @@ class Sara(QOpenGLWindow):
 
     def in_bt(self, pos, idx):
         if idx == 0 and not self._can_stream(): return False
-        if idx == 2 and self._shows_only(): return False       # (no such icon there)
         ex, ey = pos.x(), pos.y()
         x = self._m_x
         # Calculate y for the idx-th button
@@ -639,9 +638,18 @@ class Sara(QOpenGLWindow):
             self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
         if self.visibility() in (QWindow.Visibility.Hidden, QWindow.Visibility.Minimized):
             normal, g = self._is_normal_state(), self._normal_geometry()
+            state = Qt.WindowNoState
+            if not normal and not self.wm and QGuiApplication.platformName() == "xcb":
+                # an X11 window manager forgets a window that is unmapped: one mapped again as it was, fullscreen,
+                # would have the screen's size for its own afterwards
+                state = self.windowState()
+                self.setWindowState(Qt.WindowNoState)
+                normal = True
             if normal and not self.wm:
                 self.setGeometry(g)             # asked for anew: a window manager places a window that is mapped again
             self.show()
+            if state != Qt.WindowNoState:
+                self.setWindowState(state)
             if self.wm:                         # (the compositor maps it as a new window)
                 self.wm = Placer.for_session()
                 self._set_geometry(g.x(), g.y(), g.width(), g.height())
@@ -688,10 +696,6 @@ class Sara(QOpenGLWindow):
         from .util import qt_screens
         return qt_screens()
 
-    def _shows_only(self):
-        """Is this the window `sara show` opened on a camera that runs without one (showing.py)?"""
-        return getattr(self.core, "shown", None) is not None
-
     def say(self, text, seconds=4.0):
         """A few words over the picture, for a moment."""
         if self.helper.is_on():
@@ -719,9 +723,6 @@ class Sara(QOpenGLWindow):
         self.update()
 
     def toggle_audio(self):
-        if self._shows_only():
-            self.say("This window shows a camera that runs without one, and has no sound")
-            return
         self.core.toggle_audio()
         self.set_bt()
         self.update()
