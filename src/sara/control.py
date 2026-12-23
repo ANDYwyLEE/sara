@@ -71,6 +71,24 @@ def _standby(core):
     return getattr(core, "standby", None)
 
 
+class _Server(QLocalServer):
+    """Hands every connection on as a socket it makes itself.  One that Qt makes (nextPendingConnection()) and whose
+    signals call Python left a kilobyte behind in the camera's process when it was gone (PySide6 6.12, December
+    2026), and the window of `sara show` asks once a second."""
+
+    def __init__(self, parent, take):
+        super().__init__(parent)
+        self.take = take
+
+    def incomingConnection(self, descriptor):
+        s = QLocalSocket(self)
+        if s.setSocketDescriptor(descriptor):
+            self.take(s)
+        else:
+            logging.warning(f"[Control] a connection could not be taken: {s.errorString()}")
+            s.deleteLater()
+
+
 class ControlServer(QObject):
     answered = Signal(object, object)       # (connection, reply) from a thread that worked on a request
 
@@ -80,9 +98,8 @@ class ControlServer(QObject):
         self.address, self.camera_id = address, camera_id
         self.core, self.view, self.quit_fn = core, view, quit_fn
         self.started = time.time()
-        self.server = QLocalServer(self)
+        self.server = _Server(self, self._accept)
         self.server.setSocketOptions(QLocalServer.UserAccessOption)
-        self.server.newConnection.connect(self._accept)
         self._buffers = {}
 
     def listen(self):
@@ -120,12 +137,10 @@ class ControlServer(QObject):
         self.server.close()
 
     # ------------------------------------------------------------------ connections
-    def _accept(self):
-        while self.server.hasPendingConnections():
-            s = self.server.nextPendingConnection()
-            self._buffers[s] = b""
-            s.readyRead.connect(lambda s=s: self._read(s))
-            s.disconnected.connect(lambda s=s: self._drop(s))
+    def _accept(self, s):
+        self._buffers[s] = b""
+        s.readyRead.connect(lambda s=s: self._read(s))
+        s.disconnected.connect(lambda s=s: self._drop(s))
 
     def _drop(self, s):
         self._buffers.pop(s, None)

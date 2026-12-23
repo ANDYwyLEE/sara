@@ -11,6 +11,7 @@ A camera that runs without a window (`sara record`, `--headless`: for its record
 - A window that cannot open because the X display does not answer (a `DISPLAY` left over from a session that ended, or another user's) is refused in Sara's words, by `sara start` too, and so is a Wayland display whose session is gone. Until now Qt ended the camera with the advice to install the application again.
 - `fps` in `sara cameras` of a camera that has just started is counted over the seconds it has run; it was the pictures of those seconds divided by ten.
 - A stream asked for from a past moment (`sara stream --from`) keeps the pictures it began with only until they are written. The camera held them, up to all of its `--recent`, for as long as the stream ran, even after its own memory had let them go.
+- A camera's process no longer grows by the requests it answers. Each left about 1 kB behind: some 4 MB an hour while a window of `sara show` is open, which asks once a second, and as much per request of any program that asks (`sara cameras`, `sara serve`).
 
 ## 2026-12-20 — An event that goes on says what is known of it so far: `so_far`
 

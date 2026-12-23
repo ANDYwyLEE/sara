@@ -167,6 +167,39 @@ def test_drop_of_a_socket_already_deleted(app):
     assert s not in srv._buffers
 
 
+@pytest.mark.skipif(not os.path.exists("/proc/self/status"), reason="reads the process's memory from /proc")
+def test_an_answered_request_leaves_nothing_behind(app, address):
+    """A window of `sara show` asks its camera once a second for as long as it is open: the camera's process does not
+    grow by it (a socket that Qt had made itself left 1 kB per connection)."""
+    import socket
+    def memory():
+        with open("/proc/self/status") as f:
+            return next(int(line.split()[1]) for line in f if line.startswith("RssAnon"))
+    server = ControlServer(address, "front", Core(), View(), lambda: None)
+    assert server.listen()
+    seen, done = [], threading.Event()
+    def ask():
+        try:
+            for i in range(4000):
+                with socket.socket(socket.AF_UNIX) as s:
+                    s.settimeout(10)
+                    s.connect(address)
+                    s.sendall(b'{"cmd": "nothing"}\n')
+                    while s.recv(65536):
+                        pass
+                if i in (999, 3999):
+                    seen.append(memory())
+        finally:
+            done.set()
+    threading.Thread(target=ask, daemon=True).start()
+    deadline = time.monotonic() + 60
+    while not done.is_set() and time.monotonic() < deadline:
+        app.processEvents()
+    server.close()
+    assert len(seen) == 2 and (seen[1] - seen[0]) / 3000 < 0.4, seen       # kB each
+    assert not server._buffers
+
+
 @pytest.mark.skipif(os.name == "nt", reason="a named pipe needs no directory")
 def test_a_runtime_directory_of_another_user_does_not_end_the_camera(app, tmp_path, monkeypatch, caplog):
     """`su`, `sudo -u` and `runuser` keep XDG_RUNTIME_DIR, another user's /run/user/N: the camera died at
