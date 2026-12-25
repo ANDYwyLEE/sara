@@ -7,7 +7,9 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
+import av
 import pytest
 from PySide6.QtGui import QGuiApplication
 
@@ -177,3 +179,52 @@ def test_a_starter_that_has_ended_is_named_with_the_macs_refusal(worker, monkeyp
         worker._open_container("rtsp://192.168.1.38/x")
         assert shown[-1] == f"Unreachable:\n{reason}"
         assert not any("local network" in t for t in texts())
+
+
+def test_a_camera_that_was_there_until_now_is_tried_again_sooner(worker, monkeypatch, caplog):
+    """A camera ended the session of one reader and refused new ones for half a minute, while two cars drove past it:
+    one attempt in 15 s was made.  A camera that never answered, and one that refuses the login, wait as before."""
+    caplog.set_level(logging.INFO)
+    waits = []
+    worker.clock.sleep = waits.append
+    answers = {"probe": "192.168.1.38:554 does not answer"}
+    monkeypatch.setattr(worker, "_probe_host", lambda file, t: answers["probe"])
+    for _ in range(2):
+        assert worker._open_container("rtsp://192.168.1.38/x") is None
+    assert waits == [10000, 10000] and "retrying every 10 s" in caplog.text
+
+    # its pictures come, and end (run() counts from there)
+    def pictures(container, name):
+        worker._session_frames = 5
+    connections = iter([SimpleNamespace(close=lambda: None)])
+    opened, tries = worker._open_container, []
+
+    def connect(src):
+        c = next(connections, None)
+        if c is None:
+            tries.append(1)
+            worker.run_flag = len(tries) < 6
+            return opened(src)
+        return c
+    monkeypatch.setattr(worker, "_open_container", connect)
+    monkeypatch.setattr(worker, "_stream_loop", pictures)
+    monkeypatch.setattr(worker, "_resolve_source", lambda: "rtsp://192.168.1.38/x")
+    worker._unreachable, worker.run_flag = None, True
+    del waits[:]
+    caplog.clear()
+    worker.run()
+    assert waits[0] == 1000                                             # after the pictures, as always
+    assert waits[1:] == [1000, 2000, 3000, 5000, 10000]
+    assert "retrying soon, then every 10 s" in caplog.text
+
+    monkeypatch.setattr(worker, "_open_container", opened)
+    answers["probe"] = None
+    for error, wait in ((av.error.TimeoutError(110, "timed out"), 1000),
+                        (av.error.HTTPUnauthorizedError(401, "401 Unauthorized"), 10000)):
+        def refuse(*a, error=error, **k):
+            raise error
+        monkeypatch.setattr(av, "open", refuse)
+        worker._lost_tries, worker.run_flag = 0, True
+        del waits[:]
+        assert worker._open_container("rtsp://192.168.1.38/x") is None
+        assert waits == [wait]

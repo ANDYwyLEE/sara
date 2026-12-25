@@ -122,6 +122,9 @@ _NOT_IMPLEMENTED = getattr(av.error, "NotImplementedError", ())    # ENOSYS, as 
 # what a camera that refuses or does not answer says at av.open(): opening it again with normal probing would not help
 _REFUSALS = tuple(e for e in (av.error.HTTPClientError, av.error.HTTPServerError, getattr(av.error, "HTTPError", None),
                               av.error.ExitError, av.error.TimeoutError, av.error.ConnectionRefusedError) if e)
+RETRY_S = 10.0              # a camera that is not there is tried again this often
+LOST_RETRY_S = (1.0, 2.0, 3.0, 5.0) # ... and the first times sooner, when its pictures came until just now: a camera that
+                            # ends a session often refuses the next for 10 to 50 s, and is there again between two tries
 HW_RETRY_S = 300.0          # a hardware decoder that failed is tried again after 5 min, then 10, 20, ...
 HW_RETRY_MAX_S = 3600.0
 GIVE_UP_KEYFRAMES = 3       # a decoder with no picture after this many keyframes has failed
@@ -913,6 +916,7 @@ class VideoWorker(QThread):
         self._session_frames = 0        # video frames decoded on the current connection
         self._read_limit_s = None       # a read of the open source is cut after this long (None: never)
         self._fail_streak = 0           # connection attempts in a row that gave no picture
+        self._lost_tries = len(LOST_RETRY_S)    # attempts since a connection that gave pictures (none did yet: RETRY_S)
         self.codec_name = "h264"
         self._clone_warned = False
         # the last video packets as they came, for the stills of `sara look` (recent.py); None once it failed
@@ -1032,6 +1036,8 @@ class VideoWorker(QThread):
                 except Exception: pass
             if self._session_frames == 0:
                 self._attempt_failed()
+            else:
+                self._lost_tries = 0
 
             if self.run_flag:
                 self.clock.sleep(1000)
@@ -1056,6 +1062,11 @@ class VideoWorker(QThread):
             logging.debug("[VideoWorker] stopped.")
             return True
         return not self.isRunning()
+
+    def _retry_ms(self):
+        """How long to wait before a camera that does not answer is tried again."""
+        n, self._lost_tries = self._lost_tries, self._lost_tries + 1
+        return int(1000 * (LOST_RETRY_S[n] if n < len(LOST_RETRY_S) else RETRY_S))
 
     def _log_fail(self, key, msg, level=logging.WARNING):
         """Log a connection failure when it differs from the previous one; at DEBUG while it repeats."""
@@ -1165,14 +1176,15 @@ class VideoWorker(QThread):
                 shown, said = self._mac_refusal(reason)
                 self.stat_sig.emit(f"Unreachable:\n{reason}{shown}")
                 if reason != self._unreachable:
-                    logging.info(f"[VideoWorker] unreachable, retrying every 10 s: {reason} [{_mask(file)}]")
+                    often = "soon, then every 10 s" if self._lost_tries < len(LOST_RETRY_S) else "every 10 s"
+                    logging.info(f"[VideoWorker] unreachable, retrying {often}: {reason} [{_mask(file)}]")
                     if said:
                         logging.warning(f"[VideoWorker] ⚠️ {said} (docs/troubleshooting.md)")
                     self._unreachable = reason
                     self._last_fail = None
                 else:
                     logging.debug(f"[VideoWorker] still unreachable: {reason}")
-                self.clock.sleep(10000)
+                self.clock.sleep(self._retry_ms())
                 return None
             if self._unreachable is not None:
                 logging.info(f"[VideoWorker] host answers again [{_mask(file)}]")
@@ -1189,7 +1201,9 @@ class VideoWorker(QThread):
             self._log_fail(errstr, f"[VideoWorker] open failed, retrying every 10 s: {_mask(str(e))}", level)
             self._note("lost", f"open failed: {_mask(errstr)}")
             logging.trace(f"[VideoWorker] Exception Traceback: {traceback.format_exc()}")
-            self.clock.sleep(10000)
+            # sooner only where the camera did not answer: one that refuses the login may lock it after a few tries
+            silent = isinstance(e, (av.error.TimeoutError, av.error.ConnectionRefusedError, av.error.ConnectionResetError))
+            self.clock.sleep(self._retry_ms() if silent else int(1000 * RETRY_S))
         return None
 
     # ------------------------------------------------------------------ sara show (showing.py)

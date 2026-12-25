@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-25 — A camera that was there until now is tried again sooner
+
+- A camera whose pictures came until just now and that does not answer is tried again after 1, 2, 3 and 5 s, then every 10 s as before. A camera had ended one reader's session and refused new ones for half a minute: with an attempt of 5 s and a wait of 10 s Sara asked only a third of the time, and two cars drove past meanwhile. A camera that never answered, and one that refuses the login, are tried every 10 s.
+
 ## 2026-12-23 — A window on a camera that runs without one: `sara show`, `sara hide`
 
 A camera that runs without a window (`sara record`, `--headless`: for its recordings, or for a program that watches it) could be seen only by stopping it and starting it again with a window, or by a second connection to the camera.
