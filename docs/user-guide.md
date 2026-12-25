@@ -145,7 +145,7 @@ sara standby ID [ID ...]             cameras that wait without a connection: a s
 sara show   [ID ...] [--layout NAME] a window on cameras that run without one; the cameras run on as they are
 sara show   [ID ...] --toggle        the windows off the screen where one is on it, else on it (for a hotkey)
 sara hide   [ID ...]                 the windows off the screen; the cameras run on
-sara status                          launched cameras: running or exited, uptime, and what each is doing now
+sara status [ID ...]                 launched cameras (or the given ones): running or exited, uptime, what each is doing now
 sara screens                         the monitors, numbered from the left, and the camera windows on each
 sara place [ID ...] [options]        where the windows are, or put them: a grid on a screen, a place, a zoom, fullscreen
 sara cameras [ID ...]                what cameras there are, whether each runs, what its memory, recordings and event files hold

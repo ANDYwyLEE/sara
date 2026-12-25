@@ -90,7 +90,8 @@ sara - start and stop the Sara cameras listed in cameras.ini (template: cameras.
                                            the camera runs on as it is, and closing the window does not end it
   sara show   [ID ...] --toggle            the windows off the screen where one is on it, else on it (for a hotkey)
   sara hide   [ID ...]                     the windows off the screen; the cameras run on
-  sara status                              launched cameras: running or exited, uptime, recording/stream state
+  sara status [ID ...]                     launched cameras (or the given ones): running or exited, uptime,
+                                           recording/stream state
 {api_usage}
   sara list                                cameras, enabled state and options (passwords masked)
   sara find [NETWORK | ADDRESS ...]        look for cameras on the network (ONVIF, RTSP), ask for the user name and
@@ -1576,11 +1577,17 @@ def cmd_hide(defaults, env, cams, args):
 
 
 def cmd_status(defaults, env, cams, args):
-    pids = read_pids()
-    if not pids:
+    pids, idle = read_pids(), []
+    if args.ids:                                     # those cameras alone; an id that is no camera is said, not skipped
+        unknown = [i for i in args.ids if i not in pids and i not in {c.id for c in cams}]
+        if unknown:
+            sys.exit(f"unknown camera id(s): {', '.join(unknown)}  (see: sara list)")
+        idle = list(dict.fromkeys(i for i in args.ids if i not in pids))
+        pids = {k: v for k, v in pids.items() if k in args.ids}
+    elif not pids:
         print("no launched cameras (use `sara start` or `sara record`)")
         return
-    w = max(len(k) for k in pids)
+    w = max((len(k) for k in pids), default=0)
     windows = read_shown()
     groups = {None: {k: v for k, v in pids.items() if launched_with(v, args.config)}}
     for k, v in pids.items():
@@ -1603,6 +1610,8 @@ def cmd_status(defaults, env, cams, args):
                   + (f"\n{'':<{w}}  window open (`sara show`): pid {win['pid']}, up "
                      f"{fmt_uptime(time.time() - win.get('started', time.time()))}, {log_shown(window_log(cid))}" if win else "")
                   + "".join(f"\n{'':<{w}}  ! {note}" for note in status_notes(st)))
+    for cid in idle:
+        print(f"{cid}: not launched")
 
 
 def status_notes(st):
@@ -4203,6 +4212,9 @@ def main(argv=None):
             sys.exit(f"{cmd} takes camera ids" + (", --layout NAME and --toggle" if cmd == "show" else "") +
                      f", and no camera options (not {' '.join(map(mask_url, args.extra))})"
                      + (": the camera runs with its own; `sara place ID` moves and zooms a window" if cmd == "show" else ""))
+    if cmd == "status" and args.extra:
+        sys.exit(f"status takes camera ids and no options (not {' '.join(map(mask_url, args.extra))}); the same as "
+                 f"JSON, for a program: `sara cameras [ID ...] --json`")
     if cmd == "run":
         if len(args.ids) > 1:
             sys.exit("run takes one camera id")

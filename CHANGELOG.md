@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-25 — `sara status ID` shows the cameras that are named
+
+- `sara status ID [ID ...]` prints those cameras alone. It printed every launched camera whatever stood behind it, so a script that looked for one camera's picture in the output found another's. A camera of `cameras.ini` that was not launched is said so (`ID: not launched`), a name that is no camera is refused, and so is an option, with the command that answers a program (`sara cameras [ID ...] --json`). Without an id the output is as before.
+
 ## 2026-12-25 — A camera that was there until now is tried again sooner
 
 - A camera whose pictures came until just now and that does not answer is tried again after 1, 2, 3 and 5 s, then every 10 s as before. A camera had ended one reader's session and refused new ones for half a minute: with an attempt of 5 s and a wait of 10 s Sara asked only a third of the time, and two cars drove past meanwhile. A camera that never answered, and one that refuses the login, are tried every 10 s.

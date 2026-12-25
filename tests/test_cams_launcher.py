@@ -165,6 +165,41 @@ def test_start_status_stop_through_the_control_channel(home, capsys):
     assert "fake sara: bye" in (home / "logs" / "a.log").read_text()     # stopped, not killed
 
 
+def test_status_of_the_cameras_that_are_named(home, capsys):
+    """`sara status ID` printed every camera and said nothing about the id: a wait that looked for one camera's
+    picture in its output ended on another camera's line."""
+    done = subprocess.Popen([sys.executable, "-c", "pass"]); done.wait()          # a pid that is nobody's
+    first = lambda text: [line.split()[0] for line in text.splitlines()]
+    try:
+        cams.write_pids({"a": {"pid": done.pid, "mode": "window", "started": 1},
+                         "b": {"pid": done.pid, "mode": "headless", "started": 1}})
+        run(home, "status")
+        whole = capsys.readouterr().out
+        assert first(whole) == ["a", "b"]                                # without an id: every one, as ever
+        run(home, "status", "b")
+        out = capsys.readouterr().out
+        assert first(out) == ["b"] and out in whole                      # the same line, alone
+        run(home, "status", "b", "a")
+        assert capsys.readouterr().out == whole
+        cams.write_pids({"a": {"pid": done.pid, "mode": "window", "started": 1}})
+        run(home, "status", "b", "a", "b")                               # a camera of cameras.ini that was not launched
+        out = capsys.readouterr().out
+        assert first(out) == ["a", "b:"] and out.endswith("b: not launched\n")
+        with pytest.raises(SystemExit) as e:                             # no camera of that name: said, and nothing printed
+            run(home, "status", "a", "nope")
+        assert "unknown camera id(s): nope" in str(e.value) and capsys.readouterr().out == ""
+        with pytest.raises(SystemExit) as e:                             # an option was ignored in silence too
+            run(home, "status", "a", "--json")
+        assert "status takes camera ids and no options (not --json)" in str(e.value) and "sara cameras" in str(e.value)
+        cams.write_pids({})
+        run(home, "status", "b")
+        assert capsys.readouterr().out == "b: not launched\n"
+        run(home, "status")
+        assert "no launched cameras" in capsys.readouterr().out
+    finally:
+        cams.write_pids({})
+
+
 @posix_only
 def test_a_stale_pid_is_not_a_camera(home, capsys):
     other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
