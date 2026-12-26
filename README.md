@@ -103,6 +103,10 @@ An app whose MCP settings are JSON takes the launcher's whole path as the comman
 
 For an app on another machine, `sara serve` listens on 127.0.0.1 unless `--bind` says otherwise: an app that calls from its maker's cloud (a chat app's connector, on a phone too) needs a public HTTPS address on the standard port (`https://HOST/mcp`), and putting the server behind your own HTTPS (a reverse proxy that passes `/mcp` alone, or a tunnel) is your decision and your work; the connector takes no sign-in and one request header, `authorization` with the value `Bearer TOKEN` ([the user guide](docs/user-guide.md#a-chat-app-on-a-phone-or-the-web) has what a try with a phone showed). `sara mcp --notes` and `sara serve --notes` also let the model write notes into the cameras' event records. [docs/agents.md](docs/agents.md#sara-mcp-the-same-as-mcp-tools) says how each tool maps to its command.
 
+[![Sara's MCP server on Glama](https://glama.ai/mcp/servers/ANDYwyLEE/sara/badges/score.svg)](https://glama.ai/mcp/servers/ANDYwyLEE/sara)
+
+Sara is listed on [Glama](https://glama.ai/mcp/servers/ANDYwyLEE/sara), a directory of MCP servers: there you can read the tools with their parameters and see how Glama rates them before you install anything. What Glama runs for its checks is a Sara with the example `cameras.ini` and no camera behind it.
+
 ## Why Sara
 
 - **Cameras that live beside your work.** Each camera is a plain frameless window on your normal desktop: drag it between the browser and the terminal, snap it to the grid, move and resize it from the keyboard, park it on the second monitor, go full-screen for a moment and come back to the exact same place. The fixed grid of whole frames that NVR clients give you is the one layout Sara does not impose.
