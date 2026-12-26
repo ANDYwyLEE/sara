@@ -328,7 +328,8 @@ def test_config_edge_cases(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("argv", [("record", "--help"), ("start", "a", "-h"), ("restart", "--help"),
-                                  ("run", "a", "--help"), ("stop", "-h")])
+                                  ("run", "a", "--help"), ("stop", "-h"), ("find", "--help"),
+                                  ("paths", "-h"), ("init", "--help")])
 def test_help_after_a_command_starts_nothing(home, capsys, argv):
     assert run(home, *argv) == 0                    # was: every camera started with --help passed on
     assert "sara record [ID ...]" in capsys.readouterr().out and not cams.read_pids()

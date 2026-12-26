@@ -10,6 +10,7 @@ import threading
 import gc
 import tempfile
 import logging
+from collections import deque
 from fractions import Fraction
 
 import av
@@ -550,6 +551,17 @@ class _Timeline:
     is doubted (`watch`, shared with the other stream, the next segments and connections): from
     then on a step that is not the stream's own is a gap only when the packets' arrival shows it.
 
+    Streams without a step of their own.  Other cameras stamp each picture and each piece of sound with the
+    moment it was taken or sent: 25 pictures a second lie 6 to 300 ms apart (Reolink RLC-810A), 48 ms of
+    sound 40, 50 or 60 ms (Dahua IPC-3404IRZ), and the one correction by the first sender report of a
+    connection was enough for a doubt.  Two intervals that happened to be alike then stood for the
+    picture's "own step" and every other picture was written that far on: in ten minutes the picture
+    ran 13 s (Dahua) and 20 s (Reolink) away from the sound.  So a stream whose intervals are
+    mostly not alike is written as its timestamps have it, doubted or not: after a small step back (the
+    Dahua takes one of 55 ms every few minutes) it waits where it is until they have come up again, so that
+    nothing adds up.  Only what it cannot have left out (more than UNSHOWN_S beyond what the arrival shows)
+    is still a step of the timestamps.
+
     Timestamps that jump ahead while the stream goes on.  A camera whose clock starts again (a 32-bit
     count that is full, every 3 h 19 min in four of the cameras here) sends its next packets with
     timestamps 11930 s back and, from its next sender report on, where they were: a step back and,
@@ -571,6 +583,8 @@ class _Timeline:
     meanwhile: sound and picture stay as far apart as they were before the pause."""
     MAX_JUMP = 5.0
     QUIET_S = 2.0       # a step back after this long without a packet is a new connection
+    SMALL_S = 0.5       # a step back up to this, in a stream without a step of its own, is waited out
+    UNSHOWN_S = 1.0     # a doubted stream without a step of its own: a gap this much longer than the wait for it is none
 
     def __init__(self, origin, max_lead=None, watch=None, clock=None):
         self.origin = origin
@@ -583,6 +597,8 @@ class _Timeline:
         self.last_now = None            # when the last packet came
         self.step = 0.0                 # the stream's own step: the frame interval (an interval seen twice
         self._inc = None                # in a row), or the length of the last audio frame
+        self._raw = None                # the last interval as the source had it, and of the last ones whether
+        self._alike = deque(maxlen=50)  # each was like the one before it (sound: like its length): _even
         self.held = False               # the last frame was held back to the clock (see map): drop it
         self.catching = False
         self.peer = None                # the writer's other timeline (see the class comment)
@@ -604,8 +620,15 @@ class _Timeline:
         self.src0, self.out0 = src_t, out
         self.anchored = now
 
+    def _even(self):
+        """Does this stream come at a step of its own?  (See the class comment.)  At least half of its last
+        intervals say so."""
+        return 2 * sum(self._alike) >= len(self._alike)
+
     def _own_step(self, inc, quiet, audio):
         """Is this step of the timestamps one to write as it is?  (Asked of a doubted source only.)"""
+        if not self._even():
+            return inc - quiet <= self.UNSHOWN_S
         dev = inc - self.step
         if abs(dev) <= (0.005 if audio else max(0.005, 0.2 * self.step)):
             return True                                 # the stream's own step (a picture's, give or take)
@@ -638,6 +661,9 @@ class _Timeline:
             else:
                 inc = src_t - self.last_src
                 quiet = now - self.last_now if self.last_now is not None else 0.0
+                like = self._raw if dur is None else self.step
+                self._alike.append(like is not None and abs(inc - like) < 0.001)
+                self._raw = inc
                 if inc > self.MAX_JUMP and self._only_timestamps(inc, quiet, now):
                     self.watch.taken += 1
                     self.src0, self.out0 = src_t, self.last_out + self.step
@@ -646,8 +672,10 @@ class _Timeline:
                 elif inc < -0.001:
                     # back, while the stream goes on: not a new connection (see the class comment)
                     self.watch.stepped_back()
-                    self.src0, self.out0 = src_t, self.last_out + self.step
-                elif self.watch.on and self.step and not self._own_step(inc, quiet, dur is not None):
+                    if self._even() or -inc > self.SMALL_S:
+                        self.src0, self.out0 = src_t, self.last_out + self.step
+                elif (self.watch.on and (self.step or not self._even())
+                      and not self._own_step(inc, quiet, dur is not None)):
                     self.watch.taken += 1
                     self.src0, self.out0 = src_t, self.last_out + self.step
                 elif dur is None:
@@ -657,7 +685,7 @@ class _Timeline:
             if dur is not None:
                 self.step = dur
             self.last_src = src_t
-            out = self.out0 + (src_t - self.src0)
+            out = max(self.out0 + (src_t - self.src0), self.last_out)
             if self.max_lead is not None and (self.catching or out - now > self.max_lead):
                 # the source runs ahead of the clock: seconds of picture delivered at once, or timestamps
                 # that advance faster than time (jumps shorter than MAX_JUMP are kept as gaps).  Written

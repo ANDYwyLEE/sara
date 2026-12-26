@@ -361,7 +361,7 @@ def _sloppy_camera(seconds):
     return sorted(out)
 
 
-def _record(monkeypatch, packets):
+def _record(monkeypatch, packets, dur=0.16):
     clock = _Clock()
     monkeypatch.setattr("sara.avwriter.time.monotonic", clock)
     watch = TimestampWatch()
@@ -370,7 +370,7 @@ def _record(monkeypatch, packets):
     err = {"v": [], "a": []}
     for arrival, kind, ts, true in packets:
         clock.t = 1000.0 + arrival
-        out = v.map(ts) if kind == "v" else a.map(ts, 0.16)
+        out = v.map(ts) if kind == "v" else a.map(ts, dur)
         err[kind].append(out - true)                  # how far the file is ahead of what the camera made
     return watch, err
 
@@ -391,6 +391,40 @@ def test_ten_minutes_of_a_camera_whose_sender_reports_do_not_fit(monkeypatch):
     monkeypatch.setenv("SARA_TIMESTAMP_STEPS", "keep")
     watch, old = _record(monkeypatch, packets)
     assert old["v"][-1] - old["v"][0] > 20 and old["a"][-1] - old["a"][0] > 20     # what it was
+
+
+def _uneven_camera(seconds, correction_at=1.5, correction=-0.146):
+    """Packets of a camera that stamps each picture and each piece of sound with the moment it was taken or sent
+    (Reolink RLC-810A, Dahua IPC-3404IRZ): right on the whole, uneven from one to the next, and put right once
+    by the first sender report.  -> (arrival, 'v'|'a', timestamp, true time)"""
+    late = [0.0, 0.012, 0.03, 0.006, 0.021, 0.055, 0.017, 0.003, 0.038, 0.026, 0.009, 0.009, 0.032]
+    out = []
+    for kind, step in (("v", 0.04), ("a", 0.064)):
+        for i in range(int(seconds / step)):
+            true = i * step
+            ts = true + late[(i * 5 + (3 if kind == "a" else 0)) % len(late)] * (step / 0.064)
+            out.append((true + 0.06, kind, 100.0 + ts + (correction if true >= correction_at else 0.0), true))
+    return sorted(out)
+
+
+def test_one_correction_of_an_uneven_camera_does_not_part_sound_and_picture(monkeypatch):
+    """The step back made it a doubted source, and "its own step" was two intervals that happened to be alike: the
+    picture ran 5 s away from the sound in half a minute."""
+    watch, err = _record(monkeypatch, _uneven_camera(300), 0.064)
+    assert watch.on
+    for kind in "va":
+        settled = err[kind][len(err[kind]) // 20:]
+        assert max(settled) - min(settled) < 0.08, kind                    # its own unevenness, and no more
+    assert abs(err["a"][-1] - err["v"][-1]) < 0.3
+
+
+@pytest.mark.parametrize("kind", ["v", "a"])
+def test_a_jump_an_uneven_camera_s_packets_do_not_show_is_no_gap(monkeypatch, kind):
+    packets = [p for p in _uneven_camera(20) if p[1] == kind]
+    clock, tl = _clocked(monkeypatch)
+    dur = (0.064,) if kind == "a" else ()
+    outs = _feed(tl, clock, [(t, ts + (3.0 if true > 10 else 0.0)) + dur for t, _, ts, true in packets])
+    assert tl.watch.on and max(b - a for a, b in zip(outs, outs[1:])) < 0.2
 
 
 def test_recorder_and_streamer_of_a_source_share_what_its_timestamps_showed():

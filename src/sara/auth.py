@@ -832,6 +832,12 @@ def _resolve_dahua(info, should_stop=None):
         return _no_such_stream("[Dahua]", info, "subtypes 0 (main), 1 (sub) and 2 (third)")
     api_url = f"http://{info['host']}:{port}/cgi-bin/configManager.cgi?action=getConfig&name=RTSP"
     resp = _digest_get(api_url, user, pwd, "[Dahua]", should_stop)
+    if resp is not None and resp.status_code == 404:
+        # some firmware (IPC-3404IRZ of 2023) has no CGI, and Dahua's own RTSP port and path all the same
+        resp.close()
+        url = _rtsp_url(user, pwd, info['host'], 554, f"/cam/realmonitor?channel={ch}&subtype={info['stream_idx']}")
+        logging.info(f"[Dahua] {ip} has no CGI to ask for its RTSP port (HTTP 404): taking Dahua's usual address: {mask_url(url)}")
+        return url, False
     if resp is None or _denied(resp, "[Dahua]"):
         return None, False
     try:
@@ -910,8 +916,9 @@ def _resolve_reolink(info, should_stop=None):
             logging.info(f"[Reolink] ✅ logged in at {scheme}://{ip}:{port}")
             break
         if token is None:
-            _fail(f"[Reolink] ❌ no HTTP API answers on {ip} (port {info['port'] or '443, then 80'}); "
-                  f"battery cameras have none, add-on cameras are reached through their NVR")
+            _fail(f"[Reolink] ❌ no HTTP API answers on {ip} (port {info['port'] or '443, then 80'}): a new camera has "
+                  f"HTTPS and RTSP switched off, turn both on in the Reolink app (Settings > Network > Advanced > Port "
+                  f"Settings); battery cameras have none, add-on cameras are reached through their NVR")
             return None, False
         rtsp_port, from_device = 554, True
         net = (get("GetNetPort") or {}).get("NetPort")

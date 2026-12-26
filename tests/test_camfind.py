@@ -134,6 +134,8 @@ def test_what_a_device_says_to_the_discovery_probe():
     parse = camfind.parse_probe_match
     assert parse(MATCH % ("Front%20door", "http://192.0.2.7:8080/onvif/device_service"), "192.0.2.7") == (8080, "Front door")
     assert parse(MATCH % ("Unknown", "http://192.0.2.7/onvif/device_service"), "192.0.2.7") == (80, "IPC-B2")
+    for name in ("General", "IPC-BO"):                       # what every Dahua, every Reolink is called by default
+        assert parse(MATCH % (name, "http://192.0.2.7/onvif/device_service"), "192.0.2.7") == (80, "IPC-B2")
     # two addresses: the one the answer came from counts; a name of the device's own network still gives the port
     two = "http://10.0.0.9:8000/onvif/device_service http://192.0.2.7:1000/onvif/device_service"
     assert parse(MATCH % ("cam", two), "192.0.2.7") == (1000, "cam")

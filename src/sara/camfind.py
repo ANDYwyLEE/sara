@@ -330,7 +330,8 @@ def parse_probe_match(text, sender):
         if m:
             said.setdefault(m.group(1), clean(unquote(m.group(2))))
     name = said.get("name") or ""
-    if name.lower() in ("", "unknown", "ipc", "ipcam", "camera", "hd", "onvif"):         # what a device is called by default
+    # what a device is called by default ("General": Dahua, "IPC-BO": Reolink): its model says more
+    if name.lower() in ("", "unknown", "ipc", "ipcam", "camera", "hd", "onvif", "general", "ipc-bo"):
         name = said.get("hardware") or ""
     return port, name
 

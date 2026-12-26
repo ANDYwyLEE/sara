@@ -4170,6 +4170,8 @@ def main(argv=None):
     if cmd == "api":                                 # the manual of the commands below: no cameras.ini needed
         from . import api
         return api.main(tokens)
+    if cmd in ("paths", "init", "find") and ("-h" in tokens or "--help" in tokens):
+        print(USAGE.rstrip()); return 0              # (sara find took it for a host's name)
     if cmd == "paths":
         return cmd_paths(tokens, config)
     if cmd == "init":

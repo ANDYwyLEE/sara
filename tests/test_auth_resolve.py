@@ -252,6 +252,14 @@ def test_device_answers_are_read_in_bounded_form(device, caplog):
     assert auth.resolve_input_uri(f"hik://admin:pw@127.0.0.1:{d.port}") is not None
 
 
+def test_dahua_without_a_cgi_takes_the_usual_address(device, cache_file):
+    """An IPC-3404IRZ (firmware of 2023) answers 404 to every CGI and serves the usual RTSP address."""
+    d = device(lambda h, body: (404, {}, ""))
+    url = auth.resolve_input_uri(f"dahua://admin:pw@127.0.0.1:{d.port}/1")
+    assert url == "rtsp://admin:pw@127.0.0.1/cam/realmonitor?channel=1&subtype=1"
+    assert not cache_file.exists()                           # taken, not told by the device: asked again next time
+
+
 def test_dahua_port_and_channels(device):
     d = device(digest_only("table.RTSP.Port=10554\r\n"))
     assert auth.resolve_input_uri(f"dahua://admin:pw@127.0.0.1:{d.port}") == \
