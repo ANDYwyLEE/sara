@@ -95,6 +95,8 @@ sara - start and stop the Sara cameras listed in cameras.ini (template: cameras.
 {api_usage}
   sara ptz ID [left|right|up|down|in|out [SECONDS]] ...   move the camera itself over ONVIF: turn, zoom, focus,
                                            presets (sara ptz -h); without an order: what it can do
+  sara speak ID [FILE]                     a sound file through the camera's loudspeaker, over ONVIF; without a file:
+                                           whether the camera has a way for it
   sara list                                cameras, enabled state and options (passwords masked)
   sara find [NETWORK | ADDRESS ...]        look for cameras on the network (ONVIF, RTSP), ask for the user name and
                                            password of the ones you pick, and add them to cameras.ini
@@ -4163,6 +4165,33 @@ def cmd_ptz(tokens, config):
     return 0
 
 
+def cmd_speak(tokens, config):
+    """`sara speak ID [FILE]`: speak.py over the login in cameras.ini."""
+    from . import speak
+    if not tokens or "-h" in tokens or "--help" in tokens:
+        print(speak.HELP)
+        return 0
+    as_json, rest = "--json" in tokens, [t for t in tokens if t != "--json"]
+    strange = [t for t in rest if t.startswith("--")]
+    cam = None
+    try:
+        if strange or not 1 <= len(rest) <= 2:
+            raise speak.SpeakError(f"unknown option {strange[0]} (sara speak -h)" if strange else
+                                   "one camera and one sound file (sara speak -h)", "bad_request")
+        cam = next((c for c in load(config, quiet=as_json)[2] if c.id == rest[0]), None)
+        if cam is None:
+            raise speak.SpeakError(f"no camera {printable(rest[0], 40)!r} in cameras.ini (see: sara list)", "unknown_camera")
+        out, words = speak.run(cam.url, cam.onvif, *rest[1:])
+    except speak.SpeakError as e:
+        if as_json:
+            print(json.dumps({"ok": False, "camera": cam and cam.id, "error": e.error, "message": str(e)}, ensure_ascii=False))
+        else:
+            print(f"{cam.id if cam else 'sara speak'}: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps({"ok": True, "camera": cam.id, **out}, ensure_ascii=False) if as_json else f"{cam.id}: {words}")
+    return 0
+
+
 def split_ids(tokens):
     """Leading words that do not start with '-' are camera ids; the rest (or everything after a
     literal --) is passed to camera.py untouched."""
@@ -4228,8 +4257,8 @@ def main(argv=None):
         return cmd_init(tokens, config)
     if cmd in API_COMMANDS:
         return api_command(cmd, tokens, config)
-    if cmd == "ptz":                                 # with the camera itself: it need not run
-        return cmd_ptz(tokens, config)
+    if cmd in ("ptz", "speak"):                      # with the camera itself: it need not run
+        return (cmd_ptz if cmd == "ptz" else cmd_speak)(tokens, config)
     if cmd == "find":                                # works without cameras.ini: it can write the first one
         from . import camfind
         cams = load(config, quiet=True)[2] if os.path.exists(config) else []

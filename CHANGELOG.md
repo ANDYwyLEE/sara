@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-26 — Speaking through a camera: `sara speak`
+
+- `sara speak ID FILE` sends a sound file through the camera's loudspeaker over ONVIF's audio back channel (Profile T, G.711); `sara speak ID` says whether the camera has that way, without a sound. The camera need not run in Sara.
+- Tried with GStreamer's ONVIF server, where the sound arrived as it was sent, and with a Hikvision that has a socket for a loudspeaker and took it. None of the fourteen other cameras asked has the back channel, though some of them have a loudspeaker.
+
 ## 2026-12-26 — What the camera itself detects: `--camera-events`
 
 - `--camera-events` in a camera's `opts` asks it over ONVIF what it detects (a person, a vehicle, an animal, a face, a parcel, a doorbell's visitor, a crossed line, a zone, tampering) and writes each appearance as a note by `camera` among its events: `sara events --kind person --wait` wakes for it. When nothing can be heard, `sara status` says why.

@@ -56,7 +56,7 @@ enabled = no
 | `opts` | any camera options (`python -m sara.camera --help`); appended to `[defaults] opts` |
 | `enabled` | `no` keeps the camera out of `start` (it can still be started by id) |
 | `description` | your one line on where the camera is and what it is for (`Drive gate, seen from the house: who comes in`); `sara cameras` shows it, and an AI agent reads it before it picks a camera. Blanks are tidied, control characters dropped, 300 characters at most |
-| `onvif` | `onvif://USER:PASSWORD@HOST[:PORT][/PROFILE]`, the login for what goes over ONVIF where the one in `url` may not: [moving the camera](#moving-the-camera-sara-ptz-and-key-c), what it detects itself |
+| `onvif` | `onvif://USER:PASSWORD@HOST[:PORT][/PROFILE]`, the login for what goes over ONVIF where the one in `url` may not: [moving the camera](#moving-the-camera-sara-ptz-and-key-c), [speaking through it](#speaking-through-a-camera-sara-speak), what it detects itself |
 
 A section name is the camera id: it names the log file and the control socket, so it may not contain `/`, `\` or control characters, start with `.`, or exceed 64 bytes (such a section is skipped with a warning; the display name goes in `name =`). Terminal escape sequences and control characters in a `name` are dropped before it reaches a window title or a terminal.
 
@@ -158,6 +158,7 @@ sara api [PAGE] [--all]              the manual of those commands for programs a
 sara serve [--bind A] [--port P]     those five over HTTP, for a program or an agent on another machine (also as MCP tools)
 sara mcp [--notes]                   those commands as MCP tools on standard input and output, for an AI app on this computer
 sara ptz ID [ORDER]                  move the camera itself over ONVIF: turn, zoom, focus, presets; without an order what it can do
+sara speak ID [FILE]                 a sound file through the camera's loudspeaker, over ONVIF; without a file whether there is a way to it
 sara list                            cameras, enabled state and options (passwords masked)
 sara find [NETWORK | ADDRESS ...]    look for cameras on the network and add the ones you pick to cameras.ini
 sara doctor                          versions, drivers, the FFmpeg build, cameras.ini summary: paste it into a bug report
@@ -380,6 +381,21 @@ sara ptz yard home | stop
 - **What a camera says is not always so.** Some boards answer that they turn and zoom and list 127 presets with no motor in the housing, and a camera with a zoom lens says yes to `left`. Where the camera tells its position, `sara ptz` compares it and says when nothing moved; where it tells none, the picture shows it (`sara look yard`).
 - **A camera that moved shows something else.** `--motion-area`, a zoomed region and a program that knows the picture go with the place it stood at, and its turning counts as motion. Save that place as a preset first and send the camera back to it.
 - The commands for programs over the network (`sara serve`) and the MCP tools do not move cameras.
+
+## Speaking through a camera: sara speak
+
+```
+sara speak yard               whether the camera has a way to its loudspeaker; nothing is heard
+sara speak yard hello.wav     the sound of a file through it: WAV, MP3, a video, whatever FFmpeg reads, at most a minute
+```
+
+The command returns when the sound has been played (`--json` gives the answer to a program); the camera need not run in Sara, and its picture runs on. For words, let a speech program write the file: `espeak-ng -w hello.wav "Please close the door"`, or [Piper](https://github.com/OHF-Voice/piper1-gpl) for a voice that sounds like a person's.
+
+- **The camera needs ONVIF's audio back channel** (part of ONVIF's Profile T). Many cameras with a loudspeaker do not have it: they speak in their maker's app alone, and Sara cannot reach them. `sara speak ID` tells which kind yours is.
+- **A way is not yet a loudspeaker.** A camera with a socket for one (`audio out`, line level) says yes with nothing plugged in, and takes the sound without a word.
+- **How loud** it is, is a setting of the camera (its web page: audio, output volume).
+- **The login** is the one in `url`, or that of the camera's [`onvif` line](#moving-the-camera-sara-ptz-and-key-c) where the user in `url` may not speak.
+- The commands for programs over the network (`sara serve`) and the MCP tools do not speak.
 
 ## Audio
 

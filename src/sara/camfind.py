@@ -500,9 +500,9 @@ def _answer(sock):
     return int(m.group(1)), headers, body.decode("utf-8", "replace")
 
 
-def _authorization(method, url, user, pwd, challenges):
+def _authorization(method, url, user, pwd, challenges, nth=1):
     """The Authorization line for the server's challenge, Digest before Basic; None for one Sara has
-    no answer to."""
+    no answer to.  nth: how many questions this challenge has answered with this one."""
     digest = next((c for c in challenges if c.lower().startswith("digest")), None)
     if digest:
         f = {k.lower(): v1 or v2 for k, v1, v2 in re.findall(r'(\w+)\s*=\s*(?:"([^"]*)"|([^,\s]*))', digest)}
@@ -518,8 +518,8 @@ def _authorization(method, url, user, pwd, challenges):
         line = f'Digest username="{user}", realm="{f["realm"]}", nonce="{f["nonce"]}", uri="{url}", '
         if "auth" in [q.strip() for q in f.get("qop", "").split(",")]:
             cnonce = uuid.uuid4().hex[:16]
-            response = hx(f"{ha1}:{f['nonce']}:00000001:{cnonce}:auth:{ha2}")
-            line += f'qop=auth, nc=00000001, cnonce="{cnonce}", '
+            response = hx(f"{ha1}:{f['nonce']}:{nth:08x}:{cnonce}:auth:{ha2}")
+            line += f'qop=auth, nc={nth:08x}, cnonce="{cnonce}", '
         else:
             response = hx(f"{ha1}:{f['nonce']}:{ha2}")
         line += f'response="{response}"'
