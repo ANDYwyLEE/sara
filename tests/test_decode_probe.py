@@ -228,3 +228,42 @@ def test_a_camera_that_was_there_until_now_is_tried_again_sooner(worker, monkeyp
         del waits[:]
         assert worker._open_container("rtsp://192.168.1.38/x") is None
         assert waits == [wait]
+
+
+def test_a_camera_that_refuses_the_login_is_not_locked_by_sara(monkeypatch, caplog):
+    """A Hikvision given a wrong password was asked every 10 s and locked the login within a minute, for the right
+    password too.  Three tries, then one every 10 min; as often as ever for a camera that let this process in."""
+    from sara import auth
+    QGuiApplication.instance() or QGuiApplication([])
+    refused = {"now": True}
+    monkeypatch.setattr(auth, "resolve_input_uri", lambda *a, **k: None)
+    monkeypatch.setattr(auth, "login_refused", lambda: refused["now"])
+
+    def waits_of(let_in, n=5):
+        w = VideoWorker("hik://admin:wrong@192.168.1.64", 30, False, None, True, None)
+        w._let_in, w.run_flag, waits = let_in, True, []
+
+        def sleep(ms):
+            waits.append(ms)
+            w.run_flag = len(waits) < n
+        w.clock.sleep = sleep
+        w.run()
+        return waits
+    assert waits_of(False) == [10000, 10000, 600000, 600000, 600000]
+    assert caplog.text.count("cameras lock a login after a few wrong ones") == 1
+    assert waits_of(True) == [10000] * 5
+    refused["now"] = False                              # not there, or not that stream: every 10 s
+    assert waits_of(False) == [10000] * 5
+
+    # and where the address is known: the stream itself is refused
+    w = VideoWorker("rtsp://192.168.1.64/x", 30, False, None, True, None)
+    monkeypatch.setattr(w, "_probe_host", lambda file, t: None)
+    waits, w.run_flag = [], True
+    w.clock.sleep = waits.append
+
+    def refuse(*a, **k):
+        raise av.error.HTTPUnauthorizedError(401, "401 Unauthorized")
+    monkeypatch.setattr(av, "open", refuse)
+    for _ in range(4):
+        assert w._open_container("rtsp://192.168.1.64/x") is None
+    assert waits == [10000, 10000, 600000, 600000]

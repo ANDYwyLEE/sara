@@ -114,6 +114,23 @@ def test_size_survives_reconnects_and_sz_sig_fires_once(qapp, clip):
     assert w.last_frame_time > 0
 
 
+def test_a_sound_codec_without_a_decoder_is_a_camera_without_sound_and_said(qapp, tmp_path, caplog):
+    """A Hikvision set to G.722.1, or to its "PCM": FFmpeg knows no such codec, the stream has no codec context.
+    The log and `sara status` called it "audio", and every recording waited for the sound."""
+    known = _write_clip(tmp_path / "known.mkv", audio_s=3)
+    odd = tmp_path / "odd.mkv"
+    odd.write_bytes(known.read_bytes().replace(b"A_AAC", b"A_G7K"))
+    w = _worker(str(odd))
+    with av.open(str(odd)) as c:
+        assert [(s.type, s.codec_context is None) for s in c.streams] == [("video", False), ("audio", True)]
+        w._stream_loop(c, "odd")
+    assert w._session_frames >= 70
+    assert w.has_audio is False and w.audio_codec is None
+    msgs = [r.getMessage() for r in caplog.records]
+    assert sum("no sound: the camera sends it in a codec" in m for m in msgs) == 1
+    assert not any(m.startswith("[VideoWorker] audio:") for m in msgs)
+
+
 # ---------------------------------------------------------------- corrupt packets
 def test_corrupt_packets_are_skipped_not_reconnected(qapp, tmp_path, caplog):
     bad = _write_clip(tmp_path / "bad.nut", audio_s=3, corrupt_video=(10, 11, 12), corrupt_audio=(20, 21))
@@ -287,6 +304,24 @@ def test_vaapi_looks_for_its_node_unless_gpu_names_one(qapp, monkeypatch, tmp_pa
     assert w._hw_device("vaapi") == "/dev/dri/renderD128" and w.gpu_given()
     monkeypatch.setenv("SARA_GPU_DEVICES", "0")
     assert _worker(accel="vaapi")._hw_device("vaapi") == "/dev/dri/renderD128"
+
+
+def test_a_decoder_of_mjpeg_has_more_than_three_pictures_time(qapp):
+    """Every picture of MJPEG is a key picture: "no picture after three key pictures" was three pictures, and
+    NVIDIA's decoder, whose first comes out after a few more, was given up on every MJPEG camera."""
+    def decoder(first):
+        fed = []
+        return FakeCtx("mjpeg_cuvid", out=lambda p: (fed.append(p), [_frame(p.pts)] if len(fed) >= first else [])[1])
+    hw = decoder(first=6)
+    dec, _ = _decode(_worker(accel="cuda"), FakeCtx("mjpeg"), [(hw, "mjpeg_cuvid", None)])
+    dec.open()
+    assert sum(len(dec.decode(_pkt(i, key=True))) for i in range(10)) == 5 and dec.is_hw
+    never = decoder(first=1000)
+    dec, _ = _decode(_worker(accel="cuda"), FakeCtx("mjpeg"), [(never, "mjpeg_cuvid", None)])
+    dec.open()
+    for i in range(videoworker.GIVE_UP_MJPEG + 1):
+        dec.decode(_pkt(i, key=True))
+    assert not dec.is_hw and len(never.fed) == videoworker.GIVE_UP_MJPEG
 
 
 def test_hw_without_frames_switches_to_software_in_session(qapp):

@@ -125,9 +125,13 @@ _REFUSALS = tuple(e for e in (av.error.HTTPClientError, av.error.HTTPServerError
 RETRY_S = 10.0              # a camera that is not there is tried again this often
 LOST_RETRY_S = (1.0, 2.0, 3.0, 5.0) # ... and the first times sooner, when its pictures came until just now: a camera that
                             # ends a session often refuses the next for 10 to 50 s, and is there again between two tries
+REFUSED_TRIES = 3           # a camera that refuses the login and never let this process in is tried so often at RETRY_S,
+REFUSED_RETRY_S = 600.0     # ... then this seldom: cameras lock a login for half an hour after five to seven wrong ones
 HW_RETRY_S = 300.0          # a hardware decoder that failed is tried again after 5 min, then 10, 20, ...
 HW_RETRY_MAX_S = 3600.0
 GIVE_UP_KEYFRAMES = 3       # a decoder with no picture after this many keyframes has failed
+GIVE_UP_MJPEG = 30          # ... of MJPEG, whose every picture is one: a GPU's decoder has some of them in work before
+                            # the first comes out
 MAX_DECODE_ERRORS = 30      # video packets in a row the decoder rejects before it is given up
 MAX_AUDIO_ERRORS = 100      # audio packets in a row before audio is ignored until the next connection
 VIDEO_STALL_S = 10.0        # no video packet for this long (audio still flowing): reconnect
@@ -536,6 +540,7 @@ class _VideoDecode:
         self.is_hw = False
         self.name = ""
         self.kf = 0              # keyframes fed to the decoder before its first picture
+        self.give_up = GIVE_UP_MJPEG if codec_family(self.base.codec) == "mjpeg" else GIVE_UP_KEYFRAMES
         self.got = False         # the decoder delivered a picture
         self.errors = 0          # packets in a row the decoder rejected
         self.t_rejected = 0.0    # when the first of them was (time.time())
@@ -708,7 +713,7 @@ class _VideoDecode:
                 return self._fresh(frames)
 
         if key and not self.got:
-            if self.kf >= GIVE_UP_KEYFRAMES:
+            if self.kf >= self.give_up:
                 why = f" (last error: {self.last_err})" if self.last_err else ""
                 if not self.is_hw:
                     raise _Reconnect(f"no decodable frames after {self.kf} keyframes{why}")
@@ -819,7 +824,7 @@ class _VideoDecode:
         frames = [f for f in frames if f.width > 0 and f.height > 0]
         if frames:
             return frames
-        if self.trial_kf > GIVE_UP_KEYFRAMES:
+        if self.trial_kf > self.give_up:
             self._end_trial(f"{self.trial_name} produced no frames after {self.trial_kf - 1} keyframes")
         return None
 
@@ -854,6 +859,7 @@ class VideoWorker(QThread):
         self._resolved = None           # resolved av.open() source
         self._resolve_t = 0.0           # when it was resolved (monotonic)
         self._resolve_failed = False    # the last resolution attempt failed (log the next one quietly)
+        self._resolve_refused = False   # the camera did not take the user name and password
         self._resolve_reason = None     # why, for the window ('XMeye: python-dvr is not installed: ...')
 
         self.ffopts = FFmpegParser.parse(ffmpeg)
@@ -916,6 +922,8 @@ class VideoWorker(QThread):
         self._session_frames = 0        # video frames decoded on the current connection
         self._read_limit_s = None       # a read of the open source is cut after this long (None: never)
         self._fail_streak = 0           # connection attempts in a row that gave no picture
+        self._let_in = False            # the camera opened its stream to this process once
+        self._refusals = 0              # logins in a row it refused before that
         self._lost_tries = len(LOST_RETRY_S)    # attempts since a connection that gave pictures (none did yet: RETRY_S)
         self.codec_name = "h264"
         self._clone_warned = False
@@ -1009,7 +1017,7 @@ class VideoWorker(QThread):
             if src is None:
                 self.stat_sig.emit(f"Failed:\n{self._resolve_reason or 'URI resolve'}\n{display_url(self.url)}")
                 self._note("lost", f"the camera's address could not be found ({self._resolve_reason or 'URI resolve'})")
-                self.clock.sleep(10000)
+                self.clock.sleep(self._refused_ms() if self._resolve_refused else int(1000 * RETRY_S))
                 continue
 
             u_disp = display_url(src)
@@ -1022,6 +1030,7 @@ class VideoWorker(QThread):
                 continue
             if not self.run_flag:
                 container.close(); break
+            self._let_in = True
 
             try:
                 self._stream_loop(container, u_disp)
@@ -1068,6 +1077,19 @@ class VideoWorker(QThread):
         n, self._lost_tries = self._lost_tries, self._lost_tries + 1
         return int(1000 * (LOST_RETRY_S[n] if n < len(LOST_RETRY_S) else RETRY_S))
 
+    def _refused_ms(self):
+        """How long to wait before a camera that refused the login is asked again.  A wrong password does not
+        become right, and a try every 10 s locked a Hikvision within a minute, for the right one too.  A camera
+        that let this process in before is asked as often as ever: it may be starting up."""
+        self._refusals += 1
+        if self._let_in or self._refusals < REFUSED_TRIES:
+            return int(1000 * RETRY_S)
+        if self._refusals == REFUSED_TRIES:
+            logging.warning(f"[VideoWorker] ⚠️ the camera refused the user name and password {REFUSED_TRIES} times: from now "
+                            f"on it is asked every {REFUSED_RETRY_S / 60:.0f} min, because cameras lock a login after a few "
+                            f"wrong ones. Put them right and start the camera again (sara restart ID)")
+        return int(1000 * REFUSED_RETRY_S)
+
     def _log_fail(self, key, msg, level=logging.WARNING):
         """Log a connection failure when it differs from the previous one; at DEBUG while it repeats."""
         if key != self._last_fail:
@@ -1086,7 +1108,7 @@ class VideoWorker(QThread):
         resolved here, on the worker thread.  The result is kept; after RERESOLVE_AFTER attempts in a row
         without a picture it is resolved again, bypassing the disk cache (the camera may have moved to
         another port, or the first answer was a fallback)."""
-        from .auth import shortcut_scheme, resolve_input_uri, last_failure
+        from .auth import shortcut_scheme, resolve_input_uri, last_failure, login_refused
         if shortcut_scheme(self.url) is None:
             self._resolved = self.url
             return self._resolved
@@ -1117,6 +1139,7 @@ class VideoWorker(QThread):
             self._log_fail("resolve", f"[VideoWorker] URI resolve failed for {display_url(self.url)}; retrying every 10 s",
                            logging.ERROR)
             self._resolve_failed = True
+            self._resolve_refused = login_refused()
             self._resolve_reason = _mask(last_failure() or "")[:80] or None     # shown in the window
         return self._resolved
 
@@ -1203,7 +1226,8 @@ class VideoWorker(QThread):
             logging.trace(f"[VideoWorker] Exception Traceback: {traceback.format_exc()}")
             # sooner only where the camera did not answer: one that refuses the login may lock it after a few tries
             silent = isinstance(e, (av.error.TimeoutError, av.error.ConnectionRefusedError, av.error.ConnectionResetError))
-            self.clock.sleep(self._retry_ms() if silent else int(1000 * RETRY_S))
+            refused = isinstance(e, av.error.HTTPUnauthorizedError)
+            self.clock.sleep(self._retry_ms() if silent else self._refused_ms() if refused else int(1000 * RETRY_S))
         return None
 
     # ------------------------------------------------------------------ sara show (showing.py)
@@ -1788,6 +1812,10 @@ class VideoWorker(QThread):
     def _stream_loop(self, container, u_disp):
         video_stream = next((s for s in container.streams if s.type == "video"), None)
         audio_stream = next((s for s in container.streams if s.type == "audio"), None)
+        if audio_stream is not None and audio_stream.codec_context is None:
+            logging.warning("[VideoWorker] ⚠️ no sound: the camera sends it in a codec this FFmpeg cannot decode (G.722.1 "
+                            "and the like): G.711 or AAC in the camera's own settings has it")
+            audio_stream = None                 # as a camera without sound: nobody waits for it
 
         if video_stream is None:
             self.stat_sig.emit("No video stream")
@@ -2258,8 +2286,8 @@ def _nb_channels(frame) -> int:
     return int(n) if n else 1
 
 def _audio_desc(stream):
-    """'pcm_alaw 8000 Hz mono' for a camera's audio stream, None without one."""
-    if stream is None:
+    """'pcm_alaw 8000 Hz mono' for a camera's audio stream, None without one or without a decoder for it."""
+    if stream is None or stream.codec_context is None:
         return None
     try:
         cc = stream.codec_context

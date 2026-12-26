@@ -3,8 +3,11 @@
 ## 2026-12-26 — Three cameras tried side by side: Reolink, Dahua, Hikvision
 
 - **Sound and picture of a recording stay together with a camera whose timestamps are uneven.** A Reolink RLC-810A stamps its 25 pictures a second 6 to 300 ms apart, a Dahua IPC-3404IRZ 10 to 110 ms, and both correct their timestamps by a tenth of a second now and then. Sara took one such correction for the sign of a camera whose timestamps cannot be believed, and from then on wrote each picture one "usual interval" after the other, which for these cameras was two intervals that happened to be alike: the picture ran away from the sound, 13 s (Dahua) and 20 s (Reolink) in ten minutes, and up to a minute in a five-minute file. Now a stream without an interval of its own is written as its timestamps have it, and the same ten minutes end together. For cameras with an even interval nothing changes.
+- **A wrong password no longer locks the camera.** Sara asked a camera that refused the login every 10 s, and a Hikvision locked the login within a minute, for the right password too. A camera that refuses the login and has not let Sara in before is asked three times, then every 10 minutes, and the log says so (`sara restart ID` asks at once). `onvif://` says that the login was refused; it said "All attempts failed".
 - `dahua://` works with a firmware that has no CGI: Dahua's usual RTSP address is taken. It ended with "Status: 404".
 - `reolink://` says what to do when nothing answers: a new Reolink camera has HTTPS and RTSP switched off.
+- A camera whose sound FFmpeg has no decoder for (G.722.1, or the *PCM* of a Hikvision) is a camera without sound, and the log says so and what helps: G.711 or AAC in the camera's own settings. It was called `audio audio` in `sara status`, and each recording waited two seconds for the sound.
+- An MJPEG stream is decoded by the GPU with `--accel cuda`. The decoder was given up after three key pictures without a picture, and every picture of MJPEG is one: NVIDIA's needs a few more before its first comes out.
 - `sara find` names a Dahua and a Reolink by their model; they were "General" and "IPC-BO", what every one of them is called by default. `sara find --help` (and `paths`, `init`) prints the help.
 
 ## 2026-12-25 — `sara status ID` shows the cameras that are named

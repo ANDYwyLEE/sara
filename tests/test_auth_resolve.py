@@ -226,6 +226,18 @@ def test_hikvision_never_sends_basic_auth(device):
     assert sent and not any(a.startswith("Basic") for a in sent)
 
 
+def test_a_refused_login_is_told_from_other_failures(device, caplog):
+    challenge = {"WWW-Authenticate": 'Digest realm="cam", nonce="abc", qop="auth"'}
+    d = device(lambda h, body: (401, challenge, ""))
+    assert auth.resolve_input_uri(f"hik://admin:wrong@127.0.0.1:{d.port}") is None and auth.login_refused()
+    d = device(lambda h, body: (404, {}, ""))
+    assert auth.resolve_input_uri(f"hik://admin:pw@127.0.0.1:{d.port}") is None and not auth.login_refused()
+    for status, text in ((401, ""), (400, "<Fault><Subcode><Value>ter:NotAuthorized</Value></Subcode></Fault>")):
+        d = device(lambda h, body: (status, {}, text))
+        assert auth.resolve_input_uri(f"onvif://admin:wrong@127.0.0.1:{d.port}") is None and auth.login_refused()
+    assert "a list of users for ONVIF alone" in caplog.text
+
+
 def test_annke_is_hikvision(device):
     d = hik_device(device, "8554")
     assert auth.resolve_input_uri(f"annke://admin:pw@127.0.0.1:{d.port}") == \

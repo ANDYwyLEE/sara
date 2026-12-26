@@ -64,14 +64,19 @@ class ResolveStopped(BaseException):
 
 _tls = threading.local()
 
-def _fail(msg, level=logging.ERROR):
+def _fail(msg, level=logging.ERROR, refused=False):
     """A resolution failure: ERROR (CRITICAL for a missing package), or DEBUG when the caller already
-    reported the same failure.  The message is kept for last_failure()."""
-    _tls.last = msg
+    reported the same failure.  The message is kept for last_failure(); refused: the device is there and did
+    not take the user name and password (login_refused())."""
+    _tls.last, _tls.refused = msg, refused
     if getattr(_tls, "quiet", False):
         logging.debug(msg)
     else:
         logging.log(level, msg)
+
+def login_refused():
+    """Did the last resolve_input_uri() on this thread fail at the login?"""
+    return getattr(_tls, "refused", False)
 
 def last_failure():
     """The last failure of resolve_input_uri() on this thread, in a form short enough for the window
@@ -457,7 +462,7 @@ def resolve_input_uri(uri, use_cache=True, should_stop=None, quiet=False):
     scheme = shortcut_scheme(uri)
     if scheme is None:
         return uri
-    _tls.last = None
+    _tls.last, _tls.refused = None, False
     _tls.quiet = quiet
     written = uri.split("://", 1)[0].lower()
     info = parse_uri(uri, SHORTCUT_DEFAULT_PORTS[scheme])
@@ -498,6 +503,7 @@ class ONVIFClient:
     def __init__(self, ip, port, user, pwd, is_probing=False, should_stop=None):
         self.ip, self.port, self.user, self.pwd = ip, port, user, pwd
         self.is_probing = is_probing
+        self.refused = False            # the camera did not take the user name and password
         self.should_stop = should_stop
         self.base_url = f"http://{_url_host(ip)}:{port}/onvif"
         self.device_url = f"{self.base_url}/device_service"
@@ -531,6 +537,9 @@ class ONVIFClient:
         try:
             resp = _call(self.should_stop, self.session.post, url, data=xml_envelope, timeout=8, stream=True)
             if resp.status_code != 200:
+                # 401, or a SOAP fault ter:NotAuthorized with status 400 or 500
+                if resp.status_code == 401 or "NotAuthorized" in _body(resp).decode("utf-8", "replace"):
+                    self.refused = True
                 resp.close()
                 logging.debug(f"[ONVIF] {action_name}: HTTP {resp.status_code}")
                 return None
@@ -587,6 +596,7 @@ def _resolve_onvif(info, should_stop=None):
 
     is_probing = not info['port']
 
+    refused = False
     for p in ports:
         logging.verbose(f"[ONVIF] checking port... {p}")
         client = ONVIFClient(info['ip'], p, info['user'], info['pwd'], is_probing, should_stop)
@@ -653,8 +663,12 @@ def _resolve_onvif(info, should_stop=None):
                 return final_url, True
         finally:
             client.close()
+            refused = refused or client.refused
 
-    _fail(f"[ONVIF] ❌ All attempts failed for {info['ip']}")
+    if refused:
+        _fail(f"[ONVIF] ❌ login refused by {info['ip']} (many cameras keep a list of users for ONVIF alone)", refused=True)
+    else:
+        _fail(f"[ONVIF] ❌ All attempts failed for {info['ip']}")
     return None, False
 
 
@@ -697,7 +711,7 @@ def _denied(resp, tag):
         return False
     resp.close()
     what = "authentication failed (HTTP Digest)" if resp.status_code == 401 else "Access denied or failed"
-    _fail(f"{tag} ❌ {what}. Status: {resp.status_code}")
+    _fail(f"{tag} ❌ {what}. Status: {resp.status_code}", refused=resp.status_code == 401)
     return True
 
 def _no_such_stream(tag, info, have):
@@ -730,7 +744,7 @@ def _resolve_xmeye(info, should_stop=None):
     try:
         cam = DVRIPCam(ip, user=user, password=pwd, port=mgmt_port)
         if not _call(should_stop, cam.login):
-            _fail(f"[XMeye] ❌ Login failed at {ip}:{mgmt_port}. Check credentials.")
+            _fail(f"[XMeye] ❌ Login failed at {ip}:{mgmt_port}. Check credentials.", refused=True)
             return None, False
         logging.info("[XMeye] ✅ Login successful. Reading NetWork.RTSP...")
         # SystemInfo: analog + digital (IP) channels; a recorder reports VideoInChannel 0 and DigChannel N
@@ -903,7 +917,9 @@ def _resolve_reolink(info, should_stop=None):
                 continue
             if ans.get("code") != 0:
                 err = ans.get("error") or {}
-                _fail(f"[Reolink] ❌ login refused by {ip}:{port}: {err.get('detail', '?')} (rspCode {err.get('rspCode', '?')})")
+                # (too many sessions at once is refused here too, and passes by itself)
+                _fail(f"[Reolink] ❌ login refused by {ip}:{port}: {err.get('detail', '?')} (rspCode {err.get('rspCode', '?')})",
+                      refused="session" not in str(err.get("detail")))
                 return None, False
             try:
                 token = str(ans["value"]["Token"]["name"])
