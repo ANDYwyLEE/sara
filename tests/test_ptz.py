@@ -2,6 +2,8 @@
 is moved, what is sent, that a movement is always ended, and what is said when the camera refuses or does not move."""
 import json
 import re
+import socket
+import threading
 import time
 
 import pytest
@@ -91,18 +93,12 @@ class Cam:
 
 @pytest.fixture
 def cam(device, monkeypatch):                                               # noqa: F811
-    made = []
-
     def make(url="rtsp://viewer:pw@127.0.0.1:554/live_main", onvif_url="", **how):
         c = Cam(**how)
         d = device(c.answer)
         monkeypatch.setattr(auth, "ONVIF_PROBE_PORTS", [d.port])
-        p = ptz.Ptz(url, onvif_url.replace("PORT", str(d.port)))
-        made.append(p)
-        return p, c
-    yield make
-    for p in made:
-        p.close()
+        return ptz.Ptz(url, onvif_url.replace("PORT", str(d.port))), c
+    return make
 
 
 def test_the_login_is_the_url_s_or_the_onvif_line_s():
@@ -305,4 +301,26 @@ def test_ports_that_keep_silent_do_not_hold_up_the_one_that_answers(device, monk
     p = ptz.Ptz("rtsp://v:pw@127.0.0.1/live_main")
     t = time.time()
     assert p.connect().port == d.port and time.time() - t < 2.5
-    p.close()
+
+
+def test_no_question_goes_on_a_connection_that_had_an_answer():
+    """A camera that closes its connection after an answer and does not say so: the next question on it is lost."""
+    s = socket.create_server(("127.0.0.1", 0))
+    s.settimeout(5)
+    kept = []
+
+    def serve():
+        for _ in range(3):
+            c, _ = s.accept()
+            kept.append(c)
+            c.recv(65536)
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n<ok/>")
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    d = onvif.Device("", f"onvif://a:b@127.0.0.1:{s.getsockname()[1]}")
+    try:
+        assert [d.ask("device", onvif.NS_DEVICE, "GetScopes") for _ in range(3)] == ["<ok/>"] * 3
+    finally:
+        s.close()
+        for c in kept:
+            c.close()

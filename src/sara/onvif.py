@@ -98,10 +98,6 @@ class Device:
         self.host, self.port, self.user, self.pwd, self.index, self.path = address(url, onvif_url)
         self.own_login = bool(onvif_url)
         self.at = {}                # service -> its address
-        self.http = requests.Session()
-
-    def close(self):
-        self.http.close()
 
     def ask(self, service, ns, name, inside="", port=None, to=None, action=None, more_s=0.0):
         """The answer's XML.  to: an address of its own in place of the service's (a subscription's), said in the header
@@ -114,8 +110,8 @@ class Device:
         envelope = (f'<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Header>{client.get_auth_xml()}{said}'
                     f'</s:Header><s:Body><{name} xmlns="{ns}">{inside}</{name}></s:Body></s:Envelope>')
         try:
-            http = requests if port else self.http
-            resp = http.post(at, data=envelope.encode(), timeout=ANSWER_S + more_s, stream=True, headers={
+            # (a connection of its own for every question: some cameras close it after an answer without saying so)
+            resp = requests.post(at, data=envelope.encode(), timeout=ANSWER_S + more_s, stream=True, headers={
                 "Connection": "close", "Content-Type": f'application/soap+xml; charset=utf-8; action="{action}"'})
             text = auth._body(resp).decode(resp.encoding or "utf-8", "replace")
         except Exception as e:

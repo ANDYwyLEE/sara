@@ -297,7 +297,6 @@ class Steering:
                     still and still()
                 except PtzError:
                     pass
-            self.ptz.close()
             self.ended(self)
 
     def _next(self):

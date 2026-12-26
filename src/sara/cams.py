@@ -4152,17 +4152,13 @@ def cmd_ptz(tokens, config):
     cam = next((c for c in cams if c.id == rest[0]), None)
     if cam is None:
         return no("unknown_camera", f"no camera {printable(rest[0], 40)!r} in cameras.ini (see: sara list)")
-    camera, device = cam.id, None
+    camera = cam.id
     try:
-        device = ptz.Ptz(cam.url, cam.onvif)
-        out, words = ptz.run(device, rest[1:], speed)
+        out, words = ptz.run(ptz.Ptz(cam.url, cam.onvif), rest[1:], speed)
     except ValueError as e:
         return no("bad_request", f"{e} (sara ptz -h)")
     except ptz.PtzError as e:
         return no("ptz_refused" if e.refused else "ptz_failed", str(e))
-    finally:
-        if device is not None:
-            device.close()
     print(json.dumps({"ok": True, "camera": camera, **out}, ensure_ascii=False) if as_json else f"{camera}: {words}")
     return 0
 

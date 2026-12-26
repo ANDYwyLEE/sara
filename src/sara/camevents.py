@@ -71,10 +71,9 @@ class CameraEvents(threading.Thread):
     def run(self):
         failed = 0
         while not self.over.is_set():
-            device, began = None, time.monotonic()
+            began = time.monotonic()
             try:
-                device = Device(self.url, self.onvif_line())
-                if not self._listen(device):
+                if not self._listen(Device(self.url, self.onvif_line())):
                     return
             except OnvifError as e:
                 failed = 0 if time.monotonic() - began > LEASE_S else failed + 1
@@ -84,9 +83,6 @@ class CameraEvents(threading.Thread):
             except Exception as e:                      # a listener's fault never reaches the camera's picture
                 logging.warning(f"[Events] the camera's own events: {type(e).__name__}: {e}", exc_info=True)
                 self.trouble, wait = f"{type(e).__name__}", REFUSED_S
-            finally:
-                if device is not None:
-                    device.close()
             self.over.wait(wait)
 
     def _say(self, why):
