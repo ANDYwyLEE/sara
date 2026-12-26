@@ -7,6 +7,7 @@ import math
 import queue
 import re
 import threading
+import uuid
 from urllib.parse import unquote, urlsplit
 
 import requests
@@ -105,8 +106,9 @@ class Device:
         client = auth.ONVIFClient(self.host, port or self.port, self.user, self.pwd, True)
         client.close()                                  # (its header is what is wanted: every one is good for once)
         at, action = to or self.at.get(service) or client.device_url, action or f"{ns}/{name}"
-        said = (f'<a:Action xmlns:a="{NS_ADDRESSING}">{action}</a:Action><a:To xmlns:a="{NS_ADDRESSING}">'
-                f"{auth._xml_escape(at)}</a:To>") if to else ""
+        said = "".join(f'<a:{k} xmlns:a="{NS_ADDRESSING}">{v}</a:{k}>' for k, v in (    # (two makes renew nothing without the
+            ("Action", action), ("MessageID", f"urn:uuid:{uuid.uuid4()}"),              # number and the place to answer to)
+            ("ReplyTo", f"<a:Address>{NS_ADDRESSING}/anonymous</a:Address>"), ("To", auth._xml_escape(at)))) if to else ""
         envelope = (f'<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Header>{client.get_auth_xml()}{said}'
                     f'</s:Header><s:Body><{name} xmlns="{ns}">{inside}</{name}></s:Body></s:Envelope>')
         try:

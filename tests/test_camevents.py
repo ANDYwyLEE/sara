@@ -26,7 +26,7 @@ class Cam:
     """Answers a PullMessages with the next batch of `say`, or after a moment with nothing."""
     def __init__(self, topics="<tns1:MyRuleDetector><PeopleDetect wstop:topic=\"true\"/></tns1:MyRuleDetector>", events=True):
         self.topics, self.events, self.say, self.asked, self.fail, self.refuse = topics, events, [], [], 0, False
-        self.lock = threading.Lock()
+        self.lock, self.renews = threading.Lock(), True
 
     def answer(self, h, body):
         name = re.search(r"<s:Body><(\w+)", body)[1]
@@ -44,6 +44,8 @@ class Cam:
         if name == "CreatePullPointSubscription":
             return ok("<tev:SubscriptionReference><wsa:Address>http://10.9.9.9:81/onvif/pull?idx=7&amp;a=1</wsa:Address>"
                       "</tev:SubscriptionReference>")
+        if name == "Renew" and not self.renews:
+            return 500, {}, ok("<s:Fault><s:Reason><s:Text>Action failed</s:Text></s:Reason></s:Fault>")[2]
         if name == "PullMessages":
             if self.fail:
                 self.fail -= 1
@@ -164,6 +166,20 @@ def test_a_subscription_is_renewed(listen, monkeypatch):
     cam = Cam()
     listen(cam)
     assert until(lambda: cam.names().count("Renew") >= 2) and cam.names().count("CreatePullPointSubscription") == 1
+    asked = [body for name, _, body in cam.asked if name == "Renew"]        # (two cameras renew nothing without these)
+    numbers = {re.search(r">urn:uuid:([\w-]{36})</a:MessageID>", body)[1] for body in asked}
+    assert len(numbers) == len(asked) and all("/anonymous</a:Address></a:ReplyTo>" in body for body in asked)
+
+
+def test_a_camera_that_renews_nothing_is_subscribed_to_again_at_once(listen, monkeypatch, tmp_path):
+    monkeypatch.setattr(camevents, "RENEW_S", 0.1)
+    monkeypatch.setattr(camevents, "AGAIN_S", (60.0,))
+    cam = Cam()
+    cam.renews = False
+    e = listen(cam)
+    assert until(lambda: cam.names().count("CreatePullPointSubscription") >= 3) and e.trouble_note() is None
+    cam.say = [message(MINE + "PeopleDetect", State="true")]
+    assert until(lambda: notes(tmp_path))
 
 
 MOTION = "<tns1:CellMotionDetector><Motion/></tns1:CellMotionDetector>"

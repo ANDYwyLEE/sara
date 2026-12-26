@@ -75,6 +75,7 @@ class CameraEvents(threading.Thread):
             try:
                 if not self._listen(Device(self.url, self.onvif_line())):
                     return
+                failed, wait = 0, PACE_S
             except OnvifError as e:
                 failed = 0 if time.monotonic() - began > LEASE_S else failed + 1
                 if failed > 1 or e.refused:             # (once: a camera that restarts, a lost packet)
@@ -91,7 +92,8 @@ class CameraEvents(threading.Thread):
         self.trouble = why
 
     def _listen(self, device):
-        """Subscribe, and note what comes until something fails (OnvifError).  False: there is nothing to hear."""
+        """Subscribe, and note what comes until something fails (OnvifError).  False: there is nothing to hear;
+        True: the camera ends subscriptions and does not renew them, so another one is needed."""
         device.services()
         if "events" not in device.at:
             self._say("the camera's ONVIF has no event service")
@@ -134,8 +136,12 @@ class CameraEvents(threading.Thread):
             for topic, source, data in messages(answer):
                 self.heard(topic, source, data)
             if time.monotonic() - renewed > RENEW_S:
-                device.ask("events", NS_WSN, "Renew", f"<TerminationTime>PT{LEASE_S}S</TerminationTime>", to=to,
-                           action=f"{MANAGER}/RenewRequest")
+                try:
+                    device.ask("events", NS_WSN, "Renew", f"<TerminationTime>PT{LEASE_S}S</TerminationTime>", to=to,
+                               action=f"{MANAGER}/RenewRequest")
+                except OnvifError as e:
+                    logging.debug(f"[Events] not renewed: {e}")
+                    return True
                 renewed = time.monotonic()
             self.over.wait(max(0.0, PACE_S - (time.monotonic() - asked)))
         return False
