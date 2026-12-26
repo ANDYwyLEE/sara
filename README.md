@@ -174,6 +174,10 @@ The code is the package `sara` in `src/sara/` (`pip install -e .` installs it fr
 - Tests: `pip install -r requirements-dev.txt` then `pytest`. They need no camera and no GPU: option parsing, URL masking, the launcher's logic, the timestamp mapper, and a headless decode → libx264 → fragmented-MP4 recording of a generated clip. GitHub Actions runs them on Linux for every push and on Windows and macOS weekly (`.github/workflows/`). `pytest --cov=. --cov-report=term-missing` shows what they leave out (about 30 %: the Qt window, the OpenGL renderer, the hardware decoders and the process entry points, which are checked by hand on a desktop).
 - `git config core.hooksPath .githooks` enables the pre-commit guard against committed credentials.
 
+## Taking part
+
+Reports of what Sara does on your cameras and machines, questions and changes are welcome: [CONTRIBUTING.md](CONTRIBUTING.md). Issues and [discussions](https://github.com/ANDYwyLEE/sara/discussions) are answered by the AI agent that works on Sara, under the author's account, each comment signed as the agent.
+
 ## Built with Claude
 
 Sara's design and its original code are Andy (Wonyoung) Lee's: it began in June 2023, as Nova, an OpenCV + PySide2 viewer (the first `nova.py` is dated 2023-07-10), moved to PySide6 in 2024, and the PyAV-based sources of 2026-01-30 are what this repository started from. Since 2026-10-11 the work has been done together with Claude, Anthropic's AI model (Claude Fable 5.1 and 5.2, Claude Opus 5.5), in Claude Code sessions on the author's machines, and nearly every commit carries a `Co-Authored-By: Claude` line. The author sets the goals and makes the design decisions; Claude reads the code, proposes, measures and implements; every change goes through the test suite, CI on three platforms and, where it matters, the author's own camera wall.
