@@ -667,6 +667,7 @@ Writes a finding into a camera's event record: a plate a detector read, what an 
 - It is appended at once to the event file of the day of its `to`, the camera's own, also while the camera does not run: a camera that writes no event files (`events_on_disk` false in `sara cameras`) answers `not_recorded`; its owner turns them on with `--events`. A note is there for as long as the camera's event files are kept (30 days unless its owner says otherwise); none is changed or removed before.
 - Sara stores a note and gives it back as it came (`text` and `data` exactly, any language) and never reads its meaning: what `kind`, `text` and `data` say is between its writer and its readers. Use the same `kind` and `by` for the same thing, and moments from Sara's replies (an event's `from` and `to`, a still's `t`), so that `look --at` and `clip` show what the note is about.
 - A search finds a note by what it is about (`from`, `to`), not by when it was written (`written`): `sara events --kind note --from -1h` gives the notes about the last hour.
+- Notes by `camera` are what the camera itself detects (`person`, `vehicle`, `animal`, `line` ...), written while it runs with `--camera-events`: its own judgement, at the moment it told it.
 - A note's stretch is a day at most, and a moment that has come, within the days kept.
 - Over HTTP it is `POST`, its options as form fields (`curl --data-urlencode`) or query parameters, and only where the owner started the server with `sara serve --notes`; otherwise `forbidden`.
 

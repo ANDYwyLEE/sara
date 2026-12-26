@@ -1,10 +1,15 @@
 # Changelog
 
+## 2026-12-26 — What the camera itself detects: `--camera-events`
+
+- `--camera-events` in a camera's `opts` asks it over ONVIF what it detects (a person, a vehicle, an animal, a face, a parcel, a doorbell's visitor, a crossed line, a zone, tampering) and writes each appearance as a note by `camera` among its events: `sara events --kind person --wait` wakes for it. When nothing can be heard, `sara status` says why.
+- Listened to so far: a Reolink, a Dahua, a Hikvision, XM boards (which tell of motion alone) and two cameras of other makers.
+
 ## 2026-12-26 — Moving the camera: `sara ptz`, and key C in a window
 
 - `sara ptz ID left|right|up|down|in|out|near|far [SECONDS]`, `zoom`, `preset`, `save`, `home`, `stop` move a camera over ONVIF; `sara ptz ID` says what it can do, where it stands and which presets it keeps. The camera need not run in Sara.
 - **C** in a window gives the arrows, I, O, the wheel, PgUp, PgDn, Home and 1 to 9 to the camera until C or Esc. It stops when the key is let go, the window loses the keyboard or closes.
-- `ptz = onvif://USER:PASSWORD@HOST` in a camera's section of cameras.ini: the login that may move it, where the one in `url` may only look.
+- `onvif = onvif://USER:PASSWORD@HOST` in a camera's section of cameras.ini: the login that may move it, where the one in `url` may only look. (For its first hour the line was called `ptz`.)
 - Tried on a Dahua and a Hikvision with a motorised lens, and on an XM camera that turns. Where a camera tells its position, a movement it said yes to and did not make is told as that.
 
 ## 2026-12-26 — Three cameras tried side by side: Reolink, Dahua, Hikvision

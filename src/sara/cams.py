@@ -72,7 +72,7 @@ CLIPS_MAX_MB = 2048         # ... and the oldest of them while together they are
 CLIP_FREE_MB = 1024         # no clip into that folder while its disk has less than this free
 EVENTS_POLL_S = 0.5         # --follow and --wait look at the event files this often
 EVENTS_BACK_S = 3600.0      # sara events without --from: this far back
-CAMERA_KEYS = ("name", "url", "opts", "enabled", "description", "ptz")
+CAMERA_KEYS = ("name", "url", "opts", "enabled", "description", "onvif")
 DESCRIPTION_CHARS = 300     # a camera's `description` (the owner's line on where it is and what it is for) at most
 DEFAULT_KEYS = ("opts", "python", "stagger", "camera")
 
@@ -148,7 +148,7 @@ class Camera:
         self.name = printable(sec.get("name", cid)) or cid      # shown in terminals and window titles
         self.url = (sec.get("url") or "").strip()
         self.opts = sec.get("opts", "").strip()
-        self.ptz = (sec.get("ptz") or "").strip()               # onvif://... with a login that may move it (ptz.py)
+        self.onvif = (sec.get("onvif") or "").strip()           # onvif://... with a login that may move it (onvif.py)
         # the owner's one line on where the camera is and what it is for (`sara cameras`, an agent's first look)
         self.description = printable(" ".join(str(sec.get("description") or "").split()), DESCRIPTION_CHARS) or None
         v = str(sec.get("enabled", "yes")).strip().lower()
@@ -1161,7 +1161,7 @@ def cmd_list(defaults, env, cams, args):
         print(f"{c.id:<{w}}  {'yes' if c.enabled else 'no ':<3}  {(g or '-') + '    ' if gpus else ''}"
               f"{c.name[:24]:<24} {mask_url(c.url)}"
               + (f"\n{'':<{w}}       opts: {mask_url(c.opts)}" if c.opts else "")
-              + (f"\n{'':<{w}}       ptz: {mask_url(c.ptz)}" if c.ptz else ""))
+              + (f"\n{'':<{w}}       onvif: {mask_url(c.onvif)}" if c.onvif else ""))
     if defaults and defaults.get("opts"):
         print(f"\ndefault opts: {mask_url(defaults.get('opts'))}")
     if env:
@@ -2399,7 +2399,7 @@ def events_folder(cam, defaults, st=None):
         return act["dir"]
     tokens = camera_args(cam, defaults)
     base = option_value(tokens, "--events-dir")
-    if base is None and "--events" in tokens:
+    if base is None and ("--events" in tokens or "--camera-events" in tokens):
         base = os.path.join(option_value(tokens, "--output-dir") or ".", "events")
     folder = os.path.join(DATA, base or "events", folder_name(cam.name))       # (DATA: where cameras run)
     return folder if base or os.path.isdir(folder) else None
@@ -3149,7 +3149,7 @@ def note_folder(cam, defaults, st=None):
     if act.get("dir"):
         return act["dir"]
     tokens = camera_args(cam, defaults)
-    if option_value(tokens, "--events-dir") is None and "--events" not in tokens:
+    if option_value(tokens, "--events-dir") is None and not {"--events", "--camera-events"} & set(tokens):
         return None
     return events_folder(cam, defaults)
 
@@ -4117,10 +4117,10 @@ def take_option(extra, name):
     return None, None
 
 
-def ptz_of(config, camera_id):
-    """The `ptz` line of a camera as cameras.ini has it now; None: none, or the file cannot be read."""
+def onvif_of(config, camera_id):
+    """The `onvif` line of a camera as cameras.ini has it now; None: none, or the file cannot be read."""
     try:
-        return next((c.ptz for c in load(config, quiet=True)[2] if c.id == camera_id), None) or None
+        return next((c.onvif for c in load(config, quiet=True)[2] if c.id == camera_id), None) or None
     except (SystemExit, OSError, UnicodeError):
         return None
 
@@ -4142,7 +4142,7 @@ def cmd_ptz(tokens, config):
         return 1
 
     given, _ = take_option(rest, "--speed")
-    speed = ptz.SPEED if given is None else ptz._num(given)
+    speed = ptz.SPEED if given is None else ptz.num(given)
     if speed is None or not 0.1 <= speed <= 1:
         return no("bad_request", f"--speed takes 0.1 to 1, not {given!r}")
     strange = [t for t in rest if t.startswith("--")]
@@ -4154,7 +4154,7 @@ def cmd_ptz(tokens, config):
         return no("unknown_camera", f"no camera {printable(rest[0], 40)!r} in cameras.ini (see: sara list)")
     camera, device = cam.id, None
     try:
-        device = ptz.Ptz(cam.url, cam.ptz)
+        device = ptz.Ptz(cam.url, cam.onvif)
         out, words = ptz.run(device, rest[1:], speed)
     except ValueError as e:
         return no("bad_request", f"{e} (sara ptz -h)")

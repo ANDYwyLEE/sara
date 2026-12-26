@@ -89,7 +89,8 @@ class SaraCore(QObject):
         self.snapshot_dir = snapshot_dir or "./snapshots"
         os.makedirs(self.snapshot_dir, exist_ok=True)
 
-        self.ptz_line = lambda: None    # the camera's `ptz` line in cameras.ini, read when it is asked for (camera.py)
+        self.onvif_line = lambda: None  # the camera's `onvif` line in cameras.ini, read when it is asked for (camera.py)
+        self.camera_events = None       # camevents.CameraEvents of --camera-events (camera.py)
         self.standby = standby          # standby.Standby of `sara standby ID`; None: a camera as ever
         self.shown = shown              # showing.Shown of `sara show ID`: a window on a camera that runs already
         self.vid_worker = VideoWorker(url, fps, opengl, accel, headless, ffmpeg, gpu=gpu, recent=recent,
@@ -199,6 +200,8 @@ class SaraCore(QObject):
         """Close outputs, then the decoder; False if the decoder thread is still busy (a blocking open)."""
         if self.switches is not None:
             self.switches.stop()
+        if self.camera_events is not None:
+            self.camera_events.stop()
         self.recorder.close()
         self.streamer.close()
         self.audio.close()

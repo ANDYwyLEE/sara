@@ -56,7 +56,7 @@ enabled = no
 | `opts` | any camera options (`python -m sara.camera --help`); appended to `[defaults] opts` |
 | `enabled` | `no` keeps the camera out of `start` (it can still be started by id) |
 | `description` | your one line on where the camera is and what it is for (`Drive gate, seen from the house: who comes in`); `sara cameras` shows it, and an AI agent reads it before it picks a camera. Blanks are tidied, control characters dropped, 300 characters at most |
-| `ptz` | `onvif://USER:PASSWORD@HOST[:PORT][/PROFILE]`, a login that may move the camera, where the one in `url` may not ([Moving the camera](#moving-the-camera-sara-ptz-and-key-c)) |
+| `onvif` | `onvif://USER:PASSWORD@HOST[:PORT][/PROFILE]`, the login for what goes over ONVIF where the one in `url` may not: [moving the camera](#moving-the-camera-sara-ptz-and-key-c), what it detects itself |
 
 A section name is the camera id: it names the log file and the control socket, so it may not contain `/`, `\` or control characters, start with `.`, or exceed 64 bytes (such a section is skipped with a warning; the display name goes in `name =`). Terminal escape sequences and control characters in a `name` are dropped before it reaches a window title or a terminal.
 
@@ -267,6 +267,7 @@ $ sara place kitchen --fullscreen on --screen 2
 | `--recording-dir` | Directory for recorded videos (overrides --output-dir for recordings). |
 | `--recent` | Keep the camera's last TIME of video in memory (e.g. 90s, 5m, 1h), as it came: `sara look` makes stills of any moment in it, `sara clip` video files of any stretch. Without it the pictures since the last key picture are kept, enough for the still of now. SARA_RECENT_MB (512) limits the memory of one camera. |
 | `--events` | Write what happens at the camera to disk: numbers for every second (picture bytes, sound level) and motion, sound and connection events by Sara's simple rule, in events/NAME/ (under --output-dir), for `sara events` and `sara samples`. Without it the last hour is kept in memory. SARA_EVENTS_DAYS (30) days are kept, or what the camera's `sara keep` rule by days says. |
+| `--camera-events` | Note what the camera itself detects and tells over ONVIF (a person, a vehicle, an animal, a crossed line ...) among the camera's events, as `sara note` does, by `camera`; implies --events. The login is the one of its address, or of its `onvif` line in cameras.ini. |
 | `--motion-area` | Motion by pictures is looked for in this region only: ratios rx,ry,rw,rh of the picture, as --zoom has them (0,0,1,1 = whole picture); may be given several times. The cells whose centre lies inside count. |
 | `--motion-ignore` | What changes in this region (rx,ry,rw,rh, as --motion-area) is no motion by pictures (a string of blinking lights, a screen); may be given several times, and wins over --motion-area. The light is still judged on the whole picture; motion found by sizes alone is not affected. |
 | `--events-dir` | Directory for the event files (implies --events; overrides --output-dir for them). |
@@ -374,7 +375,7 @@ sara ptz yard home | stop
 
 **In the window**, **C** gives the keys to the camera, and a blue frame with the letters PTZ says so as long as it lasts: the arrows turn it while they are down, **I** and **O** and the wheel zoom with its lens, **PgUp** and **PgDn** move the focus, **Home** sends it home and **1** to **9** to its presets. **C** or **Esc** ends it. Ctrl, Alt and Shift with an arrow and all other keys do what they always do. The camera stops when the key is let go, when the window loses the keyboard and when it closes.
 
-- **The login.** Sara takes the one in the camera's `url`. Many cameras let only an administrator move them, and that is a good arrangement: keep the view-only user in `url` and write the other one on a line of its own in the camera's section, `ptz = onvif://USER:PASSWORD@HOST[:PORT][/PROFILE]`. It is used for moving the camera and for nothing else. The port is found when it is left out (naming it saves a second). `PROFILE` is the number of the ONVIF profile, from 0; without it Sara takes the one whose stream is most like the camera's `url`, so each lens of a camera with two has its own.
+- **The login.** Sara takes the one in the camera's `url`. Many cameras let only an administrator move them, and that is a good arrangement: keep the view-only user in `url` and write the other one on a line of its own in the camera's section, `onvif = onvif://USER:PASSWORD@HOST[:PORT][/PROFILE]`. It is used for what goes over ONVIF (moving the camera, [`--camera-events`](#what-the-camera-itself-detects---camera-events)) and never for the picture. The port is found when it is left out (naming it saves a second). `PROFILE` is the number of the ONVIF profile, from 0; without it Sara takes the one whose stream is most like the camera's `url`, so each lens of a camera with two has its own.
 - **ONVIF has to be on in the camera.** A Hikvision has it switched off and wants a user of its own for it (Network > Advanced > Integration Protocol).
 - **What a camera says is not always so.** Some boards answer that they turn and zoom and list 127 presets with no motor in the housing, and a camera with a zoom lens says yes to `left`. Where the camera tells its position, `sara ptz` compares it and says when nothing moved; where it tells none, the picture shows it (`sara look yard`).
 - **A camera that moved shows something else.** `--motion-area`, a zoomed region and a program that knows the picture go with the place it stood at, and its turning counts as motion. Save that place as a preset first and send the camera back to it.
@@ -602,6 +603,23 @@ gate   07:59:12.0  plate by detector: AB-123-CD  region 0.41,0.55,0.12,0.06
 - **Sara does not interpret a note.** Its `kind` is its writer's word (lower-case letters, digits and `_`), never one of Sara's own (`motion`, `sound`, `lost`, `back`, or `note`), so a note is never taken for an event of Sara's; `by` says who wrote it, `text` (200 characters) and `data` (a JSON object) are stored and given back exactly, in any language. Nothing in a note is run, used as a file name or logged.
 - **Bounds**: a note is at most 4000 bytes, its stretch at most a day, its moment one that has come; at most 10 notes a second per camera (counted across every program that writes them; one more is told `busy`), so a program that runs away cannot fill the disk faster than that. Every note is written whole: notes from several programs and the camera's own records go into the same file at the same time without a line being cut or mixed with another (the file is opened to append and locked while a line is written, on Linux, macOS and Windows).
 - **Over HTTP** only where you started `sara serve --notes` ([above](#over-the-network-sara-serve)): that is your decision, since the token then lets its holder write. `SARA_NOTES_PER_S` (10) changes the rate for all cameras.
+
+### What the camera itself detects: --camera-events
+
+Many cameras tell people, vehicles and animals apart by themselves. With `--camera-events` in a camera's `opts`, Sara asks the camera over ONVIF what it detects and writes each appearance down as a note by `camera`, beside its own events:
+
+```
+$ sara events yard --from 07:00
+yard   07:12:03.4  motion 41.0 s, found by both, sizes up to 9.2 times the usual 310 bytes, region 0.1250,0.4444,0.3125,0.4444
+yard   07:12:05.1  person by camera
+$ sara events yard --kind person --wait          # wakes when the camera sees the next one
+```
+
+- **The kinds**: `person`, `vehicle`, `animal`, `face`, `package`, `visitor` (a doorbell), and where such a rule is set up in the camera `line` (one was crossed), `zone` (something is inside) and `tamper`. `data` holds the camera's own word for it (`topic`) and its rule's name.
+- **One note for one appearance**, at the moment the camera said it. None while the thing stays, none when it goes, and none when it is back within 30 seconds.
+- **It is the camera's judgement**, as good as the camera is: Sara writes it down and does not check it. The camera's own motion is left out, for Sara has [its own](#what-happened-sara-events-and-sara-samples).
+- It implies `--events` (a note lives in the event files) and costs next to nothing: one question that the camera answers when something changed. The login is the one in `url`, or the camera's `onvif` line.
+- **When nothing can be heard** (ONVIF switched off, a login that may not, a camera that detects none of these), a line under the camera in `sara status` says why. A camera with two lenses may not say which of them saw it (the one tried names one source for both): give the option to one of its two sections.
 
 ## A detector beside Sara: examples/detector
 

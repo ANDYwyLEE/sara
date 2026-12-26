@@ -155,6 +155,13 @@ def build_parser():
              "days are kept, or what the camera's `sara keep` rule by days says."
     )
     parser.add_argument(
+        "--camera-events",
+        action="store_true",
+        help="Note what the camera itself detects and tells over ONVIF (a person, a vehicle, an animal, a crossed "
+             "line ...) among the camera's events, as `sara note` does, by `camera`; implies --events. The login is "
+             "the one of its address, or of its `onvif` line in cameras.ini."
+    )
+    parser.add_argument(
         "--motion-area",
         action="append",
         metavar="R",

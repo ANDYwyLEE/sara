@@ -151,7 +151,7 @@ if __name__ == "__main__":
         standby = Standby(camera_id or args.camera_name or "camera")
         args.headless, args.opengl, args.auto_record, args.auto_audio = True, False, False, False
         args.target, args.encoder, args.accel, args.gpu = None, None, None, None
-        args.events, args.events_dir = False, None
+        args.events, args.events_dir, args.camera_events = False, None, False
         recent = standby.idle_s             # memory as long as the idle time; emptied at every disconnect
     shown = None
     if args.show:
@@ -164,6 +164,7 @@ if __name__ == "__main__":
         shown = Shown(camera_id)
         args.headless, args.auto_record = False, False
         args.target, args.encoder = None, None
+        args.camera_events = False
         args.events, args.events_dir, motion_area, motion_ignore = False, None, [], []
         recent = 0
 
@@ -189,7 +190,7 @@ if __name__ == "__main__":
     recording_dir = args.recording_dir or output_dir or places.videos()
     # absolute: `sara status` and `sara events` find the files from any folder
     events_dir = (os.path.abspath(args.events_dir or os.path.join(output_dir or ".", "events"))
-                  if args.events or args.events_dir else None)
+                  if args.events or args.events_dir or args.camera_events else None)
     args.accel = None if not args.accel or args.accel.lower() == "none" else args.accel.lower()
 
     logging.basicConfig(
@@ -299,7 +300,13 @@ if __name__ == "__main__":
 
     if camera_id:
         from . import cams
-        core.ptz_line = lambda: cams.ptz_of(config or cams.INI, camera_id)
+        core.onvif_line = lambda: cams.onvif_of(config or cams.INI, camera_id)
+
+    act = getattr(core.vid_worker, "activity", None)
+    if args.camera_events and standby is None and shown is None and act is not None and act.folder:
+        from .camevents import CameraEvents
+        core.camera_events = CameraEvents(core.get_url(), core.onvif_line, act.folder)
+        core.camera_events.start()
 
     sara = None
     if not args.headless:

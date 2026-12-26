@@ -8,6 +8,7 @@ import pytest
 
 from sara import auth
 from sara import cams
+from sara import onvif
 from sara import ptz
 from test_auth_resolve import device                                       # noqa: F401  (a fixture)
 from test_cams_launcher import home, run                                   # noqa: F401  (home: a fixture)
@@ -92,11 +93,11 @@ class Cam:
 def cam(device, monkeypatch):                                               # noqa: F811
     made = []
 
-    def make(url="rtsp://viewer:pw@127.0.0.1:554/live_main", ptz_url="", **how):
+    def make(url="rtsp://viewer:pw@127.0.0.1:554/live_main", onvif_url="", **how):
         c = Cam(**how)
         d = device(c.answer)
         monkeypatch.setattr(auth, "ONVIF_PROBE_PORTS", [d.port])
-        p = ptz.Ptz(url, ptz_url.replace("PORT", str(d.port)))
+        p = ptz.Ptz(url, onvif_url.replace("PORT", str(d.port)))
         made.append(p)
         return p, c
     yield make
@@ -104,18 +105,18 @@ def cam(device, monkeypatch):                                               # no
         p.close()
 
 
-def test_the_login_is_the_url_s_or_the_ptz_line_s():
-    a = ptz.address("rtsp://viewer:p%40w@10.0.0.5:554/live/main?x=1")
+def test_the_login_is_the_url_s_or_the_onvif_line_s():
+    a = onvif.address("rtsp://viewer:p%40w@10.0.0.5:554/live/main?x=1")
     assert a == ("10.0.0.5", None, "viewer", "p@w", None, "/live/main")
-    assert ptz.address("rtsp://10.0.0.5/user=admin&password=pw&channel=1&stream=0")[2:4] == ("admin", "pw")
-    assert ptz.address("hik://admin:pw@10.0.0.5")[:5] == ("10.0.0.5", None, "admin", "pw", None)
-    assert ptz.address("onvif://u:pw@10.0.0.5:8899/1")[:5] == ("10.0.0.5", 8899, "u", "pw", 1)
-    own = ptz.address("rtsp://viewer:pw@10.0.0.5/a", "onvif://boss:s%2Fx@10.0.0.6:81")
+    assert onvif.address("rtsp://10.0.0.5/user=admin&password=pw&channel=1&stream=0")[2:4] == ("admin", "pw")
+    assert onvif.address("hik://admin:pw@10.0.0.5")[:5] == ("10.0.0.5", None, "admin", "pw", None)
+    assert onvif.address("onvif://u:pw@10.0.0.5:8899/1")[:5] == ("10.0.0.5", 8899, "u", "pw", 1)
+    own = onvif.address("rtsp://viewer:pw@10.0.0.5/a", "onvif://boss:s%2Fx@10.0.0.6:81")
     assert own == ("10.0.0.6", 81, "boss", "s/x", None, "/a")
-    assert ptz.address("rtsp://viewer:pw@10.0.0.5/a", "onvif://boss:x@10.0.0.6/2")[4] == 2
+    assert onvif.address("rtsp://viewer:pw@10.0.0.5/a", "onvif://boss:x@10.0.0.6/2")[4] == 2
     for url, line in (("0", ""), ("video.mp4", ""), ("rtsp://u:p@h/a", "rtsp://u:p@h"), ("rtsp://u:p@h/a", "onvif://h")):
         with pytest.raises(ptz.PtzError) as e:
-            ptz.address(url, line)
+            onvif.address(url, line)
         assert "u:p" not in str(e.value)
 
 
@@ -169,19 +170,19 @@ def test_the_profile_is_the_one_whose_stream_the_url_has(cam):
     assert p.connect().profile == "sub"
     p, _ = cam(url="rtsp://v:pw@127.0.0.1/live_main", movable=("sub",))
     assert p.connect().profile == "sub"                                 # one that can be moved goes first
-    p, _ = cam(ptz_url="onvif://a:b@127.0.0.1:PORT/1")
+    p, _ = cam(onvif_url="onvif://a:b@127.0.0.1:PORT/1")
     assert p.connect().profile == "sub"
-    p, _ = cam(ptz_url="onvif://a:b@127.0.0.1:PORT/5")
+    p, _ = cam(onvif_url="onvif://a:b@127.0.0.1:PORT/5")
     with pytest.raises(ptz.PtzError, match="2 ONVIF"):
         p.connect()
 
 
-def test_a_user_who_may_not_is_told_of_the_ptz_line_once(cam):
+def test_a_user_who_may_not_is_told_of_the_onvif_line_once(cam):
     p, _ = cam(may=False)
-    with pytest.raises(ptz.PtzError, match="ptz = onvif://") as e:
+    with pytest.raises(ptz.PtzError, match="onvif = onvif://") as e:
         ptz.run(p, ["in"])
     assert e.value.refused
-    p, _ = cam(may=False, ptz_url="onvif://a:b@127.0.0.1:PORT")
+    p, _ = cam(may=False, onvif_url="onvif://a:b@127.0.0.1:PORT")
     with pytest.raises(ptz.PtzError) as e:
         ptz.run(p, ["in"])
     assert e.value.refused and "cameras.ini" not in str(e.value)
@@ -224,7 +225,7 @@ def test_the_command_and_its_replies(home, cam, capsys):                     # n
     _, c = cam()
     port = auth.ONVIF_PROBE_PORTS[0]
     ini = home / "cameras.ini"
-    ini.write_text(f"[yard]\nurl = rtsp://viewer:S3cret@127.0.0.1/live_main\nptz = onvif://boss:T0psecret@127.0.0.1:{port}\n")
+    ini.write_text(f"[yard]\nurl = rtsp://viewer:S3cret@127.0.0.1/live_main\nonvif = onvif://boss:T0psecret@127.0.0.1:{port}\n")
     assert run(home, "ptz", "yard", "in", "0.1", "--speed", "1", "--json") == 0
     out, err = capsys.readouterr()
     said = json.loads(out)
@@ -241,7 +242,7 @@ def test_the_command_and_its_replies(home, cam, capsys):                     # n
     assert "does not let this user" in err and "secret" not in (out + err).lower()
     run(home, "list")
     assert "T0psecret" not in capsys.readouterr().out
-    assert cams.ptz_of(str(ini), "yard").endswith(f"127.0.0.1:{port}") and cams.ptz_of(str(home / "none.ini"), "yard") is None
+    assert cams.onvif_of(str(ini), "yard").endswith(f"127.0.0.1:{port}") and cams.onvif_of(str(home / "none.ini"), "yard") is None
 
 
 def c_requests(c):

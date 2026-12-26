@@ -726,7 +726,7 @@ class Sara(QOpenGLWindow):
         else:
             from . import ptz
             try:
-                self.steering = ptz.Steering(self.core.get_url(), self.core.ptz_line(), self.steer_told.emit,
+                self.steering = ptz.Steering(self.core.get_url(), self.core.onvif_line(), self.steer_told.emit,
                                              self.steer_ended.emit)
             except ptz.PtzError as e:
                 self.say(f"PTZ: {e}")

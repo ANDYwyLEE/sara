@@ -902,6 +902,8 @@ COMMANDS = {
             "a still's `t`), so that `look --at` and `clip` show what the note is about.",
             "A search finds a note by what it is about (`from`, `to`), not by when it was written (`written`): "
             "`sara events --kind note --from -1h` gives the notes about the last hour.",
+            "Notes by `camera` are what the camera itself detects (`person`, `vehicle`, `animal`, `line` ...), written "
+            "while it runs with `--camera-events`: its own judgement, at the moment it told it.",
             "A note's stretch is a day at most, and a moment that has come, within the days kept.",
             "Over HTTP it is `POST`, its options as form fields (`curl --data-urlencode`) or query parameters, and "
             "only where the owner started the server with `sara serve --notes`; otherwise `forbidden`.",

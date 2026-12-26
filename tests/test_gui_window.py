@@ -42,7 +42,7 @@ class FakeCore(QObject):
 
     def hash(self): return self.key
     def get_url(self): return "rtsp://admin:s3cret@10.0.0.1:554/stream_0"
-    def ptz_line(self): return "onvif://boss:s3cret@10.0.0.1"
+    def onvif_line(self): return "onvif://boss:s3cret@10.0.0.1"
     def get_frame_q(self): return self.fq
     def width(self): return self.w
     def height(self): return self.h

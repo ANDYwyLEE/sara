@@ -466,6 +466,7 @@ class ControlServer(QObject):
         one named.  Each is a line under the camera in `sara status`, whatever the camera's -l is."""
         core, out = self.core, []
         for what, obj, name in (("", getattr(core, "vid_worker", None), "accel_note"),
+                                ("", getattr(core, "camera_events", None), "trouble_note"),
                                 ("recording with ", getattr(core, "recorder", None), "encoder_note"),
                                 ("streaming with ", getattr(core, "streamer", None), "encoder_note")):
             try:
