@@ -366,7 +366,7 @@ sara ptz yard left 1          turn it for a second (left, right, up, down; half 
 sara ptz yard in              zoom with its lens (in, out); zoom 0.4 goes to a place, 0 = wide, 1 = near
 sara ptz yard near            its focus (near, far)
 sara ptz yard save gate       the place it stands at becomes the preset "gate"
-sara ptz yard preset gate     back to it, from anywhere
+sara ptz yard preset gate     back to it, from anywhere (a camera that lists numbers alone takes those: save 48)
 sara ptz yard home | stop
 ```
 

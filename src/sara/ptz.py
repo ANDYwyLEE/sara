@@ -354,6 +354,9 @@ class Ptz:
         if not self.can["presets"]:
             raise PtzError("the camera keeps no presets")
         token = self._preset(which)
+        if token is None and len(self.presets()) >= self.can["presets"]:        # (which one would it write over?)
+            raise PtzError(f"the camera lists all of its {self.can['presets']} presets already, saved or not: `save` takes "
+                           f"one of their numbers or names")
         inside = f"<PresetToken>{auth._xml_escape(token)}</PresetToken>" if token else f"<PresetName>{auth._xml_escape(which)}</PresetName>"
         said = self._ptz("SetPreset", inside)
         return token or _first(said, "PresetToken"), token is not None
@@ -526,11 +529,14 @@ def run(ptz, tokens, speed=SPEED):
         s, before = seconds(), ptz.position()
         ptz.nudge(*(speed * d for d in DIRECTIONS[what]), seconds=s)
         after = ptz.position()
-        moved = None if before is None or after is None else before != after
+        blank = before == after and not any((after or {}).values())     # (0, 0, 0 for ever: a board that knows no place)
+        moved = None if blank or before is None or after is None else before != after
         words = f"{what} for {s:g} s" + (f"; stands at {_where(after)}" if moved else "")
         if not moved:
-            words += ("; the camera said yes, but the position it tells did not change: nothing moved, or it does not know "
-                      "its position. The picture shows it (sara look)" if moved is False else
+            words += ("; the camera said yes, but the position it tells did not change. The picture shows whether it moved "
+                      "(sara look)" if moved is False else
+                      "; the position it tells stays 0, as with a camera that does not know it: the picture shows it "
+                      "(sara look)" if after else
                       "; the camera does not tell its position: the picture shows it (sara look)")
         return {"moved": moved, "position": after}, words
     if what in ("near", "far"):

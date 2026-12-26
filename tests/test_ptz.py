@@ -25,6 +25,7 @@ class Cam:
                              may=may, deaf=deaf, profiles=profiles, movable=movable, motor=motor)
         self.zoom, self.speed, self.since, self.orders = 0.0, 0.0, 0.0, []
         self.presets = {"1": "door", "PresetToken_007": ""}
+        self.at = "0.25"                # its pan
         self.lost = {}                  # {order: how many of them get no answer}
 
     def place(self):
@@ -56,7 +57,7 @@ class Cam:
             return self.ok(f"<tt:Uri>rtsp://10.9.9.9:554/live_{token}/x?a=1&amp;b=2</tt:Uri>")
         if name == "GetStatus":
             z = self.place()
-            return self.ok(f'<tt:Position><tt:PanTilt x="0.25" y="-1" space="s"/><tt:Zoom x="{z:.4f}"/></tt:Position>'
+            return self.ok(f'<tt:Position><tt:PanTilt x="{self.at}" y="{'0' if self.at == '0' else '-1'}" space="s"/><tt:Zoom x="{z:.4f}"/></tt:Position>'
                            if self.where else "<tt:MoveStatus/>")
         if not self.may:
             return 400, {}, ('<s:Fault><s:Subcode><s:Value>ter:NotAuthorized</s:Value></s:Subcode><s:Text xml:lang="en">'
@@ -145,6 +146,9 @@ def test_a_camera_that_says_yes_and_does_not_move_is_told_as_that(cam):
     p, c = cam(motor=False)
     out, words = ptz.run(p, ["in", "0.1"])
     assert out["moved"] is False and "did not change" in words
+    c.at = "0"                                              # an XM board turned, and told 0, 0, 0 before and after
+    out, words = ptz.run(p, ["left", "0.1"])
+    assert out["moved"] is None and "stays 0" in words
     p, c = cam(where=False)
     out, words = ptz.run(p, ["in", "0.1"])
     assert out == {"moved": None, "position": None} and "does not tell" in words
@@ -209,6 +213,10 @@ def test_presets_by_name_token_and_number(cam):
     assert "<PresetName>a&lt;b</PresetName>" in c.orders[0][2]
     assert ptz.run(p, ["save", "door"])[0] == {"preset": "1", "overwritten": True}
     assert "<PresetToken>1</PresetToken>" in c.orders[1][2]
+    p, c = cam(keeps=2)                                     # both are listed: a new name would write over one of them
+    with pytest.raises(ptz.PtzError, match="all of its 2"):
+        ptz.run(p, ["save", "gate"])
+    assert c.names() == [] and ptz.run(p, ["save", "7"])[0]["overwritten"]
 
 
 def test_the_command_and_its_replies(home, cam, capsys):                     # noqa: F811

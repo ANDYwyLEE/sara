@@ -5,7 +5,7 @@
 - `sara ptz ID left|right|up|down|in|out|near|far [SECONDS]`, `zoom`, `preset`, `save`, `home`, `stop` move a camera over ONVIF; `sara ptz ID` says what it can do, where it stands and which presets it keeps. The camera need not run in Sara.
 - **C** in a window gives the arrows, I, O, the wheel, PgUp, PgDn, Home and 1 to 9 to the camera until C or Esc. It stops when the key is let go, the window loses the keyboard or closes.
 - `ptz = onvif://USER:PASSWORD@HOST` in a camera's section of cameras.ini: the login that may move it, where the one in `url` may only look.
-- Tried on a Dahua and a Hikvision with a motorised lens. Where a camera tells its position, a movement it said yes to and did not make is told as that.
+- Tried on a Dahua and a Hikvision with a motorised lens, and on an XM camera that turns. Where a camera tells its position, a movement it said yes to and did not make is told as that.
 
 ## 2026-12-26 — Three cameras tried side by side: Reolink, Dahua, Hikvision
 
