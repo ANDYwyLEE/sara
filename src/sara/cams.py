@@ -72,7 +72,7 @@ CLIPS_MAX_MB = 2048         # ... and the oldest of them while together they are
 CLIP_FREE_MB = 1024         # no clip into that folder while its disk has less than this free
 EVENTS_POLL_S = 0.5         # --follow and --wait look at the event files this often
 EVENTS_BACK_S = 3600.0      # sara events without --from: this far back
-CAMERA_KEYS = ("name", "url", "opts", "enabled", "description")
+CAMERA_KEYS = ("name", "url", "opts", "enabled", "description", "ptz")
 DESCRIPTION_CHARS = 300     # a camera's `description` (the owner's line on where it is and what it is for) at most
 DEFAULT_KEYS = ("opts", "python", "stagger", "camera")
 
@@ -93,6 +93,8 @@ sara - start and stop the Sara cameras listed in cameras.ini (template: cameras.
   sara status [ID ...]                     launched cameras (or the given ones): running or exited, uptime,
                                            recording/stream state
 {api_usage}
+  sara ptz ID [left|right|up|down|in|out [SECONDS]] ...   move the camera itself over ONVIF: turn, zoom, focus,
+                                           presets (sara ptz -h); without an order: what it can do
   sara list                                cameras, enabled state and options (passwords masked)
   sara find [NETWORK | ADDRESS ...]        look for cameras on the network (ONVIF, RTSP), ask for the user name and
                                            password of the ones you pick, and add them to cameras.ini
@@ -146,6 +148,7 @@ class Camera:
         self.name = printable(sec.get("name", cid)) or cid      # shown in terminals and window titles
         self.url = (sec.get("url") or "").strip()
         self.opts = sec.get("opts", "").strip()
+        self.ptz = (sec.get("ptz") or "").strip()               # onvif://... with a login that may move it (ptz.py)
         # the owner's one line on where the camera is and what it is for (`sara cameras`, an agent's first look)
         self.description = printable(" ".join(str(sec.get("description") or "").split()), DESCRIPTION_CHARS) or None
         v = str(sec.get("enabled", "yes")).strip().lower()
@@ -1157,7 +1160,8 @@ def cmd_list(defaults, env, cams, args):
         g = assign_gpu(c, cams, env, command(c, defaults, [])) if gpus else None
         print(f"{c.id:<{w}}  {'yes' if c.enabled else 'no ':<3}  {(g or '-') + '    ' if gpus else ''}"
               f"{c.name[:24]:<24} {mask_url(c.url)}"
-              + (f"\n{'':<{w}}       opts: {mask_url(c.opts)}" if c.opts else ""))
+              + (f"\n{'':<{w}}       opts: {mask_url(c.opts)}" if c.opts else "")
+              + (f"\n{'':<{w}}       ptz: {mask_url(c.ptz)}" if c.ptz else ""))
     if defaults and defaults.get("opts"):
         print(f"\ndefault opts: {mask_url(defaults.get('opts'))}")
     if env:
@@ -4113,6 +4117,56 @@ def take_option(extra, name):
     return None, None
 
 
+def ptz_of(config, camera_id):
+    """The `ptz` line of a camera as cameras.ini has it now; None: none, or the file cannot be read."""
+    try:
+        return next((c.ptz for c in load(config, quiet=True)[2] if c.id == camera_id), None) or None
+    except (SystemExit, OSError, UnicodeError):
+        return None
+
+
+def cmd_ptz(tokens, config):
+    """`sara ptz ID [ORDER ...]`: ptz.py over the login in cameras.ini."""
+    from . import ptz
+    if not tokens or "-h" in tokens or "--help" in tokens:
+        print(ptz.HELP)
+        return 0
+    as_json, rest = "--json" in tokens, [t for t in tokens if t != "--json"]
+    camera = None
+
+    def no(error, text):
+        if as_json:
+            print(json.dumps({"ok": False, "camera": camera, "error": error, "message": text}, ensure_ascii=False))
+        else:
+            print(f"{camera or 'sara ptz'}: {text}", file=sys.stderr)
+        return 1
+
+    given, _ = take_option(rest, "--speed")
+    speed = ptz.SPEED if given is None else ptz._num(given)
+    if speed is None or not 0.1 <= speed <= 1:
+        return no("bad_request", f"--speed takes 0.1 to 1, not {given!r}")
+    strange = [t for t in rest if t.startswith("--")]
+    if strange or not rest:
+        return no("bad_request", f"unknown option {strange[0]} (sara ptz -h)" if strange else "which camera? (sara ptz -h)")
+    cams = load(config, quiet=as_json)[2]
+    cam = next((c for c in cams if c.id == rest[0]), None)
+    if cam is None:
+        return no("unknown_camera", f"no camera {printable(rest[0], 40)!r} in cameras.ini (see: sara list)")
+    camera, device = cam.id, None
+    try:
+        device = ptz.Ptz(cam.url, cam.ptz)
+        out, words = ptz.run(device, rest[1:], speed)
+    except ValueError as e:
+        return no("bad_request", f"{e} (sara ptz -h)")
+    except ptz.PtzError as e:
+        return no("ptz_refused" if e.refused else "ptz_failed", str(e))
+    finally:
+        if device is not None:
+            device.close()
+    print(json.dumps({"ok": True, "camera": camera, **out}, ensure_ascii=False) if as_json else f"{camera}: {words}")
+    return 0
+
+
 def split_ids(tokens):
     """Leading words that do not start with '-' are camera ids; the rest (or everything after a
     literal --) is passed to camera.py untouched."""
@@ -4178,6 +4232,8 @@ def main(argv=None):
         return cmd_init(tokens, config)
     if cmd in API_COMMANDS:
         return api_command(cmd, tokens, config)
+    if cmd == "ptz":                                 # with the camera itself: it need not run
+        return cmd_ptz(tokens, config)
     if cmd == "find":                                # works without cameras.ini: it can write the first one
         from . import camfind
         cams = load(config, quiet=True)[2] if os.path.exists(config) else []

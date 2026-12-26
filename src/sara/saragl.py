@@ -358,7 +358,7 @@ class SaraGL(Sara):
                 glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, np.zeros(4, np.uint8))
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
-            self.osd_texture_ids = {k: int(glGenTextures(1)) for k in ['bg', 'txt', 'hlp', 'bt']}
+            self.osd_texture_ids = {k: int(glGenTextures(1)) for k in OSD_LAYERS}
             vendor = (glGetString(GL_VENDOR) or b"").decode(errors="replace")
             self.unpack = ((MAC and vendor.startswith("Apple")) if UNPACK_BUFFER is None
                            else bool(UNPACK_BUFFER)) and not self.legacy

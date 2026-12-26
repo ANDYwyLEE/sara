@@ -89,6 +89,7 @@ class SaraCore(QObject):
         self.snapshot_dir = snapshot_dir or "./snapshots"
         os.makedirs(self.snapshot_dir, exist_ok=True)
 
+        self.ptz_line = lambda: None    # the camera's `ptz` line in cameras.ini, read when it is asked for (camera.py)
         self.standby = standby          # standby.Standby of `sara standby ID`; None: a camera as ever
         self.shown = shown              # showing.Shown of `sara show ID`: a window on a camera that runs already
         self.vid_worker = VideoWorker(url, fps, opengl, accel, headless, ffmpeg, gpu=gpu, recent=recent,

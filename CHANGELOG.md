@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-26 — Moving the camera: `sara ptz`, and key C in a window
+
+- `sara ptz ID left|right|up|down|in|out|near|far [SECONDS]`, `zoom`, `preset`, `save`, `home`, `stop` move a camera over ONVIF; `sara ptz ID` says what it can do, where it stands and which presets it keeps. The camera need not run in Sara.
+- **C** in a window gives the arrows, I, O, the wheel, PgUp, PgDn, Home and 1 to 9 to the camera until C or Esc. It stops when the key is let go, the window loses the keyboard or closes.
+- `ptz = onvif://USER:PASSWORD@HOST` in a camera's section of cameras.ini: the login that may move it, where the one in `url` may only look.
+- Tried on a Dahua and a Hikvision with a motorised lens. Where a camera tells its position, a movement it said yes to and did not make is told as that.
+
 ## 2026-12-26 — Three cameras tried side by side: Reolink, Dahua, Hikvision
 
 - **Sound and picture of a recording stay together with a camera whose timestamps are uneven.** A Reolink RLC-810A stamps its 25 pictures a second 6 to 300 ms apart, a Dahua IPC-3404IRZ 10 to 110 ms, and both correct their timestamps by a tenth of a second now and then. Sara took one such correction for the sign of a camera whose timestamps cannot be believed, and from then on wrote each picture one "usual interval" after the other, which for these cameras was two intervals that happened to be alike: the picture ran away from the sound, 13 s (Dahua) and 20 s (Reolink) in ten minutes, and up to a minute in a five-minute file. Now a stream without an interval of its own is written as its timestamps have it, and the same ten minutes end together. For cameras with an even interval nothing changes.

@@ -18,6 +18,15 @@ REPEATING = {
     Qt.Key_Plus, Qt.Key_Equal, Qt.Key_I, Qt.Key_Minus, Qt.Key_Underscore, Qt.Key_O,
 }
 
+# After C these move the camera itself while they are down: ((pan, tilt, zoom), focus) (ptz.Steering)
+STEER = {
+    Qt.Key_Left: ((-1, 0, 0), 0), Qt.Key_Right: ((1, 0, 0), 0), Qt.Key_Up: ((0, 1, 0), 0), Qt.Key_Down: ((0, -1, 0), 0),
+    Qt.Key_I: ((0, 0, 1), 0), Qt.Key_Plus: ((0, 0, 1), 0), Qt.Key_Equal: ((0, 0, 1), 0),
+    Qt.Key_O: ((0, 0, -1), 0), Qt.Key_Minus: ((0, 0, -1), 0), Qt.Key_Underscore: ((0, 0, -1), 0),
+    Qt.Key_PageUp: ((0, 0, 0), 1), Qt.Key_PageDown: ((0, 0, 0), -1),
+}
+ARROWS = (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down)
+
 PAN_STEP = 0.1      # Shift+Arrow moves the zoomed region by this fraction of what is shown
 
 
@@ -25,6 +34,7 @@ class KeyHdlr:
     def __init__(self, parent):
         self.p = parent # parent is Sara class
         self.m = Modifier()
+        self.held = []  # the keys of STEER that are down, while they move the camera
 
     def get_modifier(self):
         return self.m
@@ -52,6 +62,12 @@ class KeyHdlr:
         # Actions
         if k ==  Qt.Key_C and self.m.ctrl:
             self.p.close()
+
+        elif k == Qt.Key_C:
+            self.p.toggle_steering()
+
+        elif self.p.steering is not None and self._steer(k, event.isAutoRepeat()):
+            pass
 
         elif k == Qt.Key_Escape:
             if self.p.is_fullscreen(): self.p.show_normal()
@@ -122,8 +138,43 @@ class KeyHdlr:
             self.p.border = not self.p.border
             self.p.set_bg(self.p._border_color())
 
+    def _steer(self, k, repeated):
+        """A key while the keys move the camera; False: it means what it always does (the window's own keys, and
+        Ctrl, Alt or Shift with an arrow)."""
+        if k in STEER:
+            if self.m.ctrl or self.m.alt or (self.m.shift and k in ARROWS):
+                return False
+            if not repeated and k not in self.held:
+                self.held.append(k)
+                self._hold()
+        elif k == Qt.Key_Escape:
+            self.p.toggle_steering()
+        elif k == Qt.Key_Home:
+            self.p.steering.order("home")
+        elif Qt.Key_1 <= k <= Qt.Key_9:
+            self.p.steering.order("preset", str(int(k) - int(Qt.Key_0)))
+        else:
+            return False
+        return True
+
+    def _hold(self):
+        """Tell the camera what the keys that are down ask for: two that oppose each other ask for nothing."""
+        if self.p.steering is not None:
+            ways = [STEER[k] for k in self.held]
+            one = lambda v: max(-1, min(1, v))
+            self.p.steering.order("hold", tuple(one(sum(w[0][i] for w in ways)) for i in range(3)), one(sum(w[1] for w in ways)))
+
+    def let_go(self):
+        """No key is down any more: the window lost the keyboard (their release goes to another), or the mode ended."""
+        if self.held:
+            self.held.clear()
+            self._hold()
+
     def release(self, event):
         k = event.key()
+        if k in self.held and not event.isAutoRepeat():
+            self.held.remove(k)
+            self._hold()
         if k in (Qt.Key_Control, Qt.Key_Meta): self.m.ctrl = False
         if k == Qt.Key_Alt: self.m.alt = False
         if k == Qt.Key_Shift: self.m.shift = False

@@ -5,7 +5,7 @@ import sys
 import logging
 import time
 
-from PySide6.QtCore import Qt, QTimer, Slot, QEvent, QSize, QRect
+from PySide6.QtCore import Qt, QTimer, Slot, Signal, QEvent, QSize, QRect
 from PySide6.QtGui import QGuiApplication, QImage, QPainter, QColor, QPen, QFont, QWindow, QSurfaceFormat
 
 try: from PySide6.QtOpenGL import QOpenGLWindow
@@ -30,7 +30,7 @@ SCREEN_SETTLE_MS = 5000   # after a monitor change, wait this long for the windo
 OSD_FORMAT = QImage.Format_RGBA8888_Premultiplied
 # Drawing order of the OSD layers, bottom to top, in both renderers: the status text ("Connecting...",
 # "Unreachable...") with its dimming under the help overlay and the control strip, the border on top.
-OSD_LAYERS = ("txt", "hlp", "bt", "bg")
+OSD_LAYERS = ("txt", "hlp", "tag", "bt", "bg")
 
 # Qt 6.6+: the window moved to a screen with another device pixel ratio
 _DPR_CHANGE = getattr(QEvent, "DevicePixelRatioChange", None)
@@ -71,6 +71,9 @@ def _fit_font(p, font, size, min_size, box_w, box_h, flags, text):
 
 
 class Sara(QOpenGLWindow):
+    steer_told = Signal(str)        # words of the thread that moves the camera (ptz.Steering)
+    steer_ended = Signal(object)    # that Steering is over
+
     def __init__(
         self,
         core,
@@ -103,6 +106,8 @@ class Sara(QOpenGLWindow):
         self.osd_bt  = QImage()
         self.osd_txt = QImage()
         self.osd_hlp = QImage()
+        self.osd_tag = QImage()
+        self.steering = None        # ptz.Steering while the keys move the camera itself (C)
 
         self._fullscrn_flag = False
 
@@ -216,6 +221,8 @@ class Sara(QOpenGLWindow):
             self.core.switches.told.connect(self.say)
             self.core.bt_sig.connect(self.update)       # (switched by another process: nothing else repaints a still)
         self.helper.hlp_sig.connect(self.set_hlp)
+        self.steer_told.connect(self.say)
+        self.steer_ended.connect(self._steering_ended)
         self.core.exit_sig.connect(lambda: QTimer.singleShot(1000, self.close))
 
         # The surface format must be fixed before the native window is created by show().
@@ -709,6 +716,51 @@ class Sara(QOpenGLWindow):
                 self.set_hlp(None)
         QTimer.singleShot(int(seconds * 1000), done)
 
+    def toggle_steering(self):
+        """C: from now on the arrows, I and O, PgUp and PgDn move the camera itself (keyhandler.STEER, ptz.py), until C
+        or Esc.  A frame around the picture says so as long as it lasts."""
+        old, self.steering = self.steering, None
+        if old is not None:
+            self.key_hdlr.held.clear()
+            old.end()                                   # (it stops what still moves)
+        else:
+            from . import ptz
+            try:
+                self.steering = ptz.Steering(self.core.get_url(), self.core.ptz_line(), self.steer_told.emit,
+                                             self.steer_ended.emit)
+            except ptz.PtzError as e:
+                self.say(f"PTZ: {e}")
+        self.set_tag()
+
+    def _steering_ended(self, which):
+        if which is self.steering:                      # (by itself: the camera cannot be moved, or refused)
+            self.steering = None
+            self.key_hdlr.held.clear()
+            self.set_tag()
+
+    def set_tag(self):
+        """The frame and the letters of a window whose keys move the camera."""
+        if not self.is_running: return
+        if self.steering is None:
+            self.osd_tag = QImage()
+        else:
+            w, h = self._widget_wh()
+            img, c = self._osd_image(), QColor(0, 150, 255)
+            p = QPainter(img)
+            p.setPen(QPen(c, 6))
+            p.drawRect(0, 0, w, h)
+            p.setPen(QColor(255, 255, 255))
+            f = QFont(MONO)
+            f.setPointSize(9); f.setBold(True)
+            p.setFont(f)
+            r = p.boundingRect(QRect(0, 0, w, h), Qt.AlignLeft, "PTZ").adjusted(0, 0, 10, 4)
+            r.moveBottomLeft(QRect(0, 0, w, h).bottomLeft())
+            p.fillRect(r, c)
+            p.drawText(r, Qt.AlignCenter, "PTZ")
+            p.end()
+            self.osd_tag = img
+        self.update()
+
     def _can_stream(self):
         return self.core.streamer.target_url is not None
 
@@ -765,6 +817,7 @@ class Sara(QOpenGLWindow):
         if txt is not None: self.set_txt(txt)
         self.set_bt()
         if self.helper.is_on(): self.helper._on() # refresh
+        if self.steering is not None: self.set_tag()
         if not self.is_fullscreen():
             self.set_bg(self._border_color())
         self.update()
@@ -807,6 +860,7 @@ class Sara(QOpenGLWindow):
         if not self.is_running: return
         if self._focused == on: return
         self._focused = on
+        if not on: self.key_hdlr.let_go()
         self.set_bg(self._border_color())
 
     def closeEvent(self, e):
@@ -818,6 +872,7 @@ class Sara(QOpenGLWindow):
         if self.is_running:
             self.is_running = False
             if self.helper.is_on(): self.helper.off()
+            if self.steering is not None: self.steering.end(wait_s=2.0)     # a camera that still turns is stopped
             #self.core.stop() # check camera.py
             self._persist_timer.stop()
             self._screen_timer.stop()

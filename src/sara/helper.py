@@ -17,6 +17,7 @@ CONTROL_DESCRIPTIONS = {
     'T / F8': 'Toggle transmitting live stream (e.g. YouTube, Twitch).',
     'S': 'Save a snapshot to disk.',
     'B': 'Toggle the window border on or off.',
+    'C': 'Move the camera itself (ONVIF): arrows turn, I and O zoom with its lens, PgUp and PgDn focus, Home, 1 to 9 its presets; C or ESC ends it.',
     'P': 'Print the stream URL (the password only to a terminal, masked in a log file).',
     'ESC': 'Reset the zoom; leave fullscreen.',
     'Home': 'Reset to the video’s original 1:1 size, centred on screen.',

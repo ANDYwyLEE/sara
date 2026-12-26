@@ -297,6 +297,10 @@ if __name__ == "__main__":
         shown=shown,
     )
 
+    if camera_id:
+        from . import cams
+        core.ptz_line = lambda: cams.ptz_of(config or cams.INI, camera_id)
+
     sara = None
     if not args.headless:
         mode_name = "OpenGL (GPU)" if args.opengl else "Standard (CPU)"

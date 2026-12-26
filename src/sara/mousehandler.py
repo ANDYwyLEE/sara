@@ -186,6 +186,9 @@ class MouseHdlr:
         # hand's movement is what counts, so follow the wheel as Qt recommends for non-scrolling uses
         if e.inverted(): steps = -steps
         if WHEEL_INVERT: steps = -steps
+        if self.p.steering is not None:                  # (C: the lens in place of the picture)
+            self.p.steering.order("nudge", (0, 0, 1 if steps > 0 else -1))
+            return
         pos = self.p.mapFromGlobal(e.globalPosition().toPoint())
         self.p.zoomer.zoom(pos, steps)
         self.p.set_bt()

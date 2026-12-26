@@ -148,7 +148,7 @@ Run one camera in the foreground with `-l DEBUG` (`./sara run ID -l DEBUG`) and 
 
 ## Known limitations
 
-- No PTZ control, motion detection or event recording; Sara is a viewer/recorder.
+- A recording is continuous: motion is noted (`--events`, `sara events`) and starts none.
 - One window per process by design; there is no mosaic window (arrange windows on the grid instead).
 - Display audio is live, not lip-synced to the picture; recordings and streams are in sync.
 - Frame-rate-changing filters (`fps`, `minterpolate`) are not supported in `-vf`; use `-r`.

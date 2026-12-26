@@ -56,6 +56,7 @@ enabled = no
 | `opts` | any camera options (`python -m sara.camera --help`); appended to `[defaults] opts` |
 | `enabled` | `no` keeps the camera out of `start` (it can still be started by id) |
 | `description` | your one line on where the camera is and what it is for (`Drive gate, seen from the house: who comes in`); `sara cameras` shows it, and an AI agent reads it before it picks a camera. Blanks are tidied, control characters dropped, 300 characters at most |
+| `ptz` | `onvif://USER:PASSWORD@HOST[:PORT][/PROFILE]`, a login that may move the camera, where the one in `url` may not ([Moving the camera](#moving-the-camera-sara-ptz-and-key-c)) |
 
 A section name is the camera id: it names the log file and the control socket, so it may not contain `/`, `\` or control characters, start with `.`, or exceed 64 bytes (such a section is skipped with a warning; the display name goes in `name =`). Terminal escape sequences and control characters in a `name` are dropped before it reaches a window title or a terminal.
 
@@ -156,6 +157,7 @@ sara clip   ID --from WHEN [options] a video file of a stretch its memory or rec
 sara api [PAGE] [--all]              the manual of those commands for programs and AI agents: its core, a command's page, all
 sara serve [--bind A] [--port P]     those five over HTTP, for a program or an agent on another machine (also as MCP tools)
 sara mcp [--notes]                   those commands as MCP tools on standard input and output, for an AI app on this computer
+sara ptz ID [ORDER]                  move the camera itself over ONVIF: turn, zoom, focus, presets; without an order what it can do
 sara list                            cameras, enabled state and options (passwords masked)
 sara find [NETWORK | ADDRESS ...]    look for cameras on the network and add the ones you pick to cameras.ini
 sara doctor                          versions, drivers, the FFmpeg build, cameras.ini summary: paste it into a bug report
@@ -311,6 +313,7 @@ Status text in the window ("Connecting…", "Failed: …", "Stream error: …") 
 | `T / F8` | Toggle transmitting live stream (e.g. YouTube, Twitch). |
 | `S` | Save a snapshot to disk. |
 | `B` | Toggle the window border on or off. |
+| `C` | Move the camera itself (ONVIF): arrows turn, I and O zoom with its lens, PgUp and PgDn focus, Home, 1 to 9 its presets; C or ESC ends it. |
 | `P` | Print the stream URL (the password only to a terminal, masked in a log file). |
 | `ESC` | Reset the zoom; leave fullscreen. |
 | `Home` | Reset to the video’s original 1:1 size, centred on screen. |
@@ -352,6 +355,30 @@ Pushing the wheel away zooms in and pulling it toward you zooms out, 10 % per no
 The zoom is a *region* of the picture, not a magnification. Resizing the window keeps the region and shows it at the new size; where the window is wider or taller than the region, the picture around the region fills the extra space instead of black bars (the region itself is always shown whole; black appears only where the frame runs out). Narrowing the window back shows exactly the region again, so a window can be moved, enlarged to full screen and shrunk again without touching the zoom. **Ctrl-drag** and **Shift+Arrow** move the region inside the window; the wheel, **I**/**O** and these act on what is shown, so after a resize the surroundings that came into view become part of the region. Middle-click makes what is shown the region (unzoomed: cuts the video to the window's shape); right-click resizes the window to the region's own aspect ratio.
 
 Recording and streaming always use the full frame, never the zoomed view.
+
+## Moving the camera: sara ptz and key C
+
+A camera with a motor or a motorised lens is moved over ONVIF, by a command or from its window.
+
+```
+sara ptz yard                 what the camera says it can do, where it stands, the presets it keeps
+sara ptz yard left 1          turn it for a second (left, right, up, down; half a second where no time is given)
+sara ptz yard in              zoom with its lens (in, out); zoom 0.4 goes to a place, 0 = wide, 1 = near
+sara ptz yard near            its focus (near, far)
+sara ptz yard save gate       the place it stands at becomes the preset "gate"
+sara ptz yard preset gate     back to it, from anywhere
+sara ptz yard home | stop
+```
+
+`--speed 0.1` to `1` is a part of the camera's fastest (0.5 without it); `--json` gives the answer to a program. The camera need not run in Sara for the command.
+
+**In the window**, **C** gives the keys to the camera, and a blue frame with the letters PTZ says so as long as it lasts: the arrows turn it while they are down, **I** and **O** and the wheel zoom with its lens, **PgUp** and **PgDn** move the focus, **Home** sends it home and **1** to **9** to its presets. **C** or **Esc** ends it. Ctrl, Alt and Shift with an arrow and all other keys do what they always do. The camera stops when the key is let go, when the window loses the keyboard and when it closes.
+
+- **The login.** Sara takes the one in the camera's `url`. Many cameras let only an administrator move them, and that is a good arrangement: keep the view-only user in `url` and write the other one on a line of its own in the camera's section, `ptz = onvif://USER:PASSWORD@HOST[:PORT][/PROFILE]`. It is used for moving the camera and for nothing else. The port is found when it is left out (naming it saves a second). `PROFILE` is the number of the ONVIF profile, from 0; without it Sara takes the one whose stream is most like the camera's `url`, so each lens of a camera with two has its own.
+- **ONVIF has to be on in the camera.** A Hikvision has it switched off and wants a user of its own for it (Network > Advanced > Integration Protocol).
+- **What a camera says is not always so.** Some boards answer that they turn and zoom and list 127 presets with no motor in the housing, and a camera with a zoom lens says yes to `left`. Where the camera tells its position, `sara ptz` compares it and says when nothing moved; where it tells none, the picture shows it (`sara look yard`).
+- **A camera that moved shows something else.** `--motion-area`, a zoomed region and a program that knows the picture go with the place it stood at, and its turning counts as motion. Save that place as a preset first and send the camera back to it.
+- The commands for programs over the network (`sara serve`) and the MCP tools do not move cameras.
 
 ## Audio
 

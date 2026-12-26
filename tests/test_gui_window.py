@@ -42,6 +42,7 @@ class FakeCore(QObject):
 
     def hash(self): return self.key
     def get_url(self): return "rtsp://admin:s3cret@10.0.0.1:554/stream_0"
+    def ptz_line(self): return "onvif://boss:s3cret@10.0.0.1"
     def get_frame_q(self): return self.fq
     def width(self): return self.w
     def height(self): return self.h
@@ -713,6 +714,105 @@ def test_held_arrow_and_zoom_keys_still_repeat(make, app):
     for _ in range(3):
         key(w, Qt.Key_I, repeat=True)
     assert w.zoomer.width() < one
+
+
+# ---------------------------------------------------------------- C: the keys move the camera itself
+
+@pytest.fixture
+def steer(monkeypatch):
+    """ptz.Steering without a camera: what the window tells it."""
+    from sara import ptz
+
+    class Steering:
+        made = []
+
+        def __init__(self, url, line, told, ended):
+            self.url, self.line, self.told, self.ended, self.orders, self.over = url, line, told, ended, [], None
+            self.made.append(self)
+
+        def order(self, *what): self.orders.append(what)
+        def end(self, wait_s=0.0): self.over = wait_s
+    monkeypatch.setattr(ptz, "Steering", Steering)
+    return Steering.made
+
+
+def let_go(w, k, repeat=False):
+    w.keyReleaseEvent(QKeyEvent(QEvent.KeyRelease, k, Qt.NoModifier, "", repeat))
+
+
+def test_after_c_the_keys_move_the_camera_and_not_the_window(make, app, steer):
+    w, core = make("200,100,320,180", None, grid=20)
+    core.connected(1920, 1080)
+    key(w, Qt.Key_C)
+    s = w.steering
+    assert steer == [s] and s.line == "onvif://boss:s3cret@10.0.0.1" and not w.osd_tag.isNull()
+    key(w, Qt.Key_Right)
+    for _ in range(5):                                      # held: the system repeats it, the camera is told once
+        let_go(w, Qt.Key_Right, repeat=True); key(w, Qt.Key_Right, repeat=True)
+    key(w, Qt.Key_Up)
+    let_go(w, Qt.Key_Right)
+    let_go(w, Qt.Key_Up)
+    key(w, Qt.Key_PageDown); let_go(w, Qt.Key_PageDown)
+    assert s.orders == [("hold", (1, 0, 0), 0), ("hold", (1, 1, 0), 0), ("hold", (0, 1, 0), 0), ("hold", (0, 0, 0), 0),
+                        ("hold", (0, 0, 0), -1), ("hold", (0, 0, 0), 0)]
+    s.orders.clear()
+    key(w, Qt.Key_I); key(w, Qt.Key_O)                      # both: nothing
+    let_go(w, Qt.Key_I); let_go(w, Qt.Key_O)
+    assert [o[1][2] for o in s.orders] == [1, 0, -1, 0]
+    s.orders.clear()
+    key(w, Qt.Key_Home); key(w, Qt.Key_3)
+    assert s.orders == [("home",), ("preset", "3")]
+    app.processEvents()
+    assert (w.x(), w.y(), w.width(), w.height()) == (200, 100, 320, 180) and not w.zoomer.is_zoom()
+    key(w, Qt.Key_Right, Qt.ControlModifier)                # the window's own keys stay
+    key(w, Qt.Key_S)
+    assert w.width() == 340 and core.calls == ["snap"] and len(s.orders) == 2
+    key(w, Qt.Key_Escape)
+    assert w.steering is None and s.over == 0.0 and w.osd_tag.isNull()
+    key(w, Qt.Key_Right); let_go(w, Qt.Key_Right)
+    app.processEvents()
+    assert w.x() == 220 and len(s.orders) == 2
+
+
+def test_the_wheel_moves_the_lens_after_c(make, steer):
+    w, core = make("200,100,320,180", None)
+    core.connected(1920, 1080)
+    key(w, Qt.Key_C)
+    w.wheelEvent(QWheelEvent(QPointF(50, 50), QPointF(250, 150), QPoint(0, 0), QPoint(0, 120), Qt.NoButton, Qt.NoModifier,
+                             Qt.NoScrollPhase, False))
+    assert [o[0] for o in w.steering.orders] == ["nudge"] and abs(w.steering.orders[0][1][2]) == 1
+    assert not w.zoomer.is_zoom()
+
+
+def test_a_camera_stops_when_its_window_loses_the_keyboard_or_closes(make, steer):
+    w, core = make("200,100,320,180", None)
+    core.connected(1920, 1080)
+    key(w, Qt.Key_C)
+    s = w.steering
+    key(w, Qt.Key_Left)
+    w._focused = True
+    w._set_focus(False)
+    assert s.orders[-1] == ("hold", (0, 0, 0), 0) and w.steering is s
+    let_go(w, Qt.Key_Left)                                  # (its release came after all)
+    assert len(s.orders) == 2
+    key(w, Qt.Key_Left)
+    w.cleanup()
+    assert s.over == 2.0
+
+
+def test_the_mode_ends_when_the_camera_cannot(make, app, steer):
+    w, core = make("200,100,320,180", None)
+    core.connected(1920, 1080)
+    key(w, Qt.Key_C)
+    old = w.steering
+    key(w, Qt.Key_C); key(w, Qt.Key_C)
+    now = w.steering
+    old.ended(old)                                          # the one before says it is over: not this one
+    assert w.steering is now is not old
+    key(w, Qt.Key_Left)
+    now.told("PTZ: the camera says it cannot be moved"); now.ended(now)
+    app.processEvents()
+    assert w.steering is None and w.osd_tag.isNull() and not w.osd_hlp.isNull() and w.key_hdlr.held == []
 
 
 # ---------------------------------------------------------------- OSD
