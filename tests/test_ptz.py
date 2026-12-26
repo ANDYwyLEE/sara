@@ -213,10 +213,11 @@ def test_presets_by_name_token_and_number(cam):
     assert "<PresetName>a&lt;b</PresetName>" in c.orders[0][2]
     assert ptz.run(p, ["save", "door"])[0] == {"preset": "1", "overwritten": True}
     assert "<PresetToken>1</PresetToken>" in c.orders[1][2]
-    p, c = cam(keeps=2)                                     # both are listed: a new name would write over one of them
-    with pytest.raises(ptz.PtzError, match="all of its 2"):
+    p, c = cam(keeps=255)
+    c.presets = {str(n): str(n) for n in range(127)}        # an XM board: a new name is answered with yes and is no place
+    with pytest.raises(ptz.PtzError, match="numbers"):
         ptz.run(p, ["save", "gate"])
-    assert c.names() == [] and ptz.run(p, ["save", "7"])[0]["overwritten"]
+    assert c.names() == [] and ptz.run(p, ["save", "48"])[0] == {"preset": "48", "overwritten": True}
 
 
 def test_the_command_and_its_replies(home, cam, capsys):                     # noqa: F811

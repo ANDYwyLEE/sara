@@ -30,6 +30,8 @@ MOVE_S = 0.5                # `sara ptz ID left` moves this long
 MOVE_MAX_S = 30.0
 SETTLE_S = 12.0             # an absolute move is followed for this long
 REPEAT_S = 1.5              # ... and asked again when nothing moved for this long (a camera that was still focusing)
+NUMBERED = 32               # more presets than this called by their number: an XM board's list.  It says yes to a new name,
+                            # and `preset` with that name leaves it where it is (tried 2026-12-26)
 NEAR = 0.02                 # positions closer than this are the same (a lens stops on its own steps)
 _REFUSED = re.compile(r"NotAuthorized|OperationProhibited|not authori[sz]ed|no right|no authority|no permission", re.I)
 
@@ -354,9 +356,9 @@ class Ptz:
         if not self.can["presets"]:
             raise PtzError("the camera keeps no presets")
         token = self._preset(which)
-        if token is None and len(self.presets()) >= self.can["presets"]:        # (which one would it write over?)
-            raise PtzError(f"the camera lists all of its {self.can['presets']} presets already, saved or not: `save` takes "
-                           f"one of their numbers or names")
+        if token is None and sum(n == t for t, n in self.presets()) > NUMBERED:
+            raise PtzError("the camera numbers its presets and lists them whether saved or not: `save` takes one of its "
+                           "numbers, such as 48")
         inside = f"<PresetToken>{auth._xml_escape(token)}</PresetToken>" if token else f"<PresetName>{auth._xml_escape(which)}</PresetName>"
         said = self._ptz("SetPreset", inside)
         return token or _first(said, "PresetToken"), token is not None
