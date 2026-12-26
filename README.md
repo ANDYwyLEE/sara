@@ -43,6 +43,13 @@ python -m sara.camera --opengl --accel cuda -b -i "rtsp://user:pass@192.168.1.10
 
 Press **H** in the window for the key map, **R** to record, **A** for audio, **S** for a snapshot. Add `-t rtmp://a.rtmp.youtube.com/live2/YOUR-KEY` and the camera goes live with its first frame; **T** switches the stream off and on.
 
+No camera at hand? A moving test picture does: the `ffmpeg` program in one terminal, Sara in another. For a video file of yours, put `-re -stream_loop -1 -i clip.mp4 -c copy` in place of everything before `-f mpegts`.
+
+```bash
+ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=25 -c:v libx264 -g 25 -bf 0 -pix_fmt yuv420p -f mpegts udp://127.0.0.1:5004
+python -m sara.camera -i udp://127.0.0.1:5004
+```
+
 More than one camera: put them in `cameras.ini`, which lives in Sara's settings folder (`~/.config/sara`, on Windows `%APPDATA%\sara`), apart from the code, so passwords stay on your machine; then use the launcher.
 
 ```bash
@@ -168,7 +175,7 @@ The code is the package `sara` in `src/sara/` (`pip install -e .` installs it fr
 
 ## Development notes
 
-- Any file FFmpeg can open works as `-i`, so a test clip replaces a camera. For realistic timing feed it at real time: `ffmpeg -re -stream_loop -1 -i clip.mp4 -c copy -f mpegts udp://127.0.0.1:5004` and `-i udp://127.0.0.1:5004`.
+- A test clip replaces a camera when it is fed at real time: `ffmpeg -re -stream_loop -1 -i clip.mp4 -c copy -f mpegts udp://127.0.0.1:5004` and `-i udp://127.0.0.1:5004`. A file given as `-i` itself is read as fast as the disk gives it: it is over at once, and Sara connects again and again.
 - GUI tests without a desktop: `Xvfb :99 -screen 0 1280x800x24 &` then `DISPLAY=:99 python -m sara.camera --opengl …`. `--headless` runs the full decode/record/stream pipeline with no window.
 - After editing the key descriptions in `helper.py` or the command-line options in `saraargs.py`, run `python docs/gen_keys.py` to refresh the manual (`--check` only verifies; CI runs it). `python tools/gen_ffopts.py --ffmpeg PATH --source FFMPEG_SRC > ffopts_tables.py` regenerates the `--ffmpeg` routing tables from another FFmpeg.
 - Tests: `pip install -r requirements-dev.txt` then `pytest`. They need no camera and no GPU: option parsing, URL masking, the launcher's logic, the timestamp mapper, and a headless decode → libx264 → fragmented-MP4 recording of a generated clip. GitHub Actions runs them on Linux for every push and on Windows and macOS weekly (`.github/workflows/`). `pytest --cov=. --cov-report=term-missing` shows what they leave out (about 30 %: the Qt window, the OpenGL renderer, the hardware decoders and the process entry points, which are checked by hand on a desktop).
