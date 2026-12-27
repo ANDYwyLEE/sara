@@ -261,7 +261,7 @@ def _read_facts(c, seg):
     o.path, o.key, o.tb = seg.path, (seg.bytes, seg.hi), v.time_base
     o.pts0 = first.pts
     o.conn = _Conn(v)
-    o.codec = o.conn.codec
+    o.codec = o.conn.sends
     o.audio = next((s.codec_context.name for s in c.streams.audio), None)
     # the stream's own `encoder`, which Sara's recorder writes where it encodes (Lavc...: FFmpeg's default)
     enc = v.metadata.get("encoder") or ""

@@ -18,7 +18,7 @@ from sara import api
 from sara import cams
 from sara import relay
 from sara.recent import Recent
-from test_recent import H, T0, W, camera, which
+from test_recent import H, T0, W, av1, camera, which
 
 STEP = 0.04                 # the test camera sends 25 pictures a second
 
@@ -191,6 +191,24 @@ def test_parameter_sets_out_of_band_go_into_the_header_and_the_packets_get_lengt
     data, _ = s.all()
     _, frames, name, _, _ = decoded(data)
     assert name == ("hevc" if hevc else "h264") and [w for _, w in frames] == list(range(40))
+
+
+def test_an_av1_camera_s_stream(tmp_path):
+    """The wheel reads AV1 with libdav1d, and by that name no stream could be made: "UnknownCodecError: libdav1d"."""
+    from test_copy import has_encoder
+    if not has_encoder("libsvtav1") or "libdav1d" not in av.codecs_available:
+        pytest.skip("no AV1 here")
+    path = av1(tmp_path / "cam.mkv")
+    r = Recent(60.0)
+    begin(r, path)
+    feed(r, packets(path), T0)
+    s = Stream(r, start=T0)
+    assert s.reply["ok"] and s.reply["codec"] == "av1"
+    assert caught_up(r)
+    r.relay.end_all("stopped", relay.STOPPED, wait=5)
+    data, _ = s.all()
+    _, frames, _, size, _ = decoded(data)
+    assert size == (W, H) and [w for _, w in frames] == list(range(40))
 
 
 def _sets_of(extradata, hevc):

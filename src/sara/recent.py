@@ -117,12 +117,14 @@ class LookError(Exception):
 
 class _Conn:
     """What a decoder has to know of the stream of one connection, taken while the connection is open, and
-    what a file of its packets has to (`cam`, a campacket.CamStream: `sara clip --as copy`)."""
-    __slots__ = ("codec", "width", "height", "extradata", "cam")
+    what a file of its packets has to (`cam`, a campacket.CamStream: `sara clip --as copy`).  `codec` is the
+    decoder's name, `sends` what the camera sends, for whoever is told: "av1" where the decoder is libdav1d."""
+    __slots__ = ("codec", "sends", "width", "height", "extradata", "cam")
 
     def __init__(self, stream):
         ctx = stream.codec_context
         self.codec = ctx.codec.name
+        self.sends = ctx.codec.canonical_name or ctx.codec.name
         self.width, self.height = int(ctx.width or 0), int(ctx.height or 0)
         self.extradata = bytes(ctx.extradata or b"")
         self.cam = None
@@ -314,7 +316,7 @@ class Recent:
         if conn is None:
             with self._lock:
                 conn = self._kept[-1].conn if self._kept else None
-        return conn.codec if conn is not None else None
+        return conn.sends if conn is not None else None
 
     def look(self, at=None, start=None, end=None, tiles=1, zoom=None, width=WIDTH):
         """(a JPEG, what it shows) of what memory holds: look_kept, which says what the options are.  One

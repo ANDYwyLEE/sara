@@ -309,7 +309,7 @@ def address(tmp_path, monkeypatch):
 
 
 class _Conn:
-    codec, width, height, extradata, cam = "h264", 320, 240, b"", None
+    codec, sends, width, height, extradata, cam = "h264", "h264", 320, 240, b"", None
 
 
 def _core(sb):

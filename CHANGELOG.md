@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-27 — An AV1 camera's stream and clips
+
+- `sara stream` of an AV1 camera, and `sara clip` (as a copy) of an AV1 recording, work. Both ended in `UnknownCodecError: libdav1d`, the name of the library that decodes AV1 on the CPU. The codec is called `av1` in their answers and in `sara status --json`.
+- Tried with a 3840x2160 AV1 stream at 25 pictures a second from a test server; no AV1 camera has been here yet. The guide says how an Axis camera is asked for AV1.
+
 ## 2026-12-26 — Speaking through a camera: `sara speak`
 
 - `sara speak ID FILE` sends a sound file through the camera's loudspeaker over ONVIF's audio back channel (Profile T, G.711); `sara speak ID` says whether the camera has that way, without a sound. The camera need not run in Sara.

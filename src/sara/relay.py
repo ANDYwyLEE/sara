@@ -119,7 +119,8 @@ def header(conn, start):
         raise ValueError(getattr(conn.cam, "why", None) or f"the camera's {conn.codec} cannot be written as it is")
     buf = io.BytesIO()
     out = av.open(buf, "w", format="matroska", options={"live": "1"})
-    out.add_stream_from_template(conn.cam.template)
+    # opaque: by the codec, not by the decoder's name (an AV1 stream's is libdav1d, which no writer knows)
+    out.add_stream_from_template(conn.cam.template, opaque=True)
     whole = int(start)
     out.metadata["creation_time"] = (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(whole)) +
                                      f".{int(round((start - whole) * 1e6)) % 1000000:06d}Z")
@@ -266,7 +267,7 @@ class Relay:
             r.sock.sendall((json.dumps(failure("failed", f"this camera's video cannot be streamed as it is: "
                                                          f"{type(e).__name__}: {e}")) + "\n").encode())
             return
-        reply = {"ok": True, "start": start, "codec": conn.codec, "width": conn.width,
+        reply = {"ok": True, "start": start, "codec": conn.sends, "width": conn.width,
                  "height": conn.height, "notes": notes}
         r.sock.sendall((json.dumps(reply) + "\n").encode())
         lengths = needs_lengths(conn)
@@ -396,7 +397,7 @@ class _Changed(Exception):
 
 
 def _what(conn):
-    return f"{conn.codec} {conn.width}x{conn.height}"
+    return f"{conn.sends} {conn.width}x{conn.height}"
 
 
 def _first(kept, start):

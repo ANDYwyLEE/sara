@@ -17,7 +17,7 @@ from sara import recordings
 from sara.campacket import CamStream, CamPacket, FRAME, PACKET
 from sara.recent import Recent, LookError
 from test_copy import has_encoder
-from test_recent import camera, pixels, which
+from test_recent import av1, camera, pixels, which
 
 T0 = 1_797_041_520.0            # 2026-12-12 02:12:00 UTC: a minute's beginning, as the recorder's names need
 FPS = 25
@@ -318,6 +318,29 @@ def test_a_copy_of_the_recordings_carries_their_sound(tmp_path):
     keys = recordings.clip(src, "cam", str(tmp_path / "k.mp4"), T0 + 2, T0 + 6, as_="keys", width=None, fps=None,
                            speed=None)
     assert any("--as copy carries the recording's sound" in n for n in keys["notes"])
+
+
+def test_a_copy_of_an_av1_recording(tmp_path):
+    """The recording's own stream, by its codec: libdav1d, which reads it, is no name a file can be written by."""
+    if not has_encoder("libsvtav1") or "libdav1d" not in av.codecs_available:
+        pytest.skip("no AV1 here")
+    folder = tmp_path / "videos" / "cam"
+    folder.mkdir(parents=True)
+    path = str(folder / (recordings.segment_stem(T0, T0 + 60) + ".mp4"))
+    with av.open(av1(tmp_path / "cam.mkv", n=100)) as i, av.open(path, "w", format="mp4") as o:
+        o.metadata["date"] = recordings.start_text(T0)
+        v = o.add_stream_from_template(i.streams.video[0], opaque=True)
+        for p in i.demux(video=0):
+            if p.dts is not None:
+                p.stream = v
+                o.mux(p)
+    os.utime(path, (T0 + 4.1, T0 + 4.1))
+    info = recordings.clip(recordings.Source(str(folder)), "cam", str(tmp_path / "c.mp4"), T0 + 1, T0 + 2, as_="copy",
+                           width=None, fps=None, speed=None)
+    assert info["codec"] == "av1"
+    with av.open(str(tmp_path / "c.mp4")) as c:
+        shown = [which(f.to_ndarray(format="rgb24")) for f in c.decode(video=0)]
+    assert len(shown) == info["pictures"] and shown == list(range(shown[0], shown[0] + len(shown)))
 
 
 # ---------------------------------------------------------------- old files, names, the index

@@ -36,6 +36,20 @@ def camera(folder, name="cam.ts", codec="libx264", n=60, size=(W, H)):
     return path
 
 
+def av1(path, n=40):
+    """The same pictures as an AV1 camera's, in Matroska (MPEG-TS does not carry AV1), a key picture every GOP."""
+    with av.open(camera(path.parent, name="h264.ts", n=n)) as i, av.open(str(path), "w", format="matroska") as o:
+        s = o.add_stream("libsvtav1", rate=25)
+        s.codec_context.width, s.codec_context.height, s.codec_context.pix_fmt = W, H, "yuv420p"
+        s.codec_context.options = {"preset": "12", "g": str(GOP), "crf": "30", "svtav1-params": "pred-struct=1"}
+        for k, f in enumerate(i.decode(video=0)):
+            f = f.reformat(format="yuv420p")
+            f.pts, f.time_base, f.pict_type = k, s.codec_context.time_base, 0
+            o.mux(s.encode(f))
+        o.mux(s.encode())
+    return str(path)
+
+
 def filled(path, seconds=0.0, n=None, start=T0, every=0.1, **kw):
     """A Recent that was handed the file's packets as a camera's, one every `every` seconds from `start`."""
     r = Recent(seconds, clock=lambda: start + 1000.0, **kw)

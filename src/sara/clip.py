@@ -234,7 +234,7 @@ def _remux(run, o, path, fmt):
     with av.open(o.path) as src, av.open(path, "w", format=fmt, options=opts) as out:
         v = src.streams.video[0]
         au = src.streams.audio[0] if src.streams.audio else None
-        ov = out.add_stream_from_template(v)
+        ov = out.add_stream_from_template(v, opaque=True)       # as in relay.header(): AV1 is read by libdav1d
         oa = out.add_stream_from_template(au) if au is not None else None
         src.seek(first.pts, stream=v, backward=True, any_frame=False)
         video_done = False
@@ -266,7 +266,7 @@ def _remux(run, o, path, fmt):
             p.stream = stream
             out.mux(p)
     conn = first.conn
-    return {"codec": conn.codec, "encoder": o.encoder, "width": conn.width, "height": conn.height,
+    return {"codec": conn.sends, "encoder": o.encoder, "width": conn.width, "height": conn.height,
             "source_width": conn.width, "source_height": conn.height, "pictures": n, "decoded": 0, "sound": sound}
 
 
