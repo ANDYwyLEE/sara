@@ -295,8 +295,11 @@ class World:
     def __init__(self, folder, extra=False, windows=False):
         from sara import activity
         from sara.control import ControlServer
-        from PySide6.QtCore import QCoreApplication
-        self.app = QCoreApplication.instance() or QCoreApplication([])
+        # one with a GUI: the application is the process's only one, and a window's test that runs after this one
+        # in the same process ended it with a segmentation fault at its first OpenGL context
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtGui import QGuiApplication
+        self.app = QGuiApplication.instance() or QGuiApplication([])
         self.folder = str(folder)
         self.run_dir, self.cache = os.path.join(self.folder, "run"), os.path.join(self.folder, "cache")
         self.ini = os.path.join(self.folder, "cameras.ini")
