@@ -30,11 +30,11 @@ python3 -m venv venv && . venv/bin/activate         # 24.04: Python 3.12, 26.04:
 pip install -U pip && pip install -e .
 
 python -m sara.camera --help
-./sara init                                 # a cameras.ini to edit (see the user guide), or let ./sara find write it
+./sara find                                 # looks for your cameras and writes cameras.ini
 ./sara start                                # a window per enabled camera; ./sara -h lists the commands
 ```
 
-`./sara find` looks for your cameras and writes `cameras.ini` for you, in place of `./sara init`.
+To write `cameras.ini` by hand instead of `./sara find`: `./sara init` copies the example. Its `opts` line under `[defaults]` is for an NVIDIA card: take the line for your machine in its place (the file has one for each; on a [Raspberry Pi](raspberry-pi.md#which-options) `opts = --opengl`), then put your cameras in ([user guide](user-guide.md#the-launcher-sara)).
 
 **Other distributions**: the same steps, with these packages in place of the two `apt` lines.
 
@@ -140,11 +140,11 @@ venv\Scripts\activate
 python -m pip install -U pip
 pip install -e .
 python -m sara.camera --help
-sara init
+sara find
 sara start
 ```
 
-`sara find` looks for your cameras and writes `cameras.ini` for you, in place of `sara init`. `sara.bat` uses the venv by itself, so `sara start` works later from a plain command prompt without activating it.
+`sara find` looks for your cameras and writes `cameras.ini`; by hand it is `sara init`, then the `opts` line for your graphics card under `[defaults]`. `sara.bat` uses the venv by itself, so `sara start` works later from a plain command prompt without activating it.
 
 - **Use Python 3.13, not the newest.** PyAudio has Windows wheels for Python 3.8 to 3.13; with a newer Python `pip` tries to compile it and stops at `Microsoft Visual C++ 14.0 or greater is required`. Get 3.13 from python.org, with `py install 3.13` or `winget install Python.Python.3.13`; a plain `py -m venv venv` would take the newest Python on the machine.
 - **`python -m pip`, not `pip`, for pip itself**: on Windows a running `pip.exe` cannot replace itself, and the script would end there.

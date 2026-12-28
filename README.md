@@ -40,15 +40,15 @@ Another Linux, [Windows](docs/install.md#windows) and [macOS](docs/install.md#ma
 ./sara stop
 ```
 
-On Windows, and wherever `sara` is on the `PATH`, the command is `sara` without the `./`; the documentation writes it that way. The camera list, `cameras.ini`, lives in your settings folder, apart from the code (`sara paths` says where); to write it by hand, `sara init` makes one from the example. To open one address without a list: `python -m sara.camera --opengl -i "rtsp://user:pass@192.168.1.10:554/PATH"`.
+On Windows, and wherever `sara` is on the `PATH`, the command is `sara` without the `./`; the documentation writes it that way. The camera list, `cameras.ini`, lives in your settings folder, apart from the code (`sara paths` says where); to write it by hand, `sara init` makes one from the example. To open one address without a list: `venv/bin/python -m sara.camera --opengl -i "rtsp://user:pass@192.168.1.10:554/PATH"`.
 
 **In the window**, press **H** for the key map, **R** to record, **A** for sound, **S** for a snapshot, **F** for full screen, and turn the wheel to zoom into a part of the picture.
 
-**No camera at hand?** A moving test picture does: the `ffmpeg` program in one terminal, Sara in another.
+**No camera at hand?** A moving test picture does. For this alone you need the `ffmpeg` program (`sudo apt install ffmpeg`): it runs in one terminal, Sara in another, both in the folder `sara` (Windows: `venv\Scripts\python`).
 
 ```bash
 ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=25 -c:v libx264 -g 25 -bf 0 -pix_fmt yuv420p -f mpegts udp://127.0.0.1:5004
-python -m sara.camera -i udp://127.0.0.1:5004
+venv/bin/python -m sara.camera -i udp://127.0.0.1:5004
 ```
 
 Something does not work: `sara doctor` checks the machine and says what is missing, and [Troubleshooting](docs/troubleshooting.md) explains the log's messages.

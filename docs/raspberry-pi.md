@@ -11,7 +11,7 @@ Sara runs on a Raspberry Pi 3 B+, 4 and 5 with a 64-bit system, and on other arm
 
 ## Install
 
-The Ubuntu and Debian lines of the [installation guide](install.md#linux), as they are. It takes a few minutes, most of them `pip` compiling PyAudio and PyOpenGL-accelerate: under two on a Pi 5, nine on a Pi 3 B+.
+The Ubuntu and Debian lines of the [installation guide](install.md#linux), as they are. The options below go into the `opts` line, under `[defaults]` of `cameras.ini` for every camera or in a camera's own section (`sara paths` says where the file is). It takes a few minutes, most of them `pip` compiling PyAudio and PyOpenGL-accelerate: under two on a Pi 5, nine on a Pi 3 B+.
 
 **A system before glibc 2.39** (Raspberry Pi OS 12, Debian 12) needs a newer Python from uv, as the installation guide says for Debian 12; `pip install -e .` then takes PySide6 6.8.0.2 by itself, the newest that runs there (for Python up to 3.13).
 
