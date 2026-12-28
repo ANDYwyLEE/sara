@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-28 — The documentation, put in order
+
+- The README begins with the first ten minutes: install, `sara find`, `sara start`. What Sara does is in one table, the commands in another.
+- The user guide has eight parts in the order of use (your cameras, the launcher, the window, arranging windows, the camera itself, looking back, programs and AI agents, reference) and a table of contents with every section. `sara show`, `sara standby` and Wayland have sections of their own. The headings kept their names, so links to them still lead there.
+- The installation guide has a table for graphics cards and one for macOS versions. Raspberry Pi boards have a page of their own, [docs/raspberry-pi.md](docs/raspberry-pi.md), with a table of which options fit which board; what a developer needs is in [docs/development.md](docs/development.md).
+- Put right: `--opengl` needs OpenGL 2.1, not 3.3; a comment behind an option's value in one recipe would have become part of the value; `sara serve` answers eight of the commands, not all but two.
+- The cameras in `cameras.example.ini` are switched off, so that `sara start` after `sara init` does not open windows on addresses that are nobody's.
+
 ## 2026-12-27 — An AV1 camera's stream and clips
 
 - `sara stream` of an AV1 camera, and `sara clip` (as a copy) of an AV1 recording, work. Both ended in `UnknownCodecError: libdav1d`, the name of the library that decodes AV1 on the CPU. The codec is called `av1` in their answers and in `sara status --json`.

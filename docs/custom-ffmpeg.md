@@ -1,10 +1,10 @@
-# Building FFmpeg yourself (only for SRT, VAAPI, CUDA filters or a Raspberry Pi's HEVC decoder)
+# Building FFmpeg yourself (only for SRT, VAAPI, VDPAU, CUDA filters or a Raspberry Pi's HEVC decoder)
 
 The `av` wheel from PyPI bundles an FFmpeg (9.0.2 in av 19.0.1 and 19.0.2) with NVENC/NVDEC, Quick Sync (libvpl), AMF, x264/x265/SVT-AV1, libopus and TLS. Build your own only if you need something it lacks:
 
 - the **SRT** protocol (`srt://` input or `-t srt://…` output)
 - **VAAPI** on Linux, for decoding and recording on an AMD GPU or on an Intel GPU older than the 11th generation (a newer Intel GPU has Quick Sync through the wheel: [install.md](install.md#linux))
-- **VDPAU** (or VAAPI) for an old NVIDIA card that NVIDIA's current driver no longer serves ([install.md](install.md#linux), *An old NVIDIA card*): install `libvdpau-dev` before `./configure`, which then finds it by itself
+- **VDPAU** (or VAAPI) for an old NVIDIA card that NVIDIA's current driver no longer serves ([install.md](install.md#older-systems-and-machines), *An old NVIDIA card*): install `libvdpau-dev` before `./configure`, which then finds it by itself
 - CUDA filters (`scale_npp`, `scale_cuda`) or a newer FFmpeg than the wheel ships
 - the **HEVC decoder of a Raspberry Pi 5** (`--accel drm`): FFmpeg itself has no part for it, Raspberry Pi's branch of FFmpeg has: [below](#raspberry-pi-5-the-boards-hevc-decoder)
 
@@ -17,7 +17,7 @@ The recipes install into `~/deps`. A PyAV built against it needs `~/deps/lib` at
 Nothing has to be edited. The options of the decoders and encoders are read from the PyAV build at run time (`ffparser.py`), so a build with `h264_vaapi` routes `-rc_mode`, `-low_power`, … to it, and a newer nvenc's options are known as soon as the build is. The demuxer, muxer, input-protocol and `ffmpeg`-program tables in `ffopts_tables.py` are generated from FFmpeg 9.0.2; regenerate them when your build's major version differs (the SRT protocol's options, say, are already there):
 
 ```bash
-python tools/gen_ffopts.py --ffmpeg ~/deps/bin/ffmpeg --source ~/deps/ffmpeg-9.0.2 > ffopts_tables.py
+python tools/gen_ffopts.py --ffmpeg ~/deps/bin/ffmpeg --source ~/deps/ffmpeg-9.0.2 > src/sara/ffopts_tables.py
 pytest tests/test_ffparser.py          # the table/build comparison skips when the versions differ
 ```
 
@@ -98,7 +98,7 @@ What to expect from the result:
 
 ## Raspberry Pi 5: the board's HEVC decoder
 
-A Raspberry Pi 5 decodes HEVC in hardware (H.264 it does not: [install.md](install.md#linux), arm64). Its decoder is driven through V4L2's request API, which FFmpeg does not have and Raspberry Pi's own branch of FFmpeg does: `test/9.0.2/main` of [jc-kynesim/rpi-ffmpeg](https://github.com/jc-kynesim/rpi-ffmpeg) is FFmpeg 9.0.2, the version `av` 19 is made for, with those patches (Raspberry Pi OS's `ffmpeg` package is built from the same repository, at 7.1). Built and run on a Pi 5 with Raspberry Pi OS 13 (kernel 6.18, driver `rpi-hevc-dec`), November 2026; the configure options are those of the system's package (`ffmpeg -buildconf`) and Sara's usual ones.
+A Raspberry Pi 5 decodes HEVC in hardware (H.264 it does not: [Raspberry Pi](raspberry-pi.md)). Its decoder is driven through V4L2's request API, which FFmpeg does not have and Raspberry Pi's own branch of FFmpeg does: `test/9.0.2/main` of [jc-kynesim/rpi-ffmpeg](https://github.com/jc-kynesim/rpi-ffmpeg) is FFmpeg 9.0.2, the version `av` 19 is made for, with those patches (Raspberry Pi OS's `ffmpeg` package is built from the same repository, at 7.1). Built and run on a Pi 5 with Raspberry Pi OS 13 (kernel 6.18, driver `rpi-hevc-dec`), November 2026; the configure options are those of the system's package (`ffmpeg -buildconf`) and Sara's usual ones.
 
 ```bash
 sudo apt install -y pkg-config libx264-dev libx265-dev libopus-dev libgnutls28-dev libsrt-gnutls-dev \
@@ -125,7 +125,8 @@ The last line has to print `['drm']` (the wheel prints `[]`). Then, in `cameras.
 LD_LIBRARY_PATH = /home/you/deps/lib
 
 [driveway]
-opts = --accel drm              ; the cameras that send HEVC
+; for the cameras that send HEVC
+opts = --accel drm
 ```
 
 - The log says `First frame (hevc + drm hwaccel, HW)`. A camera that sends H.264 and is started with `--accel drm` is decoded on the CPU, with one line that says so (`this FFmpeg build decodes hevc through a DRM device, and the camera sends h264`); a camera that is switched to HEVC later gets the decoder at its next connection.
@@ -134,7 +135,7 @@ opts = --accel drm              ; the cameras that send HEVC
 - A camera's H.265+ mode (the same stream with its key pictures 3 to 6 s apart in place of 2) is decoded the same: 420 pictures of one live connection, decoded by the board's decoder and by the software decoder side by side, were equal value for value.
 - This build has H.264 and HEVC encoders (`libx264`, `libx265`), Opus, TLS and SRT, and no AV1 decoder; add what you need to the configure line.
 - The lines ran again as they are in December 2026, on a fresh Raspberry Pi OS 13 on an NVMe disk: FFmpeg in nine minutes, `av` in two and a quarter, and Sara's tests pass with the build.
-- A Raspberry Pi 4 has the same kind of HEVC decoder, and the lines above ran on one as they are (4 GB, November 2026): FFmpeg in 30 minutes, `av` in six. A 1080p HEVC camera at 25 fps took 34 % of a core there in a window with `--opengl`, in place of 47 %. For its H.264 cameras this build changes nothing: its `h264_v4l2m2m` hands out the same pictures in the device's memory as the wheel's ([install.md](install.md#linux), arm64).
+- A Raspberry Pi 4 has the same kind of HEVC decoder, and the lines above ran on one as they are (4 GB, November 2026): FFmpeg in 30 minutes, `av` in six. A 1080p HEVC camera at 25 fps took 34 % of a core there in a window with `--opengl`, in place of 47 %. For its H.264 cameras this build changes nothing: its `h264_v4l2m2m` hands out the same pictures in the device's memory as the wheel's ([Raspberry Pi 4](raspberry-pi.md#raspberry-pi-4)).
 
 ## Windows (MSYS2 UCRT64)
 

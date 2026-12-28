@@ -1,5 +1,7 @@
 # Live streaming
 
+This page is about sending a camera to a streaming service or a player (`-t URL`). A program that wants a camera's video as it comes reads [`sara stream`](user-guide.md#live-video-for-a-program-sara-stream).
+
 - [How it works](#how-it-works)
 - [YouTube (RTMP)](#youtube-rtmp)
 - [YouTube HLS ingest (HEVC)](#youtube-hls-ingest-hevc)

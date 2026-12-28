@@ -167,7 +167,7 @@ Sara logs them once at start, with the hint from the tables above, and ignores t
 With a [custom build](custom-ffmpeg.md) the codec options are read from that build at run time, so new encoder options (a newer nvenc, `h264_vaapi`'s `rc_mode`, `low_power`, …) route without any change. The demuxer, muxer, protocol and program tables are generated; regenerate them from the new build when its major version differs from the one in `ffopts_tables.py`:
 
 ```bash
-python tools/gen_ffopts.py --ffmpeg ~/deps/bin/ffmpeg --source ~/deps/ffmpeg > ffopts_tables.py
+python tools/gen_ffopts.py --ffmpeg ~/deps/bin/ffmpeg --source ~/deps/ffmpeg > src/sara/ffopts_tables.py
 pytest tests/test_ffparser.py
 ```
 

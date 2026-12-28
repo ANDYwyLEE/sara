@@ -995,7 +995,7 @@ def checks(gl, ffmpeg, gpu, cfg, free, config_path, python=None):
     if LINUX and (os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY")):
         out.append(("ℹ", "Wayland session: windows run through XWayland, whatever QT_QPA_PLATFORM the desktop exports "
                          "(QT_QPA_PLATFORM = wayland in [env] for native windows); placement differs per compositor "
-                         "(docs/user-guide.md, Layouts)"))
+                         "(docs/user-guide.md, Wayland)"))
         from . import cams
         if not cams.desktop_installed():
             out.append(("ℹ", "the task bar of a Wayland desktop takes a window's icon from a desktop entry, and "

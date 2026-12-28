@@ -29,7 +29,7 @@ not find out or do through `sara api` or `sara mcp` is worth an issue too.
 
 1. Fork, and make a branch for one change.
 2. `pip install -e . && pip install -r requirements-dev.txt`, then `pytest`. The tests need no camera and no GPU
-   ([Development notes](README.md#development-notes) say how a test clip stands in for a camera).
+   ([How Sara is built](docs/development.md) says how a test clip stands in for a camera).
 3. `git config core.hooksPath .githooks` turns on the guard that refuses a commit with credentials in it.
 4. Open a pull request. Its template asks what you changed, why, and on which camera, system and GPU you tried it.
    A change of behaviour comes with its page in `docs/` and a line in `CHANGELOG.md`.
