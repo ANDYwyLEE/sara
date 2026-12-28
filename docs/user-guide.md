@@ -8,7 +8,7 @@
 
 **Arranging windows**: [layouts](#layouts) · [placing windows by command](#placing-windows-from-the-command-line-sara-screens-and-sara-place) · [Wayland](#wayland)
 
-**The camera itself**: [moving it](#moving-the-camera-sara-ptz-and-key-c) · [speaking through it](#speaking-through-a-camera-sara-speak)
+**The camera itself**: [moving it](#moving-the-camera-sara-ptz-and-key-c) · [speaking through it](#speaking-through-a-camera-sara-speak) · [its microphone](#a-cameras-microphone-sara-listen)
 
 **Looking back**: [stills](#stills-sara-look) · [clips](#clips-sara-clip) · [what happened](#what-happened-sara-events-and-sara-samples) · [what the camera itself detects](#what-the-camera-itself-detects---camera-events) · [how long footage stays](#how-long-footage-stays-sara-keep)
 
@@ -156,6 +156,7 @@ Windows
 The camera itself
   sara ptz ID [ORDER]                  turn, zoom, focus, presets over ONVIF; without an order what it can do
   sara speak ID [FILE]                 a sound file through its loudspeaker; without a file whether there is a way to it
+  sara listen ID                       its microphone as plain samples on standard output, for a program
 Looking back
   sara cameras [ID ...]                what cameras there are, what their memory, recordings and event files hold
   sara events [ID ...] [options]       what happened: motion, sound, a lost connection, notes, with their times
@@ -390,6 +391,19 @@ The command returns when the sound has been played (`--json` gives the answer to
 - **How loud** it is, is a setting of the camera (its web page: audio, output volume).
 - **The login** is the one in `url`, or that of the camera's [`onvif` line](#moving-the-camera-sara-ptz-and-key-c) where the user in `url` may not speak.
 - The commands for programs over the network (`sara serve`) and the MCP tools do not speak.
+
+### A camera's microphone: sara listen
+
+```
+sara listen yard | aplay -r 16000 -f S16_LE         hear it (Linux)
+sara listen yard | my-program                       plain samples on its standard input: 16-bit, mono, 16000 a second
+```
+
+The sound alone, for a program: speech recognition, a detector of alarms or breaking glass. It is a connection of its own to the camera, without the picture; the camera need not run in Sara, and Sara keeps none of it. It goes on until the camera ends it or the program does; with `--json` the first line, and the reason of the end, stand on standard error.
+
+- **The microphone** is switched on in the camera's own settings: many come with it off, and the command says so when there is no sound.
+- **The law comes first.** In many countries recording or listening to people is forbidden where a picture is allowed: in France, for one, a security camera in a place open to the public may not record sound. Know what holds where the camera hangs. For a recording without sound, give the camera [`-an`](ffmpeg-options.md#audio-encoder).
+- The commands for programs over the network (`sara serve`) and the MCP tools do not listen.
 
 ## Looking back
 

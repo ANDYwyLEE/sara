@@ -74,7 +74,7 @@ Something does not work: `sara doctor` checks the machine and says what is missi
 | Recording | MP4 files by the clock, encoded by the graphics card or the CPU, or the camera's own video as it comes (`-e copy`); how long it stays, per camera (`sara keep`) |
 | Live streaming | RTMP (YouTube, Twitch), HLS with H.264 or HEVC, SRT\*, MPEG-TS; reconnects by itself, adds a silent sound track where the camera has none |
 | Looking back | stills (`sara look`) and clips (`sara clip`) of any moment that memory or the recordings hold; what happened and when (`sara events`): motion, sound, a lost connection, and what the camera itself detects (`--camera-events`) |
-| The camera itself | turn, zoom, focus and presets over ONVIF (`sara ptz`, key **C**); a sound file through its loudspeaker (`sara speak`) |
+| The camera itself | turn, zoom, focus and presets over ONVIF (`sara ptz`, key **C**); a sound file through its loudspeaker (`sara speak`), its microphone for a program (`sara listen`) |
 | AI agents and programs | the commands with `--json`, over HTTP (`sara serve`) and as MCP tools (`sara mcp`); the camera's live video for a detector (`sara stream`), whose findings go back into the record (`sara note`) |
 | Fine tuning | FFmpeg's own options through `--ffmpeg "…"`, each handed to the demuxer, decoder, encoder or muxer that knows it |
 

@@ -97,6 +97,7 @@ sara - start and stop the Sara cameras listed in cameras.ini (template: cameras.
                                            presets (sara ptz -h); without an order: what it can do
   sara speak ID [FILE]                     a sound file through the camera's loudspeaker, over ONVIF; without a file:
                                            whether the camera has a way for it
+  sara listen ID                           the camera's microphone as plain samples on standard output, for a program
   sara list                                cameras, enabled state and options (passwords masked)
   sara find [NETWORK | ADDRESS ...]        look for cameras on the network (ONVIF, RTSP), ask for the user name and
                                            password of the ones you pick, and add them to cameras.ini
@@ -4192,6 +4193,42 @@ def cmd_speak(tokens, config):
     return 0
 
 
+def cmd_listen(tokens, config):
+    """`sara listen ID`: listen.py; the samples on standard output, words on standard error."""
+    from . import listen
+    if not tokens or "-h" in tokens or "--help" in tokens:
+        print(listen.HELP)
+        return 0
+    as_json, rest = "--json" in tokens, [t for t in tokens if t != "--json"]
+    cam, out = None, sys.stdout.buffer
+
+    def say(row, words):
+        print(json.dumps({**row, "camera": cam and cam.id}, ensure_ascii=False) if as_json else words, file=sys.stderr, flush=True)
+    try:
+        if len(rest) != 1 or rest[0].startswith("-"):
+            raise listen.ListenError("one camera (sara listen -h)", "bad_request")
+        cam = next((c for c in load(config, quiet=as_json)[2] if c.id == rest[0]), None)
+        if cam is None:
+            raise listen.ListenError(f"no camera {printable(rest[0], 40)!r} in cameras.ini (see: sara list)", "unknown_camera")
+        if out.isatty():
+            raise listen.ListenError("it writes samples: give them to a program or a file, not a terminal (sara listen -h)",
+                                     "bad_request")
+        for piece in listen.samples(cam.url, lambda: as_json and say({"ok": True, "format": "s16le", "channels": 1,
+                                                                       "rate": listen.RATE}, "")):
+            try:
+                out.write(piece)
+                out.flush()
+            except (OSError, ValueError):                   # its reader has gone: that is how it ends
+                os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())      # (nothing is left to say at the exit)
+                return 0
+        raise listen.ListenError("the camera ended the sound", "ended")
+    except KeyboardInterrupt:
+        return 0
+    except listen.ListenError as e:
+        say({"ok": False, "error": e.error, "message": str(e)}, f"{cam.id if cam else 'sara listen'}: {e}")
+        return 1
+
+
 def split_ids(tokens):
     """Leading words that do not start with '-' are camera ids; the rest (or everything after a
     literal --) is passed to camera.py untouched."""
@@ -4257,8 +4294,8 @@ def main(argv=None):
         return cmd_init(tokens, config)
     if cmd in API_COMMANDS:
         return api_command(cmd, tokens, config)
-    if cmd in ("ptz", "speak"):                      # with the camera itself: it need not run
-        return (cmd_ptz if cmd == "ptz" else cmd_speak)(tokens, config)
+    if cmd in ("ptz", "speak", "listen"):            # with the camera itself: it need not run
+        return {"ptz": cmd_ptz, "speak": cmd_speak, "listen": cmd_listen}[cmd](tokens, config)
     if cmd == "find":                                # works without cameras.ini: it can write the first one
         from . import camfind
         cams = load(config, quiet=True)[2] if os.path.exists(config) else []
