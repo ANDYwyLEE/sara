@@ -401,7 +401,7 @@ sara listen yard | my-program                       plain samples on its standar
 
 The sound alone, for a program: speech recognition, a detector of alarms or breaking glass. It is a connection of its own to the camera, without the picture; the camera need not run in Sara, and Sara keeps none of it. It goes on until the camera ends it or the program does; with `--json` the first line, and the reason of the end, stand on standard error.
 
-- **The microphone** is switched on in the camera's own settings: many come with it off, and the command says so when there is no sound.
+- **The microphone** is switched on in the camera's own settings: many come with it off. The command says so when the camera sends no sound; some send plain silence instead (every sample zero).
 - **The law comes first.** In many countries recording or listening to people is forbidden where a picture is allowed: in France, for one, a security camera in a place open to the public may not record sound. Know what holds where the camera hangs. For a recording without sound, give the camera [`-an`](ffmpeg-options.md#audio-encoder).
 - The commands for programs over the network (`sara serve`) and the MCP tools do not listen.
 
