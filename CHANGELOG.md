@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-28 — `sara serve` with many callers at once
+
+- Requests that arrive together wait their turn: up to 128 connections, where Python's default is five. On a Mac whose processor was busy, the ones beyond them ended in `Connection reset by peer`. Nothing that was answered was lost.
+
 ## 2026-12-28 — The documentation, put in order
 
 - The README begins with the first ten minutes: install, `sara find`, `sara start`. What Sara does is in one table, the commands in another.

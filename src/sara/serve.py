@@ -130,6 +130,7 @@ class Gone(Exception):
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 128                # connections that wait to be taken (Python's 5: a busy Mac reset the sixth)
 
     def __init__(self, address, config, token, tls=None, log=None, notes=False):
         if ":" in address[0]:

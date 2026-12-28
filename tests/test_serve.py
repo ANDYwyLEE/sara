@@ -695,3 +695,19 @@ def test_a_server_stopped_while_a_stream_runs_ends_it_with_its_trailer(world, ca
     assert last["ended"] == "closed" and last["message"] == "sara serve was stopped"
     assert api.check_reply("stream", last, http=True) == [] and got["body"][:4] == b"\x1a\x45\xdf\xa3"
     assert "Traceback" not in capfd.readouterr().err
+
+
+def test_many_callers_at_once_wait_their_turn(world):
+    """A server that is busy for a moment lets its callers wait; with Python's five places a Mac reset the others
+    (a 2012 iMac whose processor was full), and Linux let them time out."""
+    with world.patched():
+        server = serve.Server(("127.0.0.1", 0), world.ini, "t" * 32)       # it listens and takes nobody yet
+    callers = []
+    try:
+        for _ in range(40):
+            callers.append(socket.create_connection(server.server_address, timeout=2))
+    finally:
+        for c in callers:
+            c.close()
+        server.server_close()
+    assert len(callers) == 40
