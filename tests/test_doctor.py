@@ -2,6 +2,7 @@
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -61,6 +62,24 @@ def test_gl_probe_runs_in_a_child():
     p = subprocess.run([sys.executable, "-m", "sara.doctor", "--gl"], capture_output=True, text=True, timeout=120, env=env)
     assert p.returncode == 0, p.stderr
     assert p.stdout.strip()
+
+
+def test_a_probe_that_hangs_or_fails_does_not_take_the_report_with_it(monkeypatch, tmp_path):
+    """PipeWire's ALSA plugin stood still in PyAudio() where no sound server answered, and `sara doctor` with it."""
+    program = tmp_path / "sara" / "doctor.py"
+    program.parent.mkdir()
+    (program.parent / "__init__.py").write_text("")
+    monkeypatch.setattr(doctor, "SRC", str(tmp_path))
+    monkeypatch.setattr(doctor, "AUDIO_TIMEOUT", 1)
+    program.write_text("import time; time.sleep(60)")
+    t = time.monotonic()
+    assert doctor.audio_line() == "n/a (the sound probe did not answer within 1 s)"
+    assert time.monotonic() - t < 20
+    monkeypatch.setattr(doctor, "AUDIO_TIMEOUT", 30)
+    program.write_text("raise SystemExit('no sound card')")
+    assert doctor.audio_line() == "n/a (the probe failed: no sound card)"
+    program.write_text("import sys; print('chatter'); print(sys.argv[1], 'Haut-parleurs (Réaltek) 스피커')", encoding="utf-8")
+    assert doctor.audio_line() == "--audio Haut-parleurs (Réaltek) 스피커"
 
 
 def test_launcher_verb(monkeypatch, capsys, tmp_path):

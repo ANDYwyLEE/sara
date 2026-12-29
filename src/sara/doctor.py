@@ -34,6 +34,7 @@ NVIDIA_MIN_DRIVER = 570          # the PyPI wheel's NVENC needs this (string in 
 NVIDIA_LEGACY = 350              # below: the 340 series, whose libnvcuvid lacks what FFmpeg loads (seen with 340.108)
 LOW_DISK_GB = 20
 GL_TIMEOUT = 30
+AUDIO_TIMEOUT = 15
 # what to look for in FFmpeg's configure line
 FFMPEG_FEATURES = ("nvenc", "nvdec", "libvpl", "amf", "vaapi", "videotoolbox", "libx264", "libx265",
                    "libsvtav1", "libaom", "libdav1d", "libopus", "libsrt", "gnutls", "openssl", "libfreetype")
@@ -290,14 +291,15 @@ def windows_service_session():
         return False
 
 
-def gl_line(python=None):
-    """gl_probe() in a child process: a crashing driver or a hung display connection must not
-    take the report with it."""
+def _probe(option, name, timeout, python=None):
+    """The last line that `doctor OPTION` prints, in a program of its own: what crashes or hangs in there does not take
+    the report with it."""
     try:
-        p = subprocess.run([python or sys.executable, "-m", "sara.doctor", "--gl"], capture_output=True,
-                           text=True, timeout=GL_TIMEOUT, env=dict(os.environ, PYTHONPATH=SRC))
+        p = subprocess.run([python or sys.executable, "-m", "sara.doctor", option], capture_output=True,
+                           encoding="utf-8", errors="replace", timeout=timeout,      # (a device may be named "Réaltek")
+                           env=dict(os.environ, PYTHONPATH=SRC, PYTHONIOENCODING="utf-8"))
     except subprocess.TimeoutExpired:
-        return f"n/a (the OpenGL probe did not answer within {GL_TIMEOUT} s)"
+        return f"n/a (the {name} probe did not answer within {timeout} s)"
     except OSError as e:
         return f"n/a ({e})"
     out = (p.stdout or "").strip().splitlines()
@@ -305,6 +307,16 @@ def gl_line(python=None):
         err = (p.stderr or "").strip().splitlines()
         return f"n/a (the probe failed: {err[-1] if err else f'exit {p.returncode}'})"
     return out[-1]
+
+
+def gl_line(python=None):
+    """gl_probe(): a driver may crash, a display connection may hang."""
+    return _probe("--gl", "OpenGL", GL_TIMEOUT, python)
+
+
+def audio_line():
+    """audio_probe(): PipeWire's ALSA plugin (1.6.2) now and then never returns where no sound server answers."""
+    return _probe("--audio", "sound", AUDIO_TIMEOUT)
 
 
 def ffmpeg_lines():
@@ -698,7 +710,7 @@ def gpu_lines():
     return lines
 
 
-def audio_line():
+def audio_probe():
     try:
         import pyaudio
     except ImportError:
@@ -1137,8 +1149,8 @@ def report(config=None, gl=True, python=None):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv[:1] == ["--gl"]:
-        print(gl_probe())
+    if argv[:1] in (["--gl"], ["--audio"]):
+        print(gl_probe() if argv[0] == "--gl" else audio_probe())
         return 0
     config = None
     while argv and argv[0] in ("-c", "--config"):

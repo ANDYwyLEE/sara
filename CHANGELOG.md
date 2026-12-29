@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-30 — `sara doctor` without a sound server
+
+- `sara doctor` looks at the sound in a program of its own with 15 seconds' time, as at OpenGL. On a machine with PipeWire's ALSA plugin and no sound server that answers (over ssh, nobody at the desktop) it could stand still for ever, about once in 200 times.
+
 ## 2026-12-29 — `sara events --follow` and a camera that comes later
 
 - Without ids, `--follow` and `--wait` take in a camera that began to write event files after them, also one added to `cameras.ini` meanwhile, within 20 seconds. They kept to the cameras of their start, and a program that follows them all (Diane) never heard of a new one.
