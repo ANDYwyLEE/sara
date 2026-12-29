@@ -21,7 +21,7 @@ from PySide6.QtCore import QThread, Signal
 from . import logsync  # installs logging.verbose / logging.trace
 from .mytools import Skipper, FrameRator, Clock
 from .util import (LINUX, MAC, WSL, mask_url, display_url, vaapi_node, short_err as _short_err, hw_err as _hw_err,
-                  accel_obstacle, v4l2_decoders, hw_devices, listed, KNOWN_HWACCELS, cpu_idle, NVIDIA_ACCELS, ADAPTER_ACCELS,
+                  accel_obstacle, v4l2_decoders, hw_devices, UNKNOWN_DEVICE, listed, KNOWN_HWACCELS, cpu_idle, NVIDIA_ACCELS, ADAPTER_ACCELS,
                   nvidia_driver_missing, answers_for, process_gone)
 from .codec_names import get_friendly_codec_name
 from . import camsource
@@ -224,14 +224,24 @@ def accel_in_build(accel: str) -> bool:
     suffix = SEPARATE_DECODER_SUFFIX.get(a)
     return bool(suffix) and any(n.endswith("_" + suffix) for n in CODECS_AVAILABLE)
 
+def _config_device(config) -> str:
+    """The device type of a decoder's hardware configuration, by FFmpeg's name for it.  PyAV has none for the
+    device of a patched FFmpeg (util.hw_devices), and FFmpeg's stands only in the configuration's repr().  That
+    one is asked for such a device alone: a configuration without a device (Windows' H.264, HEVC and AV1
+    decoders have one) ends the process in it, for PyAV reads the name through a null pointer."""
+    name = config.device_type.name
+    if not name.startswith(UNKNOWN_DEVICE):
+        return name
+    return repr(config).partition("device_type=")[2].partition(" ")[0]
+
+
 def hwaccel_listed(codec, accel: str) -> bool:
     """Does this build's decoder `codec` (an av.Codec, or its name) decode through a device of the type
     `accel`: FFmpeg's hardware configurations of the decoder name it."""
     try:
         if isinstance(codec, str):
             codec = av.Codec(codec, "r")
-        # by FFmpeg's name for it: PyAV has none for the device of a patched FFmpeg (util.hw_devices)
-        return any(c.device_type.name == accel or f"device_type={accel} " in repr(c) for c in codec.hardware_configs)
+        return any(_config_device(c) == accel for c in codec.hardware_configs)
     except Exception:
         return False
 

@@ -419,9 +419,12 @@ def opengl_needs(have):
             f"{have}")
 
 
+UNKNOWN_DEVICE = "type"         # and its number: the name of a device type that PyAV does not know
+
+
 def _unknown_device(cls, value):
     member = int.__new__(cls, value)
-    member._name_, member._value_ = f"type{value}", value
+    member._name_, member._value_ = f"{UNKNOWN_DEVICE}{value}", value
     return member
 
 

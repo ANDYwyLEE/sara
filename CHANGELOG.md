@@ -4,6 +4,7 @@
 
 - **`--accel v4l2request`** decodes on a Rockchip RK3588's own decoders (H.264, HEVC, VP9, AV1), with a mainline kernel and an FFmpeg built for it: [the recipe](docs/custom-ffmpeg.md#rockchip-boards-the-rk3588s-decoders). Tried on an Orange Pi 5 Plus with cameras up to 3840x2160; [what it brings there](docs/raspberry-pi.md#orange-pi-5-plus).
 - No camera started with such an FFmpeg: PyAV has no name for the device and ended with `ValueError: 15 is not a valid HWDeviceType`.
+- Windows: for an hour on this day (df6bf0e) a camera with `--accel` ended with `access violation` at its start; `git pull` cures it.
 - `sara doctor` names the board (`[Xunlong Orange Pi 5 Plus]`, where it said `[Raspberry Pi]` for every small board) and says which `--accel` its decoders take. `--accel v4l2m2m` on such a board is answered with the same.
 - A Rockchip board of another name (a Radxa ROCK 5B) is known by its chip.
 

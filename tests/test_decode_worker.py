@@ -1600,6 +1600,14 @@ def test_a_drm_device_is_for_the_decoders_that_list_it(qapp, monkeypatch):
             return "<av.HWConfig device_type=v4l2request format=drm_prime is_supported=True at 0x1>"
     rk = SimpleNamespace(name="h264", hardware_configs=[Config()])
     assert videoworker.hwaccel_listed(rk, "v4l2request") and not videoworker.hwaccel_listed(rk, "drm")
+
+    class NoDevice:                     # Windows' H.264, HEVC and AV1 decoders: PyAV's repr() of it ends the process
+        device_type = SimpleNamespace(name="none")
+
+        def __repr__(self):
+            raise SystemExit("access violation")
+    win = SimpleNamespace(name="h264", hardware_configs=[NoDevice(), *_lists("d3d11va").hardware_configs])
+    assert videoworker.hwaccel_listed(win, "d3d11va") and not videoworker.hwaccel_listed(win, "vaapi")
     w.accel = "v4l2request"
     monkeypatch.setattr(videoworker, "listed_codecs", lambda a: [])                 # a build with the device alone
     assert w._accel_never().endswith("builds the one for a Rockchip board's decoders)")
