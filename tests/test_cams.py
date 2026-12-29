@@ -677,6 +677,58 @@ def test_wait_prints_the_first_new_record_and_follow_every_one(tmp_path, monkeyp
     assert rc == 1                                          # nothing new in 2 s
 
 
+def test_a_follow_of_every_camera_takes_in_one_that_comes_later(tmp_path):
+    """Diane followed the cameras she had found at her start; a camera added to cameras.ini after it was watched by
+    nobody, and nothing said so (2026-12-29).  Its records since the last look are new, older ones are not."""
+    from sara import activity
+    gate, pond = str(tmp_path / "gate"), str(tmp_path / "pond")
+    os.makedirs(gate), os.makedirs(pond)
+    t, asked, shown = [time.time()], [], []
+    t0 = t[0]
+
+    def joined():
+        asked.append(t[0])
+        return {"pond": pond} if len(asked) == 1 else {}
+
+    def nap(s):
+        t[0] += s
+        if not shown and not os.listdir(pond) and t[0] - t0 > 5:            # an old event, and one of now
+            with open(os.path.join(pond, f"{activity.day_of(t0)}.{activity.EVENTS}"), "w") as f:
+                f.write(json.dumps({"kind": "motion", "state": "end", "t": t0 - 90, "to": {"t": t0 - 80}}) + "\n")
+                f.write(json.dumps({"kind": "motion", "state": "begin", "t": t0 + 5}) + "\n")
+    rc = cams.tail_events({"gate": gate}, ["motion"], 60.0, lambda cid, r: shown.append((cid, r["t"])),
+                          clock=lambda: t[0], sleep=nap, joined=joined)
+    assert rc == 0 and shown == [("pond", t0 + 5)] and len(asked) == 1
+    assert cams.EVENTS_JOIN_S <= asked[0] - t0 < cams.EVENTS_JOIN_S + 1
+
+
+def test_sara_events_follow_reads_cameras_ini_again(tmp_path, monkeypatch, capsys):
+    from sara import activity
+    ini = tmp_path / "cameras.ini"
+    one = f"[{{}}]\nurl = rtsp://192.0.2.1/x\nopts = --events --events-dir {tmp_path}\n"
+    ini.write_text(one.format("gate"))
+    os.makedirs(tmp_path / "gate")
+    day = f"{activity.day_of(time.time())}.{activity.EVENTS}"
+    (tmp_path / "gate" / day).write_text("")
+    monkeypatch.setattr(cams, "_running", lambda: {})
+    monkeypatch.setattr(cams, "EVENTS_JOIN_S", 0.0)
+    naps = []
+
+    def nap(s):
+        naps.append(s)
+        if len(naps) == 1:
+            ini.write_text("[gate\n")                                       # being edited: no end of the follow
+        elif len(naps) == 2:
+            ini.write_text(one.format("gate") + one.format("pond"))
+            os.makedirs(tmp_path / "pond")
+            (tmp_path / "pond" / day).write_text(json.dumps(
+                {"kind": "motion", "state": "begin", "t": time.time(), "time": "2026-12-29 23:01:40.0"}) + "\n")
+        assert len(naps) < 9
+    monkeypatch.setattr(cams.time, "sleep", nap)
+    assert cams.api_command("events", ["--wait", "30", "--json"], str(ini)) == 0
+    assert json.loads(capsys.readouterr().out)["camera"] == "pond"
+
+
 def test_samples_one_line_a_second(tmp_path, monkeypatch, capsys):
     from test_activity import T0
     listed, folder = events_setup(tmp_path, monkeypatch)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-29 — `sara events --follow` and a camera that comes later
+
+- Without ids, `--follow` and `--wait` take in a camera that began to write event files after them, also one added to `cameras.ini` meanwhile, within 20 seconds. They kept to the cameras of their start, and a program that follows them all (Diane) never heard of a new one.
+
 ## 2026-12-29 — Rockchip boards: `--accel v4l2request`
 
 - **`--accel v4l2request`** decodes on a Rockchip RK3588's own decoders (H.264, HEVC, VP9, AV1), with a mainline kernel and an FFmpeg built for it: [the recipe](docs/custom-ffmpeg.md#rockchip-boards-the-rk3588s-decoders). Tried on an Orange Pi 5 Plus with cameras up to 3840x2160; [what it brings there](docs/raspberry-pi.md#orange-pi-5-plus).

@@ -70,6 +70,7 @@ CLIP_PER_S = 2.0            # (2160p HEVC --as video took 0.08 of real time on a
 CLIPS_KEPT_S = 86400.0      # clips in the launcher's own folder are removed when they are older than this
 CLIPS_MAX_MB = 2048         # ... and the oldest of them while together they are larger than this
 CLIP_FREE_MB = 1024         # no clip into that folder while its disk has less than this free
+EVENTS_JOIN_S = 20.0        # ... and for a camera that has begun to write them, this often
 EVENTS_POLL_S = 0.5         # --follow and --wait look at the event files this often
 EVENTS_BACK_S = 3600.0      # sara events without --from: this far back
 CAMERA_KEYS = ("name", "url", "opts", "enabled", "description", "onvif")
@@ -2464,7 +2465,7 @@ def _has_files(folder):
     return bool(folder and (activity.day_files(folder, activity.EVENTS) or activity.day_files(folder, activity.SAMPLES)))
 
 
-def cmd_events(values, defaults, env, cams, as_json):
+def cmd_events(values, defaults, env, cams, as_json, config=None):
     from . import api
     from . import activity
     named = values["camera"]
@@ -2562,8 +2563,20 @@ def cmd_events(values, defaults, env, cams, as_json):
     def show(cid, rec):
         _put("events", {"ok": True, "camera": cid, "events": [rec]}, as_json, lambda r: event_line(cid, w, rec))
 
+    def joined():
+        """Every camera that writes event files now, also one put into cameras.ini since this began."""
+        try:
+            defaults, _, cams = load(config, quiet=True)
+        except SystemExit:                              # (being edited: the next look reads it)
+            return {}
+        running = _running()
+        states = _statuses({c.id: running[c.id] for c in cams if c.id in running and c.id not in folders})
+        found = {c.id: events_folder(c, defaults, states.get(c.id)) for c in cams if c.id not in folders}
+        return {cid: f for cid, f in found.items() if _has_files(f)}
+
     try:
-        rc = tail_events(folders, kinds, values["wait"], show, sleep=getattr(DOOR, "sleep", None) or time.sleep)
+        rc = tail_events(folders, kinds, values["wait"], show, sleep=getattr(DOOR, "sleep", None) or time.sleep,
+                         joined=None if named or config is None else joined)
     except KeyboardInterrupt:
         return 0
     if rc:
@@ -2633,12 +2646,14 @@ def count_line(r, w):
     return f"{r['camera']:<{w}}  {counts}" + (f"  (last {r['last']['time'][11:19]})" if r.get("last") else "")
 
 
-def tail_events(folders, kinds, wait, show, clock=time.time, sleep=time.sleep):
+def tail_events(folders, kinds, wait, show, clock=time.time, sleep=time.sleep, joined=None):
     """Print the records appended to the camera's event files from now on.  `wait`: None to go on until
     Ctrl-C (--follow); else return 0 after the first record, 1 when `wait` seconds (0: no end) have gone
     by without one.  Every day's file is watched, and one that comes later from its first line: a record is filed
     under the day of its own time, the end of an event is written seconds after it (activity.QUIET_S), and a
-    note can be about any day (one about yesterday goes into yesterday's file)."""
+    note can be about any day (one about yesterday goes into yesterday's file).  `joined()`, asked every
+    EVENTS_JOIN_S: the folders of cameras that have come since; what they wrote since the last time it was asked is
+    new too.  Without it a camera added while a program followed them all was never heard of (Diane, 2026-12-29)."""
     from . import activity
 
     def paths(now):
@@ -2652,7 +2667,12 @@ def tail_events(folders, kinds, wait, show, clock=time.time, sleep=time.sleep):
             pos[key] = os.path.getsize(key[1])
         except OSError:
             pos[key] = 0
+    asked, since = t0, {}                       # since: {a camera that came later: its records from then on are new}
     while True:
+        if joined and clock() - asked >= EVENTS_JOIN_S:
+            for cid, folder in joined().items():
+                folders[cid], since[cid] = folder, asked
+            asked = clock()
         for key in sorted(paths(clock())):
             cid, path = key
             off = pos.setdefault(key, 0)
@@ -2668,6 +2688,8 @@ def tail_events(folders, kinds, wait, show, clock=time.time, sleep=time.sleep):
                 try:
                     rec = json.loads(line)
                 except ValueError:
+                    continue
+                if (rec.get("to") or rec).get("t", 0) < since.get(cid, 0):
                     continue
                 if activity.wants(rec, kinds):
                     show(cid, rec)
@@ -3797,7 +3819,7 @@ def cmd_place(values, defaults, env, cams, as_json):
 API_COMMANDS = {"cameras": cmd_cameras, "events": cmd_events, "samples": cmd_samples, "look": cmd_look,
                 "clip": cmd_clip, "stream": cmd_stream, "note": cmd_note, "keep": cmd_keep, "screens": cmd_screens,
                 "place": cmd_place}
-WITH_CONFIG = ("note", "keep")          # (they read the rules of this cameras.ini: keep.py)
+WITH_CONFIG = ("note", "keep", "events")    # (the rules of this cameras.ini: keep.py; cameras that come later)
 
 
 def api_command(cmd, tokens, config):
