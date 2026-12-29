@@ -442,6 +442,8 @@ class World:
         saved_runtime, saved_names = cams.runtime_dir, dict(cams._NAMES)
         from sara import camsource
         saved_source = camsource.open_input, camsource.probe
+        # (a Raspberry Pi 3 has 427 MB of /tmp, in its memory: less than a clip's folder must have free)
+        saved_free, cams.CLIP_FREE_MB = cams.CLIP_FREE_MB, 0
         camsource.open_input, camsource.probe = self.open_input, lambda file, budget: (None, None)
         # (the clips' folder as on Linux everywhere: a Mac's is ~/Library/Caches/sara whatever XDG says, the user's own;
         # the stills' folder too: on Windows it is %TEMP%\\sara-USER whatever XDG_RUNTIME_DIR says, the user's own)
@@ -462,7 +464,7 @@ class World:
         finally:
             cams.read_pids, cams.alive, cams.control, time.time = saved[:4]
             cams.control_stream, relay.WAIT_KEY_S, cams.cache_dir = saved_stream, saved_wait, saved_cache
-            cams.runtime_dir = saved_runtime
+            cams.runtime_dir, cams.CLIP_FREE_MB = saved_runtime, saved_free
             cams._NAMES.update(saved_names)
             camsource.open_input, camsource.probe = saved_source
             for k, v in zip(ENV_KEYS, saved[4:]):

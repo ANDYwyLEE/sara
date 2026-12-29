@@ -754,21 +754,27 @@ def test_sara_records_a_camera_as_it_sends(tmp_path):
     kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {}
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=ROOT)
     # (the log is UTF-8, its warning sign included: Windows would read it as cp1252 and stop at that)
-    p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                         encoding="utf-8", errors="replace", **kw)
+    log = tmp_path / "log.txt"
+    said = lambda: log.read_text("utf-8", "replace")             # noqa: E731
+    with open(log, "wb") as f:
+        p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT, **kw)
     try:
-        time.sleep(7)
-        assert p.poll() is None, "sara.py exited early:\n" + p.stdout.read()
+        # (a full laptop took more than 7 s to its first line: what it says is waited for, then a few seconds of file)
+        t_end = time.monotonic() + 90
+        while "From here on" not in said() and p.poll() is None and time.monotonic() < t_end:
+            time.sleep(0.1)
+        time.sleep(4)
+        assert p.poll() is None, "sara.py exited early:\n" + said()
         p.send_signal(signal.CTRL_BREAK_EVENT if WINDOWS else signal.SIGINT)
         try:
-            out, _ = p.communicate(timeout=30)
+            p.wait(timeout=30)
         except subprocess.TimeoutExpired:
-            p.kill()
-            out, _ = p.communicate()
-            assert WINDOWS, "sara.py did not quit on SIGINT:\n" + out
+            assert WINDOWS, "sara.py did not quit on SIGINT:\n" + said()
     finally:
         if p.poll() is None:
             p.kill()
+            p.wait()
+    out = said()
     assert "copy (h264 as the camera sends it)" in out and "libx264" not in out, out
     # the first picture is decoded (it starts the recording); nothing after it, on no later connection
     assert out.count("First frame (h264") == 1 and "From here on (h264 320x180) not decoded" in out, out

@@ -394,7 +394,7 @@ def test_the_index_of_five_thousand_files_reads_their_names(tmp_path):
     segs = recordings.index(str(tmp_path))
     took = time.perf_counter() - t
     assert len(segs) == 5000 and segs[0].lo == lo and segs[-1].hi == lo + 5000 * 600
-    assert took < 1.0, took                                 # 5000 names: about 50 ms on a 24-core PC
+    assert took < 4.0, took                                 # 5000 names: about 50 ms on a 24-core PC, 1.5 s on a Pi 3
     src = recordings.Source(str(tmp_path))
     assert [s.lo for s in src.candidates(lo + 4321 * 600 + 5)][0] == lo + 4321 * 600
 

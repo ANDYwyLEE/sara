@@ -343,6 +343,7 @@ def test_clips_go_to_the_cache_on_disk_which_cannot_fill_up(tmp_path, monkeypatc
     if os.name == "nt":
         monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
     monkeypatch.setattr(cams.sys, "platform", "linux" if os.name != "nt" else cams.sys.platform)
+    monkeypatch.setattr(cams, "CLIP_FREE_MB", 0)                    # (a small board's /tmp has less than its 1024)
     d, bad = cams.clip_dir()
     cache = os.path.join(str(tmp_path / "cache"), "sara")           # Windows: a folder of its own in the data folder
     assert d == os.path.join(cache, *(["cache"] if os.name == "nt" else []), "clips") and bad is None
