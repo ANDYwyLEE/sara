@@ -4,11 +4,13 @@ mediamtx serves two looped clips (cam1 H.264+AAC, cam2 H.264 only), published wi
 Five cameras: QPainter, OpenGL, --accel d3d11va, --accel qsv (both fall back to software on a GPU-less
 runner) and one recording 5 s segments. Checks start, status over the named pipe, restart, recording,
 stop, logs, and saves screenshots. Every check is reported; the exit code is 1 if any failed.
+Settings, logs and recordings go to folders of its own under --out (HOME_OF), never to the user's.
 
     python .github/wintest/e2e.py --launcher "cmd /c sara.bat" --mediamtx mediamtx.exe --out e2e-out
 """
 import argparse
 import glob
+import json
 import os
 import shlex
 import shutil
@@ -21,6 +23,10 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CHECKS = []
+PLACES = {}                     # `sara paths --json`: where this Sara keeps cameras.ini, logs, recordings ...
+# What names Sara's folders (src/sara/places.py), each with its folder under --out
+HOME_OF = {"APPDATA": "roaming", "LOCALAPPDATA": "local", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data",
+           "XDG_STATE_HOME": "state", "XDG_CACHE_HOME": "cache", "XDG_VIDEOS_DIR": "videos", "XDG_PICTURES_DIR": "pictures"}
 INI = """\
 [defaults]
 stagger = 0.3
@@ -169,7 +175,7 @@ def screenshot(path):
 
 
 def recordings():
-    return sorted(f for f in glob.glob(os.path.join(ROOT, "videos", "**", "*.mp4"), recursive=True)
+    return sorted(f for f in glob.glob(os.path.join(PLACES["recordings"], "**", "*.mp4"), recursive=True)
                   if not f.endswith("_output.mp4"))
 
 
@@ -196,19 +202,22 @@ def main():
     a = ap.parse_args()
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8", errors="backslashreplace")
-    if os.environ.get("GITHUB_ACTIONS") != "true":
-        sys.exit("CI only: this rewrites cameras.ini, logs/ and videos/ of the checkout")
-    for d in ("logs", "videos"):
-        shutil.rmtree(os.path.join(ROOT, d), ignore_errors=True)
     gl_ok, headless = a.gl == "works", a.gl == "headless"
     live = CAMS if gl_ok else [c for c in CAMS if c != "gl"]
     LAUNCHER = shlex.split(a.launcher)
     out = os.path.abspath(a.out)
-    os.makedirs(out, exist_ok=True)
+    home = os.path.join(out, "home")
+    shutil.rmtree(home, ignore_errors=True)
+    for name, folder in HOME_OF.items():
+        os.environ[name] = os.path.join(home, folder)
+        os.makedirs(os.environ[name])
     print("python", sys.version, sys.executable, "| av", av.__version__, av.ffmpeg_version_info, flush=True)
 
-    ini = os.path.join(ROOT, "cameras.ini")
-    assert not os.path.exists(ini), "cameras.ini already exists; this script writes its own"
+    rc, txt, _ = launcher("paths", "--json")
+    PLACES.update(json.loads(txt.splitlines()[-1]))
+    ini = PLACES["config"]
+    assert os.path.abspath(ini).startswith(home), f"{ini} is not in {home}: this script writes a list of its own"
+    os.makedirs(os.path.dirname(ini), exist_ok=True)
     with open(ini, "w") as f:
         f.write(INI.replace("[env]\n", "[env]\n" + "".join(e.replace("=", " = ", 1) + "\n" for e in a.env)))
     if os.name != "nt":
@@ -261,7 +270,7 @@ def main():
         end = time.time() + 40
         while time.time() < end and len(recordings()) < 2:
             time.sleep(1)
-        check("rec: two segments closed", len(recordings()) >= 2, ", ".join(os.path.relpath(f, ROOT) for f in recordings()))
+        check("rec: two segments closed", len(recordings()) >= 2, ", ".join(os.path.basename(f) for f in recordings()))
         if not headless:
             screenshot(os.path.join(out, "wall-2.png"))
 
@@ -277,7 +286,7 @@ def main():
         check("status after stop: nothing launched", "no launched cameras" in txt, txt)
 
         for cid in (live if headless else CAMS):
-            log = os.path.join(ROOT, "logs", f"{cid}.log")
+            log = os.path.join(PLACES["logs"], f"{cid}.log")
             check(f"{cid}.log: no logging errors (encoding)", not grep(log, "--- Logging error ---"))
             if cid == "gl" and not gl_ok:
                 # no usable OpenGL: a clean CRITICAL and exit 1, not a crash
@@ -300,18 +309,17 @@ def main():
                     vs = c.streams.video[0]
                     n = sum(1 for _ in c.decode(vs))
                     frames.append(n)
-                    print(f"{os.path.relpath(fpath, ROOT)}: {vs.codec_context.name} {vs.codec_context.width}x{vs.codec_context.height}, {n} frames, "
+                    print(f"{os.path.basename(fpath)}: {vs.codec_context.name} {vs.codec_context.width}x{vs.codec_context.height}, {n} frames, "
                           f"audio {[s.codec_context.name for s in c.streams.audio]}", flush=True)
             except av.error.FFmpegError as e:
                 check(f"recording {os.path.basename(fpath)} decodes", False, str(e))
         check("a recorded segment holds >= 100 frames (5 s at 25 fps)", frames and max(frames) >= 100, str(frames))
-        wdir = os.path.join(os.environ.get("APPDATA", ""), "sara", "windows") if os.name == "nt" else None
-        if wdir and not headless:
-            inis = glob.glob(os.path.join(wdir, "*.conf"))
+        if not headless:
+            inis = glob.glob(os.path.join(PLACES["settings"], "windows", "*.conf"))
             for f in inis:
                 with open(f, encoding="utf-8", errors="replace") as fh:
                     print(f"--- {f}\n{fh.read().strip()}", flush=True)
-            check("window places saved in %APPDATA%\\sara\\windows", len(inis) >= 2, f"{len(inis)} files")
+            check("window places saved among the settings", len(inis) >= 2, f"{len(inis)} files")
     finally:
         try:
             launcher("stop", timeout=60)
@@ -319,10 +327,6 @@ def main():
             print("final stop:", e)
         for p in procs:
             p.kill()
-        os.makedirs(os.path.join(out, "logs"), exist_ok=True)
-        for f in glob.glob(os.path.join(ROOT, "logs", "*")):
-            shutil.copy(f, os.path.join(out, "logs"))
-        os.remove(ini)
 
     failed = [n for n, ok, _ in CHECKS if not ok]
     print(f"\n{len(CHECKS) - len(failed)}/{len(CHECKS)} checks passed" + (f"; FAILED: {', '.join(failed)}" if failed else ""))
