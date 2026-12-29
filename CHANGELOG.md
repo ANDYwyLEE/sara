@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-29 — Windows on a busy graphics chip
+
+- **`--opengl` windows on a graphics chip that has more to do than it can**: a window waited for the chip inside the buffer swap, with Python's interpreter lock held, and the camera's decoder waited with it. With twelve windows on an Orange Pi 5 Plus nine cameras fell behind (`the GPU's decoder does not keep up`, or more and more decoder threads); now the window waits with the lock released, and all twelve are in time. Linux; on machines whose graphics chip keeps up (a Raspberry Pi 5 with nine windows, an Intel UHD 600 with eight) nothing changes.
+
 ## 2026-12-28 — `sara serve` with many callers at once
 
 - Requests that arrive together wait their turn: up to 128 connections, where Python's default is five. On a Mac whose processor was busy, the ones beyond them ended in `Connection reset by peer`. Nothing that was answered was lost.

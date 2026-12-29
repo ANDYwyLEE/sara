@@ -2,7 +2,7 @@
 RGB in a shader, the overlay as an RGBA texture, fit and zoom as a model matrix."""
 import traceback, logging, sys, ctypes, time, re
 import numpy as np
-from .util import MAC, SWAP_INTERVAL, opengl_shortfall, opaque_windows
+from .util import LINUX, MAC, SWAP_INTERVAL, opengl_shortfall, opaque_windows
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QImage, QSurfaceFormat, QOpenGLContext, QOffscreenSurface, QPainter, QColor
 
@@ -10,6 +10,7 @@ try: from OpenGL.GL import *
 except ImportError:
     print("Error: PyOpenGL is required. Run 'pip install PyOpenGL PyOpenGL_accelerate'")
     sys.exit(1)
+from OpenGL.GL.ARB import sync as gl_sync      # the names in OpenGL.GL are OpenGL 3.2's, which a board's 3.1 has not
 
 from .view import Sara, OSD_LAYERS
 
@@ -31,6 +32,14 @@ RENDER_FAILED = "Rendering failed (OpenGL)\nsee the log"
 # as fast as the buffer (0.9 ms for both planes either way), so it is left as it was, as every other driver is.
 # None: Sara decides so; True and False are for measuring.
 UNPACK_BUFFER = None
+# A window waits until the GPU has drawn its last picture before it draws the next one, and it waits here.
+# Mesa does the same inside the buffer swap, on a GPU that has more to do than it can (dri_flush, which waits
+# for the fence of the swap before); that swap is reached through Sara.event, with Python's interpreter lock
+# held (util.SWAP_INTERVAL has the same story of the vertical sync), and the decoder's thread needs that lock
+# several times a picture.  On an Orange Pi 5 Plus with twelve windows a camera's window stood in that wait
+# for two thirds of the time, and a decode call took 47 ms by the clock for 1 ms of work and the copy.  PyOpenGL
+# calls the driver with the lock released.  Linux alone: it was seen with Mesa.
+DRAWN_TIMEOUT_NS = 1_000_000_000    # a GPU that hangs: the swap waits for it then, as it did
 
 
 class PictureTooLarge(RuntimeError):
@@ -216,6 +225,8 @@ class SaraGL(Sara):
         self.texture_cache = {}
         self.unpack = False              # pictures are uploaded through a pixel buffer (UNPACK_BUFFER)
         self.unpack_bufs = {}            # texture id -> the buffer its pictures go through
+        self.fences = False              # the GPU can say when it has drawn (_last_picture_drawn)
+        self.fence = None
         self.loc = {}
         self.max_anisotropy = 0.0
         # what the context turned out to be (_init_gl): OpenGL 2.x, with vertex array objects, with
@@ -362,6 +373,7 @@ class SaraGL(Sara):
             vendor = (glGetString(GL_VENDOR) or b"").decode(errors="replace")
             self.unpack = ((MAC and vendor.startswith("Apple")) if UNPACK_BUFFER is None
                            else bool(UNPACK_BUFFER)) and not self.legacy
+            self.fences = LINUX and "GL_ARB_sync" in exts and bool(gl_sync.glFenceSync)
 
             self.max_anisotropy = 0.0
             try:
@@ -418,7 +430,15 @@ class SaraGL(Sara):
                 logging.info(f"[SaraGL] rendering works again after {self._gl_failures} failed frames")
             self._gl_failures = 0
 
+    def _last_picture_drawn(self):
+        """Wait for the GPU, with Python's interpreter lock released (DRAWN_TIMEOUT_NS)."""
+        if self.fence is not None:
+            fence, self.fence = self.fence, None
+            gl_sync.glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, DRAWN_TIMEOUT_NS)
+            gl_sync.glDeleteSync(fence)
+
     def _paint_frame(self):
+        self._last_picture_drawn()
         glClear(GL_COLOR_BUFFER_BIT)
         glUseProgram(self.shader_program)
         df = self.curr_df
@@ -447,6 +467,8 @@ class SaraGL(Sara):
                 self._draw_quad_fill(tid)
         self._unbind_quad()
         glUseProgram(0)
+        if self.fences:
+            self.fence = gl_sync.glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
 
     def _frame_failed(self, e):
         """Count a failed frame: report it at most every GL_LOG_INTERVAL, rebuild the GL objects once after
@@ -689,6 +711,10 @@ class SaraGL(Sara):
             if obj:
                 try: fn(1, [obj])
                 except Exception as e: logging.debug(f"[SaraGL] delete: {e}")
+        if self.fence is not None:
+            try: gl_sync.glDeleteSync(self.fence)
+            except Exception as e: logging.debug(f"[SaraGL] delete: {e}")
+            self.fence = None
         if self.shader_program:
             try: glDeleteProgram(self.shader_program)
             except Exception as e: logging.debug(f"[SaraGL] delete: {e}")

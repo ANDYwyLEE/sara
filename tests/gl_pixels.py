@@ -6,7 +6,8 @@ given pictures of one colour, as yuv420p and as nv12, and says what colour its f
                                    drawn as the one uploaded from memory; "buffer skipped" on OpenGL 2.x),
                                    "lines same" (an RGBA picture in lines longer than itself is drawn as the
                                    one in lines of its own length) and
-                                   "GL VERSION legacy=BOOL vaos=BOOL mipmaps=BOOL alpha=BITS swap=INTERVAL unpack=BOOL"
+                                   "GL VERSION legacy=BOOL vaos=BOOL mipmaps=BOOL alpha=BITS swap=INTERVAL unpack=BOOL
+                                   fences=BOOL waits=COUNT" (how often the window waited for its last picture)
 
 GL_PIXELS_NO_VAO=1: as on a driver whose OpenGL 2.x has no vertex array objects.
 """
@@ -45,6 +46,11 @@ if os.environ.get("GL_PIXELS_NO_VAO"):                      # a 2.x driver witho
 have = saragl.opengl_offered()
 if have is not None:
     sys.exit(f"no context for --opengl here: {have}")
+waits = []
+_wait = saragl.gl_sync.glClientWaitSync
+saragl.gl_sync.glClientWaitSync = lambda *a: waits.append(_wait(*a))
+
+
 class Probe(saragl.SaraGL):
     """The window, with the colour in the middle of what it has just drawn (the framebuffer can only be
     read inside paintGL: after the buffers are swapped the back buffer holds nothing in particular)."""
@@ -145,6 +151,7 @@ for through_buffer in ((False,) if w.legacy else (False, True)):
 w.unpack = was
 print("lines", "same" if not differ else "differ: " + "; ".join(differ), flush=True)
 print("GL", ".".join(map(str, w.format().version())), f"legacy={w.legacy} vaos={w.vaos} mipmaps={w.mipmaps} "
-      f"alpha={w.requestedFormat().alphaBufferSize()} swap={w.requestedFormat().swapInterval()} unpack={w.unpack}", flush=True)
+      f"alpha={w.requestedFormat().alphaBufferSize()} swap={w.requestedFormat().swapInterval()} unpack={w.unpack} "
+      f"fences={w.fences} waits={len(waits)}", flush=True)
 w.is_running = False
 os._exit(0)

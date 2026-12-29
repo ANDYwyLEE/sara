@@ -210,6 +210,9 @@ def test_the_colours_are_right_in_glsl_1_40_and_1_30(mesa_3_1, mesa_3_0):
     said = _colours(mesa_3_1)
     assert "alpha=8" in said                                   # the window as it has always been
     assert "swap=0" in said                                    # ... but it does not wait for the screen (util.SWAP_INTERVAL)
+    # ... nor does the GPU hold it up inside the swap, where Python's lock is held: it waits for its last picture
+    # before it draws the next one (saragl.DRAWN_TIMEOUT_NS)
+    assert "fences=True" in said and int(said.rsplit("waits=", 1)[1]) > 10, said
     assert "alpha=0" in _colours(mesa_3_1, WLR_RENDERER="pixman")     # ... unless the screen is composited on the CPU
 
 
