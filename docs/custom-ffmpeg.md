@@ -137,6 +137,49 @@ opts = --accel drm
 - The lines ran again as they are in December 2026, on a fresh Raspberry Pi OS 13 on an NVMe disk: FFmpeg in nine minutes, `av` in two and a quarter, and Sara's tests pass with the build.
 - A Raspberry Pi 4 has the same kind of HEVC decoder, and the lines above ran on one as they are (4 GB, November 2026): FFmpeg in 30 minutes, `av` in six. A 1080p HEVC camera at 25 fps took 34 % of a core there in a window with `--opengl`, in place of 47 %. For its H.264 cameras this build changes nothing: its `h264_v4l2m2m` hands out the same pictures in the device's memory as the wheel's ([Raspberry Pi 4](raspberry-pi.md#raspberry-pi-4)).
 
+## Rockchip boards: the RK3588's decoders
+
+An Orange Pi 5 Plus (Rockchip RK3588) decodes H.264, HEVC, VP9 and AV1 in hardware. With a mainline kernel (Armbian's `current`; `ls /dev/mpp_service` finds nothing there) its decoders are driven through V4L2's request API, which FFmpeg does not have; the patches of the [LibreELEC](https://github.com/LibreELEC/LibreELEC.tv) project add it to FFmpeg 9.0. Built and run on that board with Armbian 26.11 (Ubuntu 26.04, kernel 6.18.70), December 2026.
+
+```bash
+sudo apt install -y build-essential nasm pkg-config python3-dev libx264-dev libx265-dev libopus-dev libdav1d-dev \
+    libgnutls28-dev libsrt-gnutls-dev libdrm-dev libudev-dev linux-headers-current-rockchip64
+
+mkdir -p ~/deps/uapi/linux && cd ~/deps
+# the interface as the board's own kernel has it, not as the system's newer headers do (see below)
+cp "$(ls -d /usr/src/linux-headers-*-rockchip64 | sort -V | tail -1)/include/uapi/linux/v4l2-controls.h" uapi/linux/
+
+curl -LO https://ffmpeg.org/releases/ffmpeg-9.0.3.tar.xz && tar xf ffmpeg-9.0.3.tar.xz && cd ffmpeg-9.0.3
+P=https://raw.githubusercontent.com/LibreELEC/LibreELEC.tv/a1e6e9b72abfbef95f935bf2192ed5d0a6554e39/packages/multimedia/ffmpeg/patches
+curl -sSfL $P/v4l2-request/0001-v4l2-request.patch | patch -p1
+curl -sSfL $P/detlev/0001-hevc-Add-support-for-sps_st_rps-control.patch | patch -p1
+./configure --prefix=$HOME/deps --enable-shared --disable-static --enable-gpl --enable-version3 \
+    --enable-libx264 --enable-libx265 --enable-libopus --enable-libdav1d --enable-gnutls --enable-libsrt \
+    --enable-v4l2-request --enable-libudev --enable-libdrm --extra-cflags=-I$HOME/deps/uapi \
+    --disable-doc --disable-ffplay
+    # its summary has to list, under "Enabled hwaccels":  av1_v4l2request  h264_v4l2request  hevc_v4l2request
+make -j8 && make install                       # seven and a half minutes
+
+cd ~/sara && . venv/bin/activate
+PKG_CONFIG_PATH=$HOME/deps/lib/pkgconfig pip install --force-reinstall --no-binary av av --no-cache-dir     # two and a quarter minutes
+```
+
+Then, in `cameras.ini`:
+
+```ini
+[env]
+LD_LIBRARY_PATH = /home/you/deps/lib
+
+[defaults]
+opts = --opengl --accel v4l2request
+```
+
+- The log says `First frame (h264 + v4l2request hwaccel, HW)`, and `./sara doctor` names what the board decodes. What it saves is in [Orange Pi 5 Plus](raspberry-pi.md#orange-pi-5-plus).
+- **The kernel's own header matters.** The part of the interface that carries HEVC's reference picture sets had another form in Armbian's 6.18 kernel than in kernel 7.0, whose headers Ubuntu 26.04 installs. Built with those, HEVC cameras failed with `Failed to set 5 control(s) for request …: Bad address (14)` and were decoded on the CPU, or were handed wrong values that happened not to matter. After a change to another kernel series, copy the header and build again.
+- The pictures are the CPU's, value for value: 100 of 100 from each of four live cameras (H.264 at 1080p and 2944x1656, HEVC at 2688x1520 and 3840x2160, the last one in tiles), and test videos in H.264 with and without B-frames, HEVC and AV1.
+- A line with `FAILED` from one of the two `patch` commands means another FFmpeg version than 9.0.3.
+- A kernel from the maker (5.10 or 6.1, with `/dev/mpp_service`) has another interface, Rockchip's MPP, and `--accel rkmpp` with an FFmpeg built for that. It has not been tried here.
+
 ## Windows (MSYS2 UCRT64)
 
 Not needed for Quick Sync: the packaged FFmpeg of [Option B](install.md#option-b-msys2-ucrt64) has it (checked on an Intel UHD 620, November 2026). This is the recipe for a newer FFmpeg than MSYS2 packages; it builds with libvpl (Quick Sync) and without NVENC and AMF.

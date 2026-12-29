@@ -1593,6 +1593,19 @@ def test_a_drm_device_is_for_the_decoders_that_list_it(qapp, monkeypatch):
     h264 = SimpleNamespace(name="h264", hardware_configs=[])
     assert w._accel_not_for(h264) == "this FFmpeg build decodes hevc through a DRM device, and the camera sends h264"
     assert w._accel_not_for(_lists("drm")) is None
+    # a Rockchip board's decoders, through a device that PyAV has no name for: FFmpeg's stands in the configuration's text
+    class Config:
+        device_type = SimpleNamespace(name="type15")
+        def __repr__(self):
+            return "<av.HWConfig device_type=v4l2request format=drm_prime is_supported=True at 0x1>"
+    rk = SimpleNamespace(name="h264", hardware_configs=[Config()])
+    assert videoworker.hwaccel_listed(rk, "v4l2request") and not videoworker.hwaccel_listed(rk, "drm")
+    w.accel = "v4l2request"
+    monkeypatch.setattr(videoworker, "listed_codecs", lambda a: [])                 # a build with the device alone
+    assert w._accel_never().endswith("builds the one for a Rockchip board's decoders)")
+    monkeypatch.setattr(videoworker, "accel_in_build", lambda a: False)             # the wheel
+    assert w._accel_never().startswith("this FFmpeg build was made without v4l2request (it has: ")
+    assert w._accel_never().endswith("; docs/custom-ffmpeg.md builds one that has it)")
     w.accel = "vaapi"                                                               # asked of every decoder
     assert w._accel_not_for(h264) is None
     # a Raspberry Pi 4's V4L2 decoder is for H.264: its HEVC camera is told so, not tried every five minutes

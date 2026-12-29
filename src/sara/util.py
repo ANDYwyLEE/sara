@@ -176,14 +176,17 @@ def is_msys():
     return False
 MSYS = is_msys()
 
-def is_pi_series():
+def is_pi_series(tree="/proc/device-tree"):
+    """A small ARM board by its name, or by its chip: a Radxa ROCK 5B has only "rockchip,rk3588" to tell it by."""
     if not LINUX: return False
-    try:
-        with open("/proc/device-tree/model", "r") as f:
-            model = f.read().lower()
-            return any(p in model for p in ["raspberry pi", "orange pi", "banana pi", "rockchip", "sunxi"])
-    except OSError:
-        pass
+    for name in ("model", "compatible"):
+        try:
+            with open(f"{tree}/{name}", encoding="utf-8", errors="replace") as f:
+                said = f.read().lower()
+        except OSError:
+            continue
+        if any(p in said for p in ("raspberry pi", "orange pi", "banana pi", "rockchip", "sunxi")):
+            return True
     return False          # not every ARM Linux is a Pi: Jetson boards and ARM servers have other encoders
 
 IS_PI = is_pi_series()
@@ -416,8 +419,25 @@ def opengl_needs(have):
             f"{have}")
 
 
+def _unknown_device(cls, value):
+    member = int.__new__(cls, value)
+    member._name_, member._value_ = f"type{value}", value
+    return member
+
+
+def hw_devices():
+    """The device types of this FFmpeg build, by FFmpeg's names.  An FFmpeg with patches has one more than
+    FFmpeg itself (V4L2's request API: "v4l2request"), and PyAV's enumeration of them (19.1) is a fixed
+    one: "15 is not a valid HWDeviceType" came from its hwdevices_available() and from every decoder that
+    lists the device, and no camera started.  The enumeration gets a member for such a number here; the
+    number is all that PyAV asks of it."""
+    from av.codec import hwaccel
+    hwaccel.HWDeviceType._missing_ = classmethod(_unknown_device)
+    return [str(x) for x in hwaccel.hwdevices_available()]
+
+
 KNOWN_HWACCELS = ("cuda", "vaapi", "vdpau", "qsv", "d3d11va", "dxva2", "d3d12va", "videotoolbox", "drm",
-                  "opencl", "mediacodec", "vulkan", "amf")
+                  "opencl", "mediacodec", "vulkan", "amf", "v4l2request")
 DRM_VENDORS = {"0x8086": "Intel", "0x1002": "AMD", "0x10de": "NVIDIA"}
 NVIDIA_ACCELS = ("cuda", "cuvid", "nvdec")      # --accel values that decode through NVIDIA's driver
 ADAPTER_ACCELS = ("d3d11va", "d3d12va", "dxva2")    # Windows' decoders: --gpu N is one of Windows' adapters
@@ -573,15 +593,19 @@ def windows_gpus():
 # wants the stream taken apart first, which this FFmpeg has no part for.
 V4L2_STREAM_FORMATS = {"H264": "h264", "HEVC": "hevc", "MPG1": "mpeg1video", "MPG2": "mpeg2video",
                        "MPG4": "mpeg4", "H263": "h263", "VC1G": "vc1", "VP80": "vp8", "VP90": "vp9"}
+# A stateless decoder's names for the same: slices or whole frames, taken apart by FFmpeg's V4L2 request
+# code (--accel v4l2request: Rockchip's; --accel drm: a Raspberry Pi's), which the wheels are built without.
+V4L2_REQUEST_FORMATS = {"S264": "h264", "S265": "hevc", "AV1F": "av1", "VP9F": "vp9", "VP8F": "vp8",
+                        "MG2S": "mpeg2video"}
 _VIDIOC_QUERYCAP, _VIDIOC_ENUM_FMT = 0x80685600, 0xC0405602
 _V4L2_M2M = 0x4000 | 0x8000             # V4L2_CAP_VIDEO_M2M_MPLANE, V4L2_CAP_VIDEO_M2M
 _V4L2_OUTPUT_QUEUES = (10, 2)           # V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE, V4L2_BUF_TYPE_VIDEO_OUTPUT
 
 
-def v4l2_decoders(pattern="/dev/video*"):
+def v4l2_decoders(pattern="/dev/video*", formats=V4L2_STREAM_FORMATS):
     """The codecs (FFmpeg's names) a V4L2 decoder of this machine takes as a stream, sorted: what
-    --accel v4l2m2m can decode here.  None where that cannot be asked (not Linux, or a device that this
-    user may not open)."""
+    --accel v4l2m2m can decode here (with V4L2_REQUEST_FORMATS: what its stateless decoders decode).  None
+    where that cannot be asked (not Linux, or a device that this user may not open)."""
     if not LINUX:
         return None
     try:
@@ -611,7 +635,7 @@ def v4l2_decoders(pattern="/dev/video*"):
                         fcntl.ioctl(fd, _VIDIOC_ENUM_FMT, fmt)
                     except OSError:
                         break
-                    codec = V4L2_STREAM_FORMATS.get(bytes(fmt[44:48]).decode("ascii", "replace"))
+                    codec = formats.get(bytes(fmt[44:48]).decode("ascii", "replace"))
                     if codec:
                         found.add(codec)
         except OSError:
@@ -621,14 +645,30 @@ def v4l2_decoders(pattern="/dev/video*"):
     return sorted(found)
 
 
-def v4l2_obstacle(decoders, model=""):
+def v4l2_obstacle(decoders, model="", stateless=()):
     """The sentence for a machine whose V4L2 devices decode no stream (`decoders`: v4l2_decoders());
-    None when one does, or when nothing is known."""
+    None when one does, or when nothing is known.  `stateless`: the codecs its stateless decoders have."""
     if decoders is None or decoders:
         return None
-    pi5 = (" (a Raspberry Pi 5 has no H.264 decoder, and its HEVC decoder is of the stateless kind: that one "
-           "is --accel drm's, with an FFmpeg built for it)") if "raspberry pi 5" in model.lower() else ""
-    return f"this machine has no V4L2 decoder that takes a camera's stream{pi5}"
+    why = ""
+    if "raspberry pi 5" in model.lower():
+        why = (" (a Raspberry Pi 5 has no H.264 decoder, and its HEVC decoder is of the stateless kind: that one "
+               "is --accel drm's, with an FFmpeg built for it)")
+    elif stateless:
+        why = (f" (its decoders, for {', '.join(stateless)}, are of the stateless kind: those are "
+               f"--accel v4l2request's, with an FFmpeg built for it)")
+    return f"this machine has no V4L2 decoder that takes a camera's stream{why}"
+
+
+def listed(names):
+    """'hevc', 'hevc and h264', 'hevc, h264 and vp9'"""
+    names = list(names)
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def v4l2_stateless():
+    """The codecs this machine's stateless V4L2 decoders decode, sorted; empty where there is none to ask."""
+    return v4l2_decoders(formats=V4L2_REQUEST_FORMATS) or []
 
 
 def board_model(path="/proc/device-tree/model"):
@@ -654,7 +694,7 @@ def accel_obstacle(accel, gpus=None):
     Windows windows_gpus()."""
     a = (accel or "").lower()
     if a == "v4l2m2m":
-        return v4l2_obstacle(v4l2_decoders(), board_model())
+        return v4l2_obstacle(v4l2_decoders(), board_model(), v4l2_stateless())
     maker = ACCEL_MAKER.get(a)
     if not maker:
         return None

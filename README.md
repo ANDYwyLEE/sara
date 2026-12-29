@@ -70,7 +70,7 @@ Something does not work: `sara doctor` checks the machine and says what is missi
 |---|---|
 | Cameras | `sara find` looks for them on the network; `onvif://`, `hik://`, `dahua://`, `xmeye://`, `reolink://`, `axis://`, `tapo://` and `unv://` find the stream's address for you, a recorder's channels too; also plain RTSP, RTMP, SRT\*, HTTP/HLS, MPEG-TS, files and capture devices |
 | Watching | a frameless window per camera, zoomed regions, snapping, full screen, sound; layouts that bring a wall back and work on Wayland desktops too; windows arranged by command (`sara place`), and opened on or taken off a running camera (`sara show`, `sara hide`) |
-| Decoding and drawing | software, NVIDIA (`cuda`), Intel (`qsv`), Windows (`d3d11va`, `d3d12va`, `dxva2`), AMD on Windows (`amf`), macOS (`videotoolbox`), `vaapi`\*, `vdpau`\* and the Raspberry Pi's own (`v4l2m2m`, `drm`\*); H.264, HEVC, AV1, MJPEG; with `--opengl` the graphics card converts and scales the pictures |
+| Decoding and drawing | software, NVIDIA (`cuda`), Intel (`qsv`), Windows (`d3d11va`, `d3d12va`, `dxva2`), AMD on Windows (`amf`), macOS (`videotoolbox`), `vaapi`\*, `vdpau`\*, the Raspberry Pi's own (`v4l2m2m`, `drm`\*) and Rockchip boards' (`v4l2request`\*); H.264, HEVC, AV1, MJPEG; with `--opengl` the graphics card converts and scales the pictures |
 | Recording | MP4 files by the clock, encoded by the graphics card or the CPU, or the camera's own video as it comes (`-e copy`); how long it stays, per camera (`sara keep`) |
 | Live streaming | RTMP (YouTube, Twitch), HLS with H.264 or HEVC, SRT\*, MPEG-TS; reconnects by itself, adds a silent sound track where the camera has none |
 | Looking back | stills (`sara look`) and clips (`sara clip`) of any moment that memory or the recordings hold; what happened and when (`sara events`): motion, sound, a lost connection, and what the camera itself detects (`--camera-events`) |
@@ -129,7 +129,7 @@ On [Glama](https://glama.ai/mcp/servers/ANDYwyLEE/sara), a directory of MCP serv
 | [A detector beside Sara](examples/detector/README.md) | a program that watches a camera and writes notes; put your model in |
 | **Going deeper** | |
 | [FFmpeg options](docs/ffmpeg-options.md) | what `--ffmpeg "…"` can and cannot do, with recipes |
-| [Custom FFmpeg](docs/custom-ffmpeg.md) | building it for SRT, VA-API, VDPAU or a Raspberry Pi 5's decoder |
+| [Custom FFmpeg](docs/custom-ffmpeg.md) | building it for SRT, VA-API, VDPAU, a Raspberry Pi 5's decoder or a Rockchip board's |
 | [How Sara is built](docs/development.md) | the threads and queues of a camera, the tests, the generated pages |
 | [Changelog](CHANGELOG.md) | what changed, and on which machines it was tried |
 

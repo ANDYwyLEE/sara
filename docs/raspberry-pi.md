@@ -1,12 +1,13 @@
 # Raspberry Pi and other arm64 boards
 
-Sara runs on a Raspberry Pi 3 B+, 4 and 5 with a 64-bit system, and on other arm64 boards and servers: `av`, numpy and PySide6 have wheels for them (32-bit ARM systems have none). What a board can carry differs a lot, so this page says what to expect of each.
+Sara runs on a Raspberry Pi 3 B+, 4 and 5 with a 64-bit system, on an Orange Pi 5 Plus, and on other arm64 boards and servers: `av`, numpy and PySide6 have wheels for them (32-bit ARM systems have none). What a board can carry differs a lot, so this page says what to expect of each.
 
 - [Install](#install)
 - [Which options](#which-options)
 - [Raspberry Pi 5](#raspberry-pi-5)
 - [Raspberry Pi 4](#raspberry-pi-4)
 - [Raspberry Pi 3 B+](#raspberry-pi-3-b)
+- [Orange Pi 5 Plus](#orange-pi-5-plus) (Rockchip RK3588)
 - [Memory](#memory)
 
 ## Install
@@ -17,13 +18,13 @@ The Ubuntu and Debian lines of the [installation guide](install.md#linux), as th
 
 ## Which options
 
-| | Pi 5 | Pi 4 | Pi 3 B+ |
-|---|---|---|---|
-| a window | `--opengl` | `--opengl` | `--opengl` |
-| H.264 cameras | no `--accel`: the CPU decodes | no `--accel`; `--accel v4l2m2m` for a heavy stream (25 fps, 15 Mbit/s) | the same; `v4l2m2m` from 25 fps on |
-| HEVC cameras | `--accel drm`, with a [custom FFmpeg](custom-ffmpeg.md#raspberry-pi-5-the-boards-hevc-decoder) | the same | the CPU, which one camera fills: better H.264 |
-| recording | `-e copy`, else `libx264` with `--ffmpeg "-preset veryfast"` | `-e copy`, else `-e h264_v4l2m2m` | `-e copy`, else `-e h264_v4l2m2m` |
-| in `config.txt` | | `gpu_mem=256` | `gpu_mem=128` |
+| | Pi 5 | Pi 4 | Pi 3 B+ | Orange Pi 5 Plus |
+|---|---|---|---|---|
+| a window | `--opengl` | `--opengl` | `--opengl` | `--opengl` |
+| H.264 cameras | no `--accel`: the CPU decodes | no `--accel`; `--accel v4l2m2m` for a heavy stream (25 fps, 15 Mbit/s) | the same; `v4l2m2m` from 25 fps on | no `--accel`; `--accel v4l2request` above 1080p, with a [custom FFmpeg](custom-ffmpeg.md#rockchip-boards-the-rk3588s-decoders) |
+| HEVC cameras | `--accel drm`, with a [custom FFmpeg](custom-ffmpeg.md#raspberry-pi-5-the-boards-hevc-decoder) | the same | the CPU, which one camera fills: better H.264 | `--accel v4l2request`, with the same custom FFmpeg |
+| recording | `-e copy`, else `libx264` with `--ffmpeg "-preset veryfast"` | `-e copy`, else `-e h264_v4l2m2m` | `-e copy`, else `-e h264_v4l2m2m` | `-e copy` |
+| in `config.txt` | | `gpu_mem=256` | `gpu_mem=128` | |
 
 - **`--opengl`** makes the board's GPU convert and scale the pictures. Without it the CPU does, which costs as much as decoding them.
 - **`-e copy`** records what the camera sends, without an encoder, and is the cheapest by far ([Recording without an encoder](recording.md#recording-without-an-encoder)).
@@ -35,7 +36,7 @@ The Ubuntu and Debian lines of the [installation guide](install.md#linux), as th
 
   `vcgencmd get_mem gpu` prints the value in use. `sara status` shows under each camera whether it got the decoder and the encoder it asked for (a line that begins with `!` where it did not).
 
-The figures below are percent of **one** of the board's four cores, measured with 1080p H.264 cameras (November and December 2026).
+The figures for the Raspberry Pis are percent of **one** of the board's four cores, measured with 1080p H.264 cameras (November and December 2026).
 
 ## Raspberry Pi 5
 
@@ -82,6 +83,34 @@ One camera at full screen, or two or three in windows, with `--opengl`.
 - **Recording** without a window: 6 % with `-e copy` (four cameras 26 %), 47 % through the board's encoder.
 - The desktop of this board puts the screen together on the CPU, so Sara's windows ask for no transparency there: what a picture does not cover is plain black.
 - Its GPU's textures end at 2048 pixels: a camera with a wider picture says so in its window, and is started without `--opengl`, or with its second stream.
+
+## Orange Pi 5 Plus
+
+A Rockchip RK3588: four fast cores (Cortex-A76), four slow ones (A55), a Mali-G610 and decoders of its own. Run with Armbian 26.11 (Ubuntu 26.04 with GNOME, kernel 6.18.70, Mesa 26.0) on its NVMe disk, 6 GB, December 2026. The [installation guide](install.md#linux)'s lines as they are take a minute and a quarter.
+
+**Twelve cameras in windows at once, every one in time** (seven H.264 cameras at 1080p, one HEVC at 1080p and 25 fps, five HEVC at 2048x1536 to 2560x1440), in percent of one core, all twelve together:
+
+| | |
+|---|---|
+| the HEVC cameras on the board's decoder, the others on the CPU | 389 % |
+| the same on the fast cores alone (`taskset -c 4-7`) | 229 % |
+
+| one camera, `--opengl` | on the CPU | `--accel v4l2request` |
+|---|---|---|
+| H.264, 1080p, 10 fps | 17 % | 20 % |
+| H.264, 1080p, 20 fps | 38 % | 35 % |
+| HEVC, 1080p, 25 fps | 46 % | 40 % |
+| H.264, 2944x1656, 20 fps | 75 % | 66 % |
+| HEVC, 2688x1520, 25 fps | 87 % | 62 % |
+| HEVC, 3840x2160, 25 fps | 166 % on two threads | 74 % |
+
+- **`--accel v4l2request` is for the large and the HEVC cameras**, in their own sections of `cameras.ini`. It needs a [custom FFmpeg](custom-ffmpeg.md#rockchip-boards-the-rk3588s-decoders). A 1080p camera costs the same either way: the decoder takes 1 ms of the CPU's time for a picture, and bringing the picture to memory 6 ms (15 ms for one of 3840x2160), because its memory is read without the CPU's cache.
+- **`taskset -c 4-7 ./sara start`** keeps the cameras on the fast cores. The same copy takes a slow core three times as long.
+- The kernel drives one of the chip's two decoder cores so far. That one gave 147 HEVC or 114 H.264 pictures of 3840x2160 a second.
+- **Recording**: `-e copy`, 6 to 7 % for a 1080p camera at 20 to 25 fps without a window. There is no video encoder for this kernel; with `libx264` the same cameras take 150 % and 285 % at `-preset veryfast`. Sara says so when it falls back to it.
+- `--accel v4l2m2m` is not for this board, and `sara doctor` says which decoders it has.
+- **6 GB is room for a dozen windows** (290 to 360 MB each). With sixteen the board began to swap, and cameras fell behind.
+- On kernel 6.18.65 the board's HDMI outputs stayed dark; 6.18.70 has them.
 
 ## Memory
 

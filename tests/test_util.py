@@ -491,10 +491,45 @@ def test_v4l2_decoders_are_the_devices_that_take_a_stream(monkeypatch):
     _V4L2(monkeypatch, pi4)
     assert util.v4l2_decoders() == ["h263", "h264", "mpeg2video", "mpeg4", "vc1"]
     assert util.accel_obstacle("v4l2m2m", []) is None and util.v4l2_obstacle(["h264"], "Raspberry Pi 4") is None
+    # a Rockchip RK3588 (Orange Pi 5 Plus, kernel 6.18): four decoders, all of them stateless
+    rk = {"/dev/video0": (v.M2M_MPLANE, {10: ["NV12", "YU12"]}), "/dev/video2": (v.M2M_MPLANE, {10: ["MG2S", "VP8F"]}),
+          "/dev/video3": (v.M2M_MPLANE, {10: ["S265", "S264", "VP9F"]}), "/dev/video5": (v.M2M_MPLANE, {10: ["AV1F"]})}
+    _V4L2(monkeypatch, rk)
+    monkeypatch.setattr(util, "board_model", lambda: "Xunlong Orange Pi 5 Plus")
+    assert util.v4l2_decoders() == [] and util.v4l2_stateless() == ["av1", "h264", "hevc", "mpeg2video", "vp8", "vp9"]
+    assert util.accel_obstacle("v4l2m2m", []) == (
+        "this machine has no V4L2 decoder that takes a camera's stream (its decoders, for av1, h264, hevc, mpeg2video, "
+        "vp8, vp9, are of the stateless kind: those are --accel v4l2request's, with an FFmpeg built for it)")
+    assert util.accel_obstacle("v4l2request", []) is None
+    assert [util.listed(["hevc", "h264", "vp9"][:n]) for n in range(4)] == ["", "hevc", "hevc and h264", "hevc, h264 and vp9"]
     _V4L2(monkeypatch, pi5, denied=["/dev/video99"])                    # not in the video group: nothing is known
     assert util.v4l2_decoders() is None and util.accel_obstacle("v4l2m2m", []) is None
     monkeypatch.setattr(util, "LINUX", False)
-    assert util.v4l2_decoders() is None
+    assert util.v4l2_decoders() is None and util.v4l2_stateless() == []
+
+
+def test_a_small_board_is_known_by_its_name_or_its_chip(monkeypatch, tmp_path):
+    monkeypatch.setattr(util, "LINUX", True)
+    said = lambda model, chip: ([(tmp_path / n).write_bytes(t) for n, t in (("model", model), ("compatible", chip))],
+                                util.is_pi_series(str(tmp_path)))[1]
+    assert not util.is_pi_series(str(tmp_path / "a PC has no such folder"))
+    assert said(b"Raspberry Pi 5 Model B Rev 1.1\0", b"raspberrypi,5-model-b\0brcm,bcm2712\0")
+    assert said(b"Xunlong Orange Pi 5 Plus\0", b"xunlong,orangepi-5-plus\0rockchip,rk3588\0")
+    assert said(b"Radxa ROCK 5B\0", b"radxa,rock-5b\0rockchip,rk3588\0")
+    assert not said(b"NVIDIA Jetson Orin Nano\0", b"nvidia,p3768-0000\0nvidia,tegra234\0")
+
+
+def test_a_device_type_that_pyav_has_no_name_for_ends_nothing(monkeypatch):
+    """An FFmpeg with the V4L2 request patches lists one device type more than FFmpeg: PyAV's enumeration
+    answered "99 is not a valid HWDeviceType" where its devices are listed, and no camera started."""
+    from av.codec import hwaccel
+    known = util.hw_devices()
+    monkeypatch.setattr(hwaccel, "hwdevices_available",
+                        lambda: [*known, {99: "v4l2request"}[hwaccel.HWDeviceType(99)]])
+    assert util.hw_devices() == [*known, "v4l2request"]
+    other = hwaccel.HWDeviceType(99)
+    assert other == 99 and other != hwaccel.HWDeviceType.cuda and other.name == "type99"
+    assert hwaccel.HWDeviceType(int(hwaccel.HWDeviceType.drm)) is hwaccel.HWDeviceType.drm      # the others as before
 
 
 

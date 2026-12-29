@@ -172,6 +172,15 @@ def test_a_board_without_a_v4l2_decoder_is_told_what_its_codec_list_means(monkey
     monkeypatch.setattr(doctor, "v4l2_decoders", lambda: [])
     line = [t for t in said() if "V4L2" in t]
     assert len(line) == 1 and "a Raspberry Pi 5 has no H.264 decoder" in line[0] and "decoded on the CPU" in line[0], line
+    # a Rockchip board: which --accel its decoders take, with the wheel and with an FFmpeg that drives them
+    from sara import videoworker
+    monkeypatch.setattr(doctor, "board_model", lambda: "Xunlong Orange Pi 5 Plus")
+    monkeypatch.setattr(doctor, "v4l2_stateless", lambda: ["av1", "h264", "hevc"])
+    line = [t for t in said() if "V4L2" in t]
+    assert len(line) == 1 and "for av1, h264, hevc, are of the stateless kind" in line[0] and "decoded on the CPU" in line[0], line
+    monkeypatch.setattr(videoworker, "listed_codecs", lambda a: ["hevc", "h264", "vp9"] if a == "v4l2request" else [])
+    line = [t for t in said() if "V4L2" in t]
+    assert len(line) == 1 and "--accel v4l2request decodes hevc and h264 on the board's decoder" in line[0], line
     monkeypatch.setattr(doctor, "v4l2_decoders", lambda: ["h264"])             # a Raspberry Pi 4
     assert not [t for t in said() if "V4L2" in t]
     monkeypatch.setattr(doctor, "v4l2_decoders", lambda: [])

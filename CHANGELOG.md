@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-29 — Rockchip boards: `--accel v4l2request`
+
+- **`--accel v4l2request`** decodes on a Rockchip RK3588's own decoders (H.264, HEVC, VP9, AV1), with a mainline kernel and an FFmpeg built for it: [the recipe](docs/custom-ffmpeg.md#rockchip-boards-the-rk3588s-decoders). Tried on an Orange Pi 5 Plus with cameras up to 3840x2160; [what it brings there](docs/raspberry-pi.md#orange-pi-5-plus).
+- No camera started with such an FFmpeg: PyAV has no name for the device and ended with `ValueError: 15 is not a valid HWDeviceType`.
+- `sara doctor` names the board (`[Xunlong Orange Pi 5 Plus]`, where it said `[Raspberry Pi]` for every small board) and says which `--accel` its decoders take. `--accel v4l2m2m` on such a board is answered with the same.
+- A Rockchip board of another name (a Radxa ROCK 5B) is known by its chip.
+
 ## 2026-12-29 — Windows on a busy graphics chip
 
 - **`--opengl` windows on a graphics chip that has more to do than it can**: a window waited for the chip inside the buffer swap, with Python's interpreter lock held, and the camera's decoder waited with it. With twelve windows on an Orange Pi 5 Plus nine cameras fell behind (`the GPU's decoder does not keep up`, or more and more decoder threads); now the window waits with the lock released, and all twelve are in time. Linux; on machines whose graphics chip keeps up (a Raspberry Pi 5 with nine windows, an Intel UHD 600 with eight) nothing changes.

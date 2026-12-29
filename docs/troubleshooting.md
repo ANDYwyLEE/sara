@@ -78,8 +78,10 @@ Run one camera in the foreground with `-l DEBUG` (`./sara run ID -l DEBUG`) and 
 | `this machine has no NVIDIA GPU` / `no Intel GPU` / `no AMD GPU` | `--accel cuda`, `qsv` or `amf` on a machine without a GPU of that maker (a card that was taken out counts as gone though its driver is still installed) | [Graphics cards on Linux](install.md#graphics-cards-on-linux), [Windows](install.md#windows) |
 | `the NVIDIA card runs on the nouveau driver` | `cuda` needs NVIDIA's own driver | [Graphics cards on Linux](install.md#graphics-cards-on-linux); *An old NVIDIA card* in [install.md](install.md#older-systems-and-machines) |
 | `VDPAU decodes through an X display` | the camera was started without one (`sara record`, an ssh login) | `--accel vaapi`, or a window |
-| `this machine has no V4L2 decoder that takes a camera's stream` | `--accel v4l2m2m` on a board without one (a Raspberry Pi 5) | [Raspberry Pi](raspberry-pi.md#which-options) |
+| `this machine has no V4L2 decoder that takes a camera's stream` | `--accel v4l2m2m` on a board without one (a Raspberry Pi 5, a Rockchip board) | [Which options](raspberry-pi.md#which-options) |
 | `no decoder of this FFmpeg build works through a DRM device` | `--accel drm` with the wheel | [custom-ffmpeg.md](custom-ffmpeg.md#raspberry-pi-5-the-boards-hevc-decoder) |
+| `this FFmpeg build was made without v4l2request` | `--accel v4l2request` with the wheel | [custom-ffmpeg.md](custom-ffmpeg.md#rockchip-boards-the-rk3588s-decoders) |
+| `Failed to set 5 control(s) for request …: Bad address (14)`, and an HEVC camera is decoded on the CPU | an FFmpeg for a Rockchip board that was built with another kernel's header than the running one's | copy the header and build again: [custom-ffmpeg.md](custom-ffmpeg.md#rockchip-boards-the-rk3588s-decoders) |
 | `… decodes hevc through a DRM device, and the camera sends h264`, `this machine's V4L2 decoder takes h264, and the camera sends hevc` | a board's decoder that is made for the other codec; it is asked again when the camera sends that one | [Raspberry Pi](raspberry-pi.md#which-options) |
 | `h264_v4l2m2m has not answered for 5 s (…)` | a board's decoder that has no room for one more camera | `gpu_mem` in [Raspberry Pi](raspberry-pi.md#which-options) |
 

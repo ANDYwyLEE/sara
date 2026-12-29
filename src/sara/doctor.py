@@ -27,7 +27,7 @@ HERE = os.path.dirname(SRC)      # the checkout: the code and its git
 from . import places              # noqa: E402  (the user's files: cameras.ini, logs, recordings)
 from .util import (opengl_shortfall, opengl_needs, mask_url, find_secrets, vaapi_node, drm_gpus, pci_gpus, accel_obstacle, DRM_VENDORS,    # noqa: E402,F401
                   NVIDIA_ACCELS, ADAPTER_ACCELS, NVIDIA_VENDOR, dxgi_adapters, nvidia_driver_missing,
-                  wheels_too_new_for_cpu, cpu_message, av_import_help, policy_block, POLICY_HELP, smart_app_control, v4l2_decoders, v4l2_obstacle, board_model,
+                  wheels_too_new_for_cpu, cpu_message, av_import_help, policy_block, POLICY_HELP, smart_app_control, v4l2_decoders, v4l2_stateless, v4l2_obstacle, hw_devices, listed as and_list, board_model,
                   LINUX, WINDOWS, MAC, WSL, MSYS, IS_PI)
 
 NVIDIA_MIN_DRIVER = 570          # the PyPI wheel's NVENC needs this (string in its libavcodec)
@@ -112,7 +112,7 @@ def os_line():
             name = platform.freedesktop_os_release().get("PRETTY_NAME", "Linux")
         except (OSError, AttributeError):
             name = "Linux"
-        tags = [t for t, on in (("WSL", WSL), ("Raspberry Pi", IS_PI)) if on]
+        tags = [t for t, on in (("WSL", WSL), (board_model(), IS_PI)) if on]
         return f"{name}, kernel {platform.release()}, {platform.machine()}" + (f" [{', '.join(tags)}]" if tags else "")
     if MAC:
         return f"macOS {platform.mac_ver()[0]}, {platform.machine()}"
@@ -334,8 +334,7 @@ def ffmpeg_lines():
     if not conf:
         lines[-1] = ("FFmpeg", "configure line not available from this PyAV")
     try:
-        from av.codec.hwaccel import hwdevices_available
-        lines.append(("HW devices", ", ".join(str(x) for x in hwdevices_available()) or "none"))
+        lines.append(("HW devices", ", ".join(hw_devices()) or "none"))
     except Exception as e:
         lines.append(("HW devices", f"n/a ({e})"))
     try:
@@ -470,8 +469,8 @@ def cuda_error():
     Trying is what loads NVIDIA's module where nothing has needed the card yet."""
     try:
         import av
-        from av.codec.hwaccel import HWAccel, hwdevices_available
-        if "cuda" not in [str(d) for d in hwdevices_available()]:
+        from av.codec.hwaccel import HWAccel
+        if "cuda" not in hw_devices():
             return ""
         from . import logsync
         with logsync.av_quiet():
@@ -590,8 +589,8 @@ def vaapi_error(node):
     no VAAPI at all)."""
     try:
         import av
-        from av.codec.hwaccel import HWAccel, hwdevices_available
-        if "vaapi" not in [str(d) for d in hwdevices_available()]:
+        from av.codec.hwaccel import HWAccel
+        if "vaapi" not in hw_devices():
             return ""
         from . import logsync
         os.environ.setdefault("LIBVA_MESSAGING_LEVEL", "0")
@@ -980,15 +979,20 @@ def checks(gl, ffmpeg, gpu, cfg, free, config_path, python=None):
         out.append(("✓", "OpenGL comes from a GPU driver"))
     # a board whose FFmpeg lists V4L2 codecs and whose kernel has no device for them (a Raspberry Pi 5)
     if IS_PI and "_v4l2m2m" in ffmpeg:
-        missing = v4l2_obstacle(v4l2_decoders(), board_model())
+        stateless = v4l2_stateless()
+        missing = v4l2_obstacle(v4l2_decoders(), board_model(), stateless)
         if missing:
+            by, takes = "", []
             try:
                 from .videoworker import listed_codecs
-                drm = listed_codecs("drm")
+                for by in ("v4l2request", "drm"):
+                    takes = [c for c in listed_codecs(by) if by == "drm" or c in stateless]
+                    if takes:
+                        break
             except Exception:
-                drm = []
-            how = (f"--accel drm decodes {' and '.join(drm)} on the board's decoder with this FFmpeg build, anything "
-                   f"else is decoded on the CPU") if drm else "cameras are decoded on the CPU"
+                pass
+            how = (f"--accel {by} decodes {and_list(takes)} on the board's decoder with this FFmpeg build, anything "
+                   f"else is decoded on the CPU") if takes else "cameras are decoded on the CPU"
             out.append(("ℹ", f"{missing}: the ..._v4l2m2m codecs listed above have no device here; {how}, and "
                              f"recorded with libx264"))
     # desktop
@@ -1030,7 +1034,7 @@ def checks(gl, ffmpeg, gpu, cfg, free, config_path, python=None):
                 accels.add(m.group(1).lower())
         if accels and not no_numpy:              # videoworker imports numpy, and would end this report with it
             try:
-                from .videoworker import accel_in_build, listed_codecs, HWACCEL_WHERE_LISTED
+                from .videoworker import accel_in_build, listed_codecs, HWACCEL_WHERE_LISTED, BOARD_BUILD
                 for a in sorted(accels):
                     obstacle = accel_obstacle(a)
                     listed = listed_codecs(a) if a in HWACCEL_WHERE_LISTED else None
@@ -1040,9 +1044,9 @@ def checks(gl, ffmpeg, gpu, cfg, free, config_path, python=None):
                     elif listed is not None and not listed:
                         out.append(("⚠", f"--accel {a} is in cameras.ini but no decoder of this FFmpeg build works "
                                          f"through a {a.upper()} device: software decoding (docs/custom-ffmpeg.md "
-                                         f"builds the one for a Raspberry Pi's HEVC decoder)"))
+                                         f"builds {BOARD_BUILD[a]})"))
                     elif listed:
-                        out.append(("✓", f"--accel {a} decodes {' and '.join(listed)} in this FFmpeg build; "
+                        out.append(("✓", f"--accel {a} decodes {and_list(listed)} in this FFmpeg build; "
                                          f"a camera that sends another codec is decoded in software"))
                     elif obstacle:
                         out.append(("⚠", f"--accel {a} is in cameras.ini but {obstacle}: software decoding"))

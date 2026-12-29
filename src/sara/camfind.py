@@ -778,8 +778,7 @@ def preset_accel():
     if util.MAC:
         return "videotoolbox"
     try:
-        from av.codec.hwaccel import hwdevices_available
-        devices = {str(d) for d in hwdevices_available()}
+        devices = set(util.hw_devices())
     except Exception:
         devices = set()
     try:

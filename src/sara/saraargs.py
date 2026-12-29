@@ -45,7 +45,7 @@ def build_parser():
         "--accel",
         type=str,
         default=None,
-        help='Hardware decoding backend (cuda, qsv, vaapi, videotoolbox, d3d11va, dxva2, rkmpp, v4l2m2m, drm ...)'
+        help='Hardware decoding backend (cuda, qsv, vaapi, videotoolbox, d3d11va, dxva2, v4l2m2m, drm, v4l2request, rkmpp ...)'
     )
     parser.add_argument(
         "--gpu",

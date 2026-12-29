@@ -21,7 +21,7 @@ from PySide6.QtCore import QThread, Signal
 from . import logsync  # installs logging.verbose / logging.trace
 from .mytools import Skipper, FrameRator, Clock
 from .util import (LINUX, MAC, WSL, mask_url, display_url, vaapi_node, short_err as _short_err, hw_err as _hw_err,
-                  accel_obstacle, v4l2_decoders, KNOWN_HWACCELS, cpu_idle, NVIDIA_ACCELS, ADAPTER_ACCELS,
+                  accel_obstacle, v4l2_decoders, hw_devices, listed, KNOWN_HWACCELS, cpu_idle, NVIDIA_ACCELS, ADAPTER_ACCELS,
                   nvidia_driver_missing, answers_for, process_gone)
 from .codec_names import get_friendly_codec_name
 from . import camsource
@@ -39,11 +39,11 @@ from .relay import Sound
 from .showing import GONE_S as SHOWN_GONE_S
 
 import av
-from av.codec.hwaccel import HWAccel, hwdevices_available
+from av.codec.hwaccel import HWAccel
 from av.codec.context import ThreadType
 from .logsync import recent_av_errors
 
-HWACCELS = [str(x) for x in hwdevices_available()]
+HWACCELS = hw_devices()
 try:
     CODECS_AVAILABLE = set(av.codecs_available)
 except Exception:
@@ -61,8 +61,12 @@ HWACCEL_DEDICATED_ONLY = {"qsv", "vulkan", "opencl"}
 # A DRM device is attached where the build's decoder for the stream lists it among its hardware
 # configurations, and nowhere else.  FFmpeg with Raspberry Pi's patches decodes HEVC that way on the
 # board's own decoder (V4L2's request API; docs/custom-ffmpeg.md): a 2160p picture took 6.5 ms of CPU on a
-# Pi 5 in place of 42 ms.  The wheels list it for no decoder.
-HWACCEL_WHERE_LISTED = {"drm"}
+# Pi 5 in place of 42 ms.  The wheels list it for no decoder.  "v4l2request" is the same interface in the
+# patches other boards' decoders are driven with (Rockchip's: H.264, HEVC, AV1, VP9).
+HWACCEL_WHERE_LISTED = {"drm", "v4l2request"}
+# What builds the decoder of such a device into FFmpeg (docs/custom-ffmpeg.md), for the lines that say it is not there.
+BOARD_BUILD = {"drm": "the one that decodes HEVC on a Raspberry Pi's decoder",
+               "v4l2request": "the one for a Rockchip board's decoders"}
 # Decoders that are told the stream's pixel format before they are opened.  FFmpeg's own av1 decoder, which
 # decodes through a device and not otherwise, opened with a VideoToolbox or a VA-API device and then gave no
 # picture (VideoToolbox: "Invalid argument" for every second packet) until its context had the format the
@@ -226,7 +230,8 @@ def hwaccel_listed(codec, accel: str) -> bool:
     try:
         if isinstance(codec, str):
             codec = av.Codec(codec, "r")
-        return any(c.device_type.name == accel for c in codec.hardware_configs)
+        # by FFmpeg's name for it: PyAV has none for the device of a patched FFmpeg (util.hw_devices)
+        return any(c.device_type.name == accel or f"device_type={accel} " in repr(c) for c in codec.hardware_configs)
     except Exception:
         return False
 
@@ -1517,13 +1522,13 @@ class VideoWorker(QThread):
         for it (util.accel_obstacle).  None: it is worth trying."""
         a = self.accel.lower()
         if not accel_in_build(a):
-            custom = "; docs/custom-ffmpeg.md builds one that has it" if a in ("vaapi", "vdpau") else ""
+            custom = "; docs/custom-ffmpeg.md builds one that has it" if a in ("vaapi", "vdpau", "v4l2request") else ""
             return f"this FFmpeg build was made without {a} (it has: {', '.join(HWACCELS) or 'none'}{custom})"
         if a == "vdpau" and not os.environ.get("DISPLAY"):
             return "VDPAU decodes through an X display, and this camera runs without one (--accel vaapi does not need it)"
         if a in HWACCEL_WHERE_LISTED and not listed_codecs(a):
             return (f"no decoder of this FFmpeg build works through a {a.upper()} device (docs/custom-ffmpeg.md "
-                    f"builds the one that decodes HEVC on a Raspberry Pi's decoder)")
+                    f"builds {BOARD_BUILD[a]})")
         return accel_obstacle(a)
 
     def _accel_not_for(self, codec):
@@ -1532,14 +1537,14 @@ class VideoWorker(QThread):
         camera, and asked again when it sends another codec.  None: it is worth trying."""
         a = self.accel.lower()
         if a in HWACCEL_WHERE_LISTED and not hwaccel_listed(hwaccel_decoder(codec, a), a):
-            return (f"this FFmpeg build decodes {' and '.join(listed_codecs(a))} through a {a.upper()} device, "
+            return (f"this FFmpeg build decodes {listed(listed_codecs(a))} through a {a.upper()} device, "
                     f"and the camera sends {codec.name}")
         if a == "v4l2m2m":
             # a Raspberry Pi 4's is for H.264: an HEVC camera met FFmpeg's "Could not find a valid device"
             # at every connection, and a new try every five minutes
             takes = v4l2_decoders()
             if takes and codec.name not in takes:
-                return f"this machine's V4L2 decoder takes {' and '.join(takes)}, and the camera sends {codec.name}"
+                return f"this machine's V4L2 decoder takes {listed(takes)}, and the camera sends {codec.name}"
         return None
 
     def _hw_failed(self, reason, codec_name, never=False):
