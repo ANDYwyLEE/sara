@@ -847,9 +847,11 @@ def test_only_the_main_thread_of_sara_stream_takes_its_signals(tmp_path):
     try:
         first = p.stderr.readline().decode()
         deadline = time.monotonic() + 10
-        while len(blocked()) < 3 and time.monotonic() < deadline:   # (its own helper and the stand-in camera)
+        threads = blocked()                        # (its own helper and the stand-in camera; and the main thread
+        while ((len(threads) < 3 or signal.SIGTERM in threads[p.pid])   # blocks them itself while it starts one)
+               and time.monotonic() < deadline):
             time.sleep(0.02)
-        threads = blocked()
+            threads = blocked()
         p.send_signal(signal.SIGTERM)
         p.stdout.read()
         rest = p.stderr.read().decode()
