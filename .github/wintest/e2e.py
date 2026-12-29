@@ -230,7 +230,8 @@ def main():
         make_clip(os.path.join(out, "cam1.mp4"), audio=True)
         make_clip(os.path.join(out, "cam2.mp4"), audio=False)
         mlog = open(os.path.join(out, "mediamtx.log"), "w")
-        procs.append(subprocess.Popen([a.mediamtx, os.path.join(out, "mediamtx.yml")], stdout=mlog, stderr=mlog))
+        procs.append(subprocess.Popen([a.mediamtx, os.path.join(out, "mediamtx.yml")], stdout=mlog, stderr=mlog,
+                                      cwd=out))                 # (it writes a certificate where it is started)
         time.sleep(2)
         for cam in ("cam1", "cam2"):
             flog = open(os.path.join(out, f"ffmpeg-{cam}.log"), "w")
