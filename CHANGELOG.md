@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-30 — `sara listen` on cameras that send no sound alone
+
+- A camera that sends its sound only together with the picture (Sonoff cameras with the firmware sonoff-hack) is asked for both, and the picture is thrown away. It said "the camera did not answer, or stopped sending" for ever. The first sound comes after about 12 seconds there.
+- `--json`: the first line (`"ok": true`) comes with the first sound, not with the camera's promise of one.
+
 ## 2026-12-30 — `sara doctor` without a sound server
 
 - `sara doctor` looks at the sound in a program of its own with 15 seconds' time, as at OpenGL. On a machine with PipeWire's ALSA plugin and no sound server that answers (over ssh, nobody at the desktop) it could stand still for ever, about once in 200 times.
