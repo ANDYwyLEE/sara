@@ -139,15 +139,18 @@ opts = --accel drm
 
 ## Rockchip boards: the RK3588's decoders
 
-An Orange Pi 5 Plus (Rockchip RK3588) decodes H.264, HEVC, VP9 and AV1 in hardware. With a mainline kernel (Armbian's `current`; `ls /dev/mpp_service` finds nothing there) its decoders are driven through V4L2's request API, which FFmpeg does not have; the patches of the [LibreELEC](https://github.com/LibreELEC/LibreELEC.tv) project add it to FFmpeg 9.0. Built and run on that board with Armbian 26.11 (Ubuntu 26.04, kernel 6.18.70), December 2026.
+An Orange Pi 5 Plus (Rockchip RK3588) decodes H.264, HEVC, VP9 and AV1 in hardware. With a mainline kernel (Armbian's `current`; `ls /dev/mpp_service` finds nothing there) its decoders are driven through V4L2's request API, which FFmpeg does not have; the patches of the [LibreELEC](https://github.com/LibreELEC/LibreELEC.tv) project add it to FFmpeg 9.0. Built and run on that board in December 2026 with two systems: Armbian 26.11 (Ubuntu 26.04, kernel 6.18.70) and Orange Pi's own Ubuntu 26.04 image (1.2.2, kernel 6.18.49).
 
 ```bash
 sudo apt install -y build-essential nasm pkg-config python3-dev libx264-dev libx265-dev libopus-dev libdav1d-dev \
-    libgnutls28-dev libsrt-gnutls-dev libdrm-dev libudev-dev linux-headers-current-rockchip64
+    libgnutls28-dev libsrt-gnutls-dev libdrm-dev libudev-dev
+# the headers of the board's own kernel, one of the two:
+sudo apt install -y linux-headers-current-rockchip64                       # Armbian
+sudo apt install -y /opt/linux-headers-next-rockchip-rk3588_*_arm64.deb    # Orange Pi's own image: it brings the file
 
 mkdir -p ~/deps/uapi/linux && cd ~/deps
 # the interface as the board's own kernel has it, not as the system's newer headers do (see below)
-cp "$(ls -d /usr/src/linux-headers-*-rockchip64 | sort -V | tail -1)/include/uapi/linux/v4l2-controls.h" uapi/linux/
+cp "$(ls -d /usr/src/linux-headers-*-rockchip* | sort -V | tail -1)/include/uapi/linux/v4l2-controls.h" uapi/linux/
 
 curl -LO https://ffmpeg.org/releases/ffmpeg-9.0.3.tar.xz && tar xf ffmpeg-9.0.3.tar.xz && cd ffmpeg-9.0.3
 P=https://raw.githubusercontent.com/LibreELEC/LibreELEC.tv/a1e6e9b72abfbef95f935bf2192ed5d0a6554e39/packages/multimedia/ffmpeg/patches
@@ -175,10 +178,11 @@ opts = --opengl --accel v4l2request
 ```
 
 - The log says `First frame (h264 + v4l2request hwaccel, HW)`, and `./sara doctor` names what the board decodes. What it saves is in [Orange Pi 5 Plus](raspberry-pi.md#orange-pi-5-plus).
-- **The kernel's own header matters.** The part of the interface that carries HEVC's reference picture sets had another form in Armbian's 6.18 kernel than in kernel 7.0, whose headers Ubuntu 26.04 installs. Built with those, HEVC cameras failed with `Failed to set 5 control(s) for request …: Bad address (14)` and were decoded on the CPU, or were handed wrong values that happened not to matter. After a change to another kernel series, copy the header and build again.
-- The pictures are the CPU's, value for value: 100 of 100 from each of four live cameras (H.264 at 1080p and 2944x1656, HEVC at 2688x1520 and 3840x2160, the last one in tiles), and test videos in H.264 with and without B-frames, HEVC and AV1.
+- **The kernel's own header matters.** The part of the interface that carries HEVC's reference picture sets had another form in both systems' 6.18 kernel than in kernel 7.0, whose headers Ubuntu 26.04 installs. Built with those, HEVC cameras failed with `Failed to set 5 control(s) for request …: Bad address (14)` and were decoded on the CPU, or were handed wrong values that happened not to matter. After a change to another kernel series, copy the header and build again.
+- The pictures are the CPU's, value for value: 100 of 100 from each of four live cameras (H.264 at 1080p and 2944x1656, HEVC at 2688x1520 and 3840x2160, the last one in tiles), and test videos in H.264 with and without B-frames, HEVC and AV1. On Orange Pi's image the same held for three HEVC cameras (2048x1536, 2560x1440, 3840x2160) and the test videos.
 - A line with `FAILED` from one of the two `patch` commands means another FFmpeg version than 9.0.3.
-- Rockchip's own kernels (5.10 and 6.1, with `/dev/mpp_service`: Orange Pi's Ubuntu 22.04 and Debian 12 images, Armbian's `vendor`) have another interface, Rockchip's MPP, and `--accel rkmpp` with an FFmpeg built for that. It has not been tried here. Orange Pi's Ubuntu 26.04 and Debian 13 images have Linux 6.18 with the same decoder drivers as here, by their settings; they have not been tried either.
+- Rockchip's own kernels (5.10 and 6.1, with `/dev/mpp_service`: Orange Pi's Ubuntu 22.04 and Debian 12 images, Armbian's `vendor`) have another interface, Rockchip's MPP, and `--accel rkmpp` with an FFmpeg built for that. It has not been tried here, nor has Orange Pi's Debian 13 image, which has the kernel of its Ubuntu 26.04.
+- Orange Pi's Ubuntu 26.04 comes with an FFmpeg for these decoders in `/opt/orangepi/kodi-ffmpeg`, for its Kodi. It is 8.0.1, too old for the PyAV that Sara installs (19.1 does not compile with it) and without x264: build the one above.
 
 ## Windows (MSYS2 UCRT64)
 

@@ -86,7 +86,7 @@ One camera at full screen, or two or three in windows, with `--opengl`.
 
 ## Orange Pi 5 Plus
 
-A Rockchip RK3588: four fast cores (Cortex-A76), four slow ones (A55), a Mali-G610 and decoders of its own. Run with Armbian 26.11 (Ubuntu 26.04 with GNOME, kernel 6.18.70, Mesa 26.0) on its NVMe disk, 6 GB, December 2026. The [installation guide](install.md#linux)'s lines as they are take a minute and a quarter.
+A Rockchip RK3588: four fast cores (Cortex-A76), four slow ones (A55), a Mali-G610 and decoders of its own. Run on its NVMe disk, 6 GB, in December 2026, with Armbian 26.11 (Ubuntu 26.04 with GNOME, kernel 6.18.70, Mesa 26.0), where the figures below are from, and with Orange Pi's own Ubuntu 26.04 image (kernel 6.18.49, Mesa 26.2), where the same steps and options work. The [installation guide](install.md#linux)'s lines as they are take 40 to 75 seconds.
 
 **Twelve cameras in windows at once, every one in time** (seven H.264 cameras at 1080p, one HEVC at 1080p and 25 fps, five HEVC at 2048x1536 to 2560x1440), in percent of one core, all twelve together:
 

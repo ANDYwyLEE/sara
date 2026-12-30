@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-31 — Orange Pi's own Ubuntu 26.04 image
+
+- Docs: Sara runs on it as on Armbian, with `--accel v4l2request` too (kernel 6.18.49): [the recipe](docs/custom-ffmpeg.md#rockchip-boards-the-rk3588s-decoders) says where its kernel headers are, and why the FFmpeg it brings does not do.
+
 ## 2026-12-30 — a crash leaves its place in the log
 
 - A camera whose process dies in compiled code (a graphics driver, FFmpeg, Qt) writes what each of its threads was doing to its log, files and line numbers only, with Python 3.14 the compiled functions too (Linux, macOS). One had ended after 23 hours with nothing but `corrupted size vs. prev_size while consolidating`.
