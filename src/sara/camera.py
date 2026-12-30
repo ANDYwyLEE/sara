@@ -4,6 +4,7 @@ import os
 import sys
 import signal
 import logging
+import faulthandler
 
 from .util import cpu_message      # util imports nothing compiled
 if cpu_message():                 # PySide6 or numpy built for a newer CPU: importing them would end this
@@ -113,6 +114,12 @@ def start_keeper(config, camera_id, core):
 if __name__ == "__main__":
     utf8_stdio()             # logs/ID.log is this stdout: UTF-8 on Windows too, emoji and all
     if os.name != "nt":
+        # A crash in compiled code (a driver, FFmpeg, Qt) ends the process without a word, or with one line of
+        # glibc's: this writes what every thread was doing, file and line only, and the signal goes on as before.
+        # Not on Windows: there it also reports exceptions that Qt and the sound system handle themselves.
+        if sys.stderr is not None:
+            try: faulthandler.enable()
+            except (OSError, ValueError, RuntimeError): pass    # a stderr without a file
         from . import cams
         os.umask(cams.umask())   # recordings, snapshots, logs, window settings: this user's only (SARA_UMASK)
     camera_id, argv, config = expand_camera(sys.argv[1:])

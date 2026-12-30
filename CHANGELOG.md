@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-30 — a crash leaves its place in the log
+
+- A camera whose process dies in compiled code (a graphics driver, FFmpeg, Qt) writes what each of its threads was doing to its log, files and line numbers only, with Python 3.14 the compiled functions too (Linux, macOS). One had ended after 23 hours with nothing but `corrupted size vs. prev_size while consolidating`.
+
 ## 2026-12-30 — `sara listen` on cameras that send no sound alone
 
 - A camera that sends its sound only together with the picture (Sonoff cameras with the firmware sonoff-hack) is asked for both, and the picture is thrown away. It said "the camera did not answer, or stopped sending" for ever. The first sound comes after about 12 seconds there.

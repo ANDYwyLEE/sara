@@ -7,6 +7,7 @@ import sys
 import time
 
 import av
+import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WINDOWS = os.name == "nt"
@@ -115,3 +116,31 @@ def test_frame_threads_survive_the_end_of_a_connection(test_clip, tmp_path):
             p.kill()
             p.wait()
     assert "Traceback" not in log.read_text(errors="replace")
+
+
+@pytest.mark.skipif(WINDOWS, reason="signals")
+def test_a_crash_leaves_the_threads_in_the_log(test_clip, tmp_path):
+    """glibc ends a process with a damaged heap by SIGABRT and one line without a place (2026-12-30): the log then
+    says what each thread was doing, and the exit status is still the signal's."""
+    log = tmp_path / "crash.log"
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=os.path.join(ROOT, "src"))
+    # no core file of this one: it is asked for
+    code = ("import resource, os, sys; resource.setrlimit(resource.RLIMIT_CORE, (0, 0)); "
+            "os.execv(sys.executable, [sys.executable, '-u', '-m', 'sara.camera', *sys.argv[1:]])")
+    with open(log, "w") as f:
+        p = subprocess.Popen([sys.executable, "-c", code, "--headless", "-i", str(test_clip), "-n", "crash", "-l", "INFO"],
+                             cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT)
+    try:
+        deadline = time.time() + 40
+        while time.time() < deadline and p.poll() is None and "First frame" not in log.read_text(errors="replace"):
+            time.sleep(0.2)
+        assert p.poll() is None, log.read_text(errors="replace")
+        time.sleep(1)
+        p.send_signal(signal.SIGABRT)
+        assert p.wait(20) == -signal.SIGABRT
+    finally:
+        if p.poll() is None:
+            p.kill(); p.wait()
+    text = log.read_text(errors="replace")
+    assert "Fatal Python error: Aborted" in text, text
+    assert "videoworker.py" in text and "camera.py" in text, text
