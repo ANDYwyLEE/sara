@@ -178,7 +178,7 @@ opts = --opengl --accel v4l2request
 - **The kernel's own header matters.** The part of the interface that carries HEVC's reference picture sets had another form in Armbian's 6.18 kernel than in kernel 7.0, whose headers Ubuntu 26.04 installs. Built with those, HEVC cameras failed with `Failed to set 5 control(s) for request …: Bad address (14)` and were decoded on the CPU, or were handed wrong values that happened not to matter. After a change to another kernel series, copy the header and build again.
 - The pictures are the CPU's, value for value: 100 of 100 from each of four live cameras (H.264 at 1080p and 2944x1656, HEVC at 2688x1520 and 3840x2160, the last one in tiles), and test videos in H.264 with and without B-frames, HEVC and AV1.
 - A line with `FAILED` from one of the two `patch` commands means another FFmpeg version than 9.0.3.
-- A kernel from the maker (5.10 or 6.1, with `/dev/mpp_service`) has another interface, Rockchip's MPP, and `--accel rkmpp` with an FFmpeg built for that. It has not been tried here.
+- Rockchip's own kernels (5.10 and 6.1, with `/dev/mpp_service`: Orange Pi's Ubuntu 22.04 and Debian 12 images, Armbian's `vendor`) have another interface, Rockchip's MPP, and `--accel rkmpp` with an FFmpeg built for that. It has not been tried here. Orange Pi's Ubuntu 26.04 and Debian 13 images have Linux 6.18 with the same decoder drivers as here, by their settings; they have not been tried either.
 
 ## Windows (MSYS2 UCRT64)
 
