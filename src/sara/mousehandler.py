@@ -92,7 +92,7 @@ class MouseHdlr:
             elif self.p.in_bt(pos, 4):
                 self.p.toggle_help()
             return
-        if e.modifiers() & Qt.ControlModifier and self.p.zoomer.is_zoom():
+        if e.modifiers() & Qt.ControlModifier and self.p.zoomer.movable():
             self._pan = pos                     # Ctrl-drag moves the zoomed region, not the window
             self.p.setCursor(Qt.ClosedHandCursor)
             return
@@ -146,7 +146,7 @@ class MouseHdlr:
         if self.p.in_bt_zone(pos):
             self.p.setCursor(Qt.PointingHandCursor)
             return
-        if e.modifiers() & Qt.ControlModifier and self.p.zoomer.is_zoom():
+        if e.modifiers() & Qt.ControlModifier and self.p.zoomer.movable():
             self.p.setCursor(Qt.OpenHandCursor)
             return
         if self.p.is_fullscreen():

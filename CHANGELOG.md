@@ -9,6 +9,14 @@
 - **Shift+F** (or **Shift+F11**): the camera over all the monitors together, as on a video wall; the same keys, F or Esc return the window to its place. The window manager is told which monitors a fullscreen window covers (`_NET_WM_FULLSCREEN_MONITORS`), so panels are covered too; a desktop that does not know that message, and Windows, macOS and native Wayland windows, keep fullscreen to one monitor and a line over the picture says so.
 - Tried on eight monitors in two rows, of one size and of three: windows over every edge and corner, moved by keys and mouse, resized, fullscreen, closed and opened again.
 
+### Fit, fill, stretch
+
+- **Z** goes round three ways to show a picture that has not the window's shape: whole with the desktop beside it (as until now), cut until nothing is left beside it, or stretched. It works in a window, fullscreen and over all the monitors, and is remembered per camera. A cut picture moves with Ctrl-drag and Shift+Arrow.
+- A few words over the picture (Z, a camera that cannot be moved) are dark only behind the words, and larger in a large window. They darkened the whole picture.
+- **Home** shows the whole picture. It left the zoomed region as it was, which was not to be seen at that size: made wider afterwards, the window showed the picture growing with it up to the region's shape, and only then bars.
+- **Middle-click** takes the bars away whatever was zoomed before. With a region as wide as the picture it did nothing at the sides.
+- **Right-click** cuts the bars off the window and keeps what is shown. Zoomed, it cut the window to the region and took the picture around it along, also where there were no bars.
+
 ### Fixed: recordings of a Raspberry Pi 4's encoder with PyAV 19.2
 
 - PyAV 19.2.0 (1 January 2027) no longer takes a header for an encoder that is open. `h264_v4l2m2m` hands its header out as its first packet, so with that version an MP4 of it could not be read and an MKV or FLV was not begun. That encoder is now kept apart from the file, whose stream is given the header (as with `-e copy`). Tried on a Raspberry Pi 4 with PyAV 19.1 and 19.2: MP4, MKV, FLV and MPEG-TS, with and without audio.

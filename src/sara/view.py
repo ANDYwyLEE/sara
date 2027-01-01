@@ -5,14 +5,14 @@ import sys
 import logging
 import time
 
-from PySide6.QtCore import Qt, QTimer, Slot, Signal, QEvent, QSize, QRect
+from PySide6.QtCore import Qt, QTimer, Slot, Signal, QEvent, QSize, QRect, QRectF
 from PySide6.QtGui import QGuiApplication, QImage, QPainter, QColor, QPen, QFont, QWindow, QSurfaceFormat
 
 try: from PySide6.QtOpenGL import QOpenGLWindow
 except ImportError:
     from PySide6.QtGui import QOpenGLWindow
 
-from .zoomer import Zoomer
+from .zoomer import FITS, Zoomer
 from .mousehandler import MouseHdlr
 from .keyhandler import KeyHdlr
 from .helper import Helper
@@ -147,7 +147,8 @@ class Sara(QOpenGLWindow):
         if self.wm:
             logging.info(f"[Sara] {self.wm.name}: placing the window through the compositor's IPC")
         self.store = WindowStore()                 # this window's own file: no lock shared with other windows
-        saved_geom, saved_zoom = self.store.read(self.url_hash)
+        saved_geom, saved_zoom, saved_fit = self.store.read(self.url_hash)
+        if saved_fit in FITS: self.zoomer.fitting = saved_fit
         g = geometry or saved_geom                 # --geometry (a layout) wins over the remembered place
         pg = parse_geom(g) if g else None
         # A native Wayland window cannot learn or set its own position (the compositor places it; Qt
@@ -292,7 +293,8 @@ class Sara(QOpenGLWindow):
             self.z_ratio = self._zoom_ratio()
         self.vid_sz = (w, h)
         ww, wh = self._widget_wh()
-        self.zoomer = Zoomer(w, h, ww, wh)
+        fitting, self.zoomer = self.zoomer.fitting, Zoomer(w, h, ww, wh)
+        self.zoomer.fitting = fitting
         rx, ry, rw, rh = self.z_ratio
         if (rx, ry, rw, rh) != (0.0, 0.0, 1.0, 1.0):
             # round(), not int(): the ratios were written from whole pixels, int() lost one now and then
@@ -377,7 +379,8 @@ class Sara(QOpenGLWindow):
         if df is not None:
             img = df.to_qimage()
             if img is not None and not img.isNull():
-                src = self.zoomer.view_rect().toRect() if self.zoomer.is_zoom() else img.rect()
+                px, py, pw, ph = self.zoomer.part()
+                src = QRectF(px * img.width(), py * img.height(), pw * img.width(), ph * img.height()).toRect()
                 r = self._pic_ratio()
                 if wh < ww / r: h = wh; w = round(h * r)
                 else: w = ww; h = round(w / r)
@@ -447,7 +450,7 @@ class Sara(QOpenGLWindow):
         self.osd_txt = img
 
     def set_hlp(self, text=None, size=None):
-        """The help over the picture, or a few words of say() in the size of the status texts (`size`)."""
+        """The help over the picture, or a few words of say() in their `size`, dark only behind the words."""
         if not self.is_running: return
         if not text:
             # Helper.off() emits None through a Signal(str), which arrives here as "": treat both as
@@ -465,8 +468,6 @@ class Sara(QOpenGLWindow):
         p = QPainter(img)
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setRenderHint(QPainter.TextAntialiasing, True)
-        p.fillRect(0, 0, w, h, QColor(0, 0, 0, 160))
-        p.setPen(QColor(255, 255, 255))
         max_w = int(w * 0.8)
         flags = Qt.AlignLeft | Qt.TextWordWrap
         br = _fit_font(p, MONO, fsize, min(_min, fsize), max_w, h, flags, text)
@@ -474,6 +475,8 @@ class Sara(QOpenGLWindow):
         y = int((h - br.height()) / 2)
         if y < 0: y = 0
         draw_rect = QRect(x, y, br.width(), br.height())
+        p.fillRect(draw_rect.adjusted(-fsize, -fsize // 2, fsize, fsize // 2) if size else QRect(0, 0, w, h), QColor(0, 0, 0, 160))
+        p.setPen(QColor(255, 255, 255))
         p.drawText(draw_rect, flags, text)
         p.end()
         self.osd_hlp = img
@@ -553,7 +556,7 @@ class Sara(QOpenGLWindow):
 
     def pan_region(self, fx, fy):
         """Shift+Arrow: move the zoomed region by a fraction of what is shown (+fx: see more to the right)."""
-        if not self.zoomer.is_zoom(): return
+        if not self.zoomer.movable(): return
         ww, wh = self._widget_wh()
         self.zoomer.pan(-fx * ww, -fy * wh)
         self.set_bt()
@@ -564,6 +567,13 @@ class Sara(QOpenGLWindow):
         self.zoomer.reset()
         self.set_bt()
         self.update()
+
+    def next_fit(self):
+        """Z: the whole picture, the window filled with it, or the picture pulled to the window's shape."""
+        self.zoomer.next_fit()
+        self.set_bt()
+        self.say({"fit": "Fit: the whole picture", "fill": "Fill: the picture cut to the window",
+                  "stretch": "Stretch: the picture in the window's shape"}[self.zoomer.fitting], 2.0)
 
     def place(self, geometry=None, zoom=None, fullscreen=None, screen=None, front=False):
         """Put the window where it is asked, while it runs (`sara layout apply`, `sara place`, via control.py):
@@ -712,7 +722,7 @@ class Sara(QOpenGLWindow):
         """A few words over the picture, for a moment."""
         if self.helper.is_on():
             self.helper.off()
-        self.set_hlp(text, 14)
+        self.set_hlp(text, max(14, min(self._widget_wh()) // 55))     # (to be read on a wall of monitors too)
         self.update()
         self._said = said = object()
 
@@ -885,7 +895,7 @@ class Sara(QOpenGLWindow):
             self._persist(force=True)
 
     def _state_strings(self):
-        """('x,y,w,h', 'rx,ry,rw,rh') to keep on record. The geometry is the normal one also while the
+        """('x,y,w,h', 'rx,ry,rw,rh', fit or None) to keep on record. The geometry is the normal one also while the
         window is fullscreen or maximized, and the place the user chose while a monitor change holds it.
         Until the first frame the zoom is the remembered (or --zoom) one, never a guess: the decoder's
         frame size is 0 then, and again during every reconnect, which used to write 0,0,1,1 over the zoom."""
@@ -897,15 +907,15 @@ class Sara(QOpenGLWindow):
         else:
             geom = _geom_str(self._normal_geometry())
         rx, ry, rw, rh = self._zoom_ratio()
-        return geom, f'{rx},{ry},{rw},{rh}'
+        fit = self.zoomer.fitting
+        return geom, f'{rx},{ry},{rw},{rh}', None if fit == FITS[0] else fit
 
     def _persist(self, force=False):
         """Write geometry/zoom to the window's file when they changed since the last write (always with force)."""
         state = self._state_strings()
         if state == self._persisted and not force:
             return
-        geom, zoom = state
-        self.store.write(self.url_hash, geom, zoom)
+        self.store.write(self.url_hash, *state)
         self._persisted = state
 
     def _persist_if_changed(self):
@@ -1188,14 +1198,15 @@ class Sara(QOpenGLWindow):
         self._fullscrn_flag = self.wall = False
         self.set_bg(self._border_color())
 
-    def max_screen(self):
+    def max_screen(self, vid_ratio=None):
+        """The window as large as its monitor lets a picture of that shape be (the camera's own if not given)."""
         vw, vh = self._vid_wh()
         if vw <= 0 or vh <= 0: return
         self._placed_by_user()
         if self.is_fullscreen(): self.show_normal()
 
         x, y, sw, sh = self._own_screen().getRect()
-        vid_ratio = vw / vh
+        vid_ratio = vid_ratio or vw / vh
         sc_ratio = sw / sh
         if sc_ratio > vid_ratio: nh = sh; nw = int(nh * vid_ratio)
         else: nw = sw; nh = int(nw / vid_ratio)
@@ -1206,12 +1217,13 @@ class Sara(QOpenGLWindow):
         else: self.fullscreen()
 
     def cut_widget(self):
+        """Right click: the bars beside the picture go, and what is shown stays."""
         vw, vh = self._vid_wh()
         if vw <= 0 or vh <= 0: return
         self._placed_by_user()
-        if self.is_fullscreen(): self.max_screen(); return
+        r = self.zoomer.ratio()
+        if self.is_fullscreen(): self.max_screen(r); return
 
-        r = self.zoomer.roi_ratio()
         ow, oh = self._widget_wh()
         if oh < ow / r: nw, nh = round(oh * r), oh
         else: nw, nh = ow, round(ow / r)
@@ -1220,8 +1232,11 @@ class Sara(QOpenGLWindow):
         self._geom(nx, ny, nw, nh)
 
     def center_orig(self):
+        """Home: the whole picture at its own size. A region left from before would show in it only once the window
+        is made wider: the picture grew with the window for a while and then stood still."""
         vw, vh = self._vid_wh()
         if vw <= 0 or vh <= 0: return
+        self.reset_zoom()
         self._placed_by_user()
         if self.is_fullscreen(): self.show_normal()
 

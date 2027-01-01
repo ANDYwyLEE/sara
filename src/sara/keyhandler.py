@@ -80,6 +80,9 @@ class KeyHdlr:
             if self.p.is_fullscreen(): self.p.show_normal()
             else: self.p.fullscreen()
 
+        elif k == Qt.Key_Z:
+            self.p.next_fit()
+
         elif k == Qt.Key_S:
                 self.p.snapshot()
 

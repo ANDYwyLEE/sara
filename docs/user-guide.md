@@ -238,6 +238,7 @@ Status text in the window ("Connecting…", "Failed: …", "Stream error: …") 
 | `H / F1` | Show or hide the help/controls overlay. |
 | `F / F11` | Toggle fullscreen mode, on the monitor that holds most of the window. |
 | `Shift+F / Shift+F11` | The picture over all the monitors together, as on a video wall, and back (X11). |
+| `Z` | What fills the window beside the picture: nothing (fit), the picture cut (fill) or stretched; in a window, fullscreen and over all monitors. |
 | `A / F5` | Enable or disable audio playback. |
 | `R / F7` | Toggle video recording to disk. |
 | `T / F8` | Toggle transmitting live stream (e.g. YouTube, Twitch). |
@@ -246,7 +247,7 @@ Status text in the window ("Connecting…", "Failed: …", "Stream error: …") 
 | `C` | Move the camera itself (ONVIF): arrows turn, I and O zoom with its lens, PgUp and PgDn focus, Home, 1 to 9 its presets; C or ESC ends it. |
 | `P` | Print the stream URL (the password only to a terminal, masked in a log file). |
 | `ESC` | Reset the zoom; leave fullscreen. |
-| `Home` | Reset to the video’s original 1:1 size, centred on screen. |
+| `Home` | The whole video at its original 1:1 size, centred on screen (resets the zoom). |
 | `Up/Down/Left/Right` | Move the window by one grid step. |
 | `Ctrl + Arrow` | Grow the window on that edge by one grid step. |
 | `Alt + Arrow` | Shrink the window on that edge by one grid step. |
@@ -269,8 +270,8 @@ Window moves and resizes happen in grid steps (`-g`, default 20 px) and are clam
 |---|---|
 | `Wheel` | Zoom in (push the wheel away) or out (pull it toward you) around the cursor; a trackpad pinch on macOS too. |
 | `Double Click` | Toggle fullscreen mode. |
-| `Right Click` | Fit the window to the video (or the zoomed region). |
-| `Middle Click` | Make what the window shows the zoomed region (unzoomed: cut the video to the window shape). |
+| `Right Click` | Cut the bars beside the picture off the window; what is shown stays. |
+| `Middle Click` | Cut the picture to the window’s shape: the bars go, and what is shown becomes the zoomed region. |
 | `Drag` | Move the window. |
 | `Border Drag` | Resize the window. |
 | `Top-Left Corner` | Show the control strip (stream, record, audio, help). |
@@ -290,7 +291,19 @@ This needs an X11 window and a window manager that knows `_NET_WM_FULLSCREEN_MON
 
 Pushing the wheel away zooms in and pulling it toward you zooms out, 10 % per notch, around the cursor (high-resolution wheels and touchpads by the fraction of a notch they report); **I**/**O** (or **+**/**−**) zoom around the centre. On macOS, "natural scrolling" is taken into account so the hand's movement means the same, and a trackpad pinch zooms by exactly what the fingers do. `SARA_WHEEL_INVERT = 1` in `[env]` reverses the wheel. The zoomed region is a crop of the decoded frame, rendered at full window resolution, and it is remembered per camera (see [settings](#window-places)). **Esc** resets it.
 
-The zoom is a *region* of the picture, not a magnification. Resizing the window keeps the region and shows it at the new size; where the window is wider or taller than the region, the picture around the region fills the extra space instead of black bars (the region itself is always shown whole; black appears only where the frame runs out). Narrowing the window back shows exactly the region again, so a window can be moved, enlarged to full screen and shrunk again without touching the zoom. **Ctrl-drag** and **Shift+Arrow** move the region inside the window; the wheel, **I**/**O** and these act on what is shown, so after a resize the surroundings that came into view become part of the region. Middle-click makes what is shown the region (unzoomed: cuts the video to the window's shape); right-click resizes the window to the region's own aspect ratio.
+The zoom is a *region* of the picture, not a magnification. Resizing the window keeps the region and shows it at the new size; where the window is wider or taller than the region, the picture around the region fills the extra space instead of black bars (the region itself is always shown whole; black appears only where the frame runs out). Narrowing the window back shows exactly the region again, so a window can be moved, enlarged to full screen and shrunk again without touching the zoom. **Ctrl-drag** and **Shift+Arrow** move the region inside the window; the wheel, **I**/**O** and these act on what is shown, so after a resize the surroundings that came into view become part of the region. Middle-click makes what is shown the region, cut to the window's shape where there are bars; **Home** and **Esc** show the whole picture again.
+
+### Fit, fill, stretch
+
+Where the picture has not the window's shape, **Z** goes round three ways, in a window, fullscreen (**F**) and over all the monitors (**Shift+F**) alike:
+
+| | The picture | Its proportions |
+|---|---|---|
+| **fit** (the default) | whole, with the desktop faintly beside it | kept |
+| **fill** | cut until nothing is left beside it; **Ctrl-drag** and **Shift+Arrow** move the cut | kept |
+| **stretch** | whole, pulled to the window's shape | not kept |
+
+A 16:9 camera on a 21:9 monitor loses a quarter of its height with *fill*, a time stamp in a corner perhaps too, and becomes a third wider with *stretch*. The way is remembered per camera, as its window's place is (a saved layout keeps place and zoom). To take the bars away for once: middle-click cuts the picture to the window, right-click cuts the window to the picture.
 
 Recording and streaming always use the full frame, never the zoomed view.
 

@@ -1558,7 +1558,7 @@ def settings_dir():
 
 
 class WindowStore:
-    """A camera window's place and zoom on record: one small INI file per window, named by the hash of the
+    """A camera window's place, zoom and fit (zoomer.FITS) on record: one small INI file per window, named by the hash of the
     camera URL, under <settings_dir>/windows.  One file per window because processes that close at the
     same moment must not wait for one another: QSettings locks its file and retries with sleeps doubling
     from 0.1 s to 5 s, and thirteen windows closing on one shared file took up to 45 s to exit."""
@@ -1574,20 +1574,20 @@ class WindowStore:
         return None if v in (None, "") else str(v)
 
     def read(self, h):
-        """(geometry, zoom) as 'x,y,w,h' / 'rx,ry,rw,rh' strings, each None when not on record."""
+        """(geometry, zoom, fit) as 'x,y,w,h' / 'rx,ry,rw,rh' / 'fill' strings, each None when not on record."""
         from PySide6.QtCore import QSettings
         p = self.path(h)
         if not os.path.exists(p):
-            return None, None
+            return None, None, None
         s = QSettings(p, QSettings.IniFormat)
-        return self._text(s.value("geometry")), self._text(s.value("zoom"))
+        return tuple(self._text(s.value(key)) for key in ("geometry", "zoom", "fit"))
 
-    def write(self, h, geometry, zoom):
-        """Write both values (a None removes that value); the file is created on first use."""
+    def write(self, h, geometry, zoom, fit=None):
+        """Write the values (a None removes that value); the file is created on first use."""
         from PySide6.QtCore import QSettings
         os.makedirs(self.dir, exist_ok=True)
         s = QSettings(self.path(h), QSettings.IniFormat)
-        for key, v in (("geometry", geometry), ("zoom", zoom)):
+        for key, v in (("geometry", geometry), ("zoom", zoom), ("fit", fit)):
             if v is None: s.remove(key)
             else: s.setValue(key, str(v))
         s.sync()

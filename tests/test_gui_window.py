@@ -95,12 +95,12 @@ def make(app, request):
     from sara.view import Sara
     made = []
 
-    def _make(geom=None, zoom=None, key=None, cls=Sara, **kw):
+    def _make(geom=None, zoom=None, key=None, cls=Sara, fit=None, **kw):
         cls = headless(cls)
         key = key or f"t_{request.node.name}"[:60]
         store = WindowStore()
         if geom is None and zoom is None: store.remove(key)
-        else: store.write(key, geom, zoom)
+        else: store.write(key, geom, zoom, fit)
         core = FakeCore(key)
         w = cls(core, **kw)
         app.processEvents()
@@ -213,7 +213,7 @@ def test_exit_while_fullscreen_keeps_the_normal_geometry(make, app):
     assert stored(core)[0] == "200,100,320,180"
     w.zoomer.zoom(None, 1)                       # zooming in fullscreen is kept
     w.cleanup()                                  # sara stop / Ctrl-C while fullscreen
-    geom, zoom = stored(core)
+    geom, zoom, _ = stored(core)
     assert geom == "200,100,320,180"
     assert ratios(zoom) != (0.0, 0.0, 1.0, 1.0)
 
@@ -1104,7 +1104,7 @@ def test_place_moves_and_zooms_a_running_window(make, app):
     assert w.geometry() == QRect(200, 150, 800, 450)
     assert w.zoomer.getRect() == (0, 0, 960, 540)
     w._persist_if_changed()
-    assert stored(core) == ("200,150,800,450", "0.0,0.0,0.5,0.5")
+    assert stored(core) == ("200,150,800,450", "0.0,0.0,0.5,0.5", None)
     w.place(None, "0,0,1,1")                     # zoom only: back to the whole picture
     assert not w.zoomer.is_zoom()
 
@@ -1420,3 +1420,62 @@ def test_the_picture_over_all_the_monitors_together_and_back(make, app, monkeypa
     del monitors[1]                                                     # one monitor: fullscreen as ever
     w.toggle_wall()
     assert w.is_fullscreen() and not w.wall and len(said) == 1
+
+
+# ---------------------------------------------------------------- what fills the window beside the picture (Z)
+
+def test_z_fills_the_window_and_is_remembered(make, app):
+    w, core = make("50,50,720,240", None)
+    core.connected(1920, 1080)
+    assert w._pic_ratio() == pytest.approx(16 / 9)
+    seen = []
+    for _ in range(3):
+        key(w, Qt.Key_Z)
+        seen.append((w.zoomer.fitting, round(w._pic_ratio(), 3)))
+    assert seen == [("fill", 3.0), ("stretch", 3.0), ("fit", 1.778)]
+    key(w, Qt.Key_Z)
+    w._persist_if_changed()
+    assert stored(core)[2] == "fill" and ratios(stored(core)[1]) == (0, 0, 1, 1)      # (no zoom goes on record for it)
+    core.reconnecting(); core.connected(1280, 720)                                    # another size: the fit stays
+    assert w.zoomer.fitting == "fill" and w._pic_ratio() == pytest.approx(3)
+    again, core = make("50,50,720,240", None, fit="stretch")
+    assert again.zoomer.fitting == "stretch"
+    again._persist_if_changed()                                                       # before the first frame too
+    assert stored(core)[2] == "stretch"
+
+
+def test_home_shows_the_whole_picture_so_that_a_wider_window_has_bars_at_once(make, app):
+    w, core = make("100,100,640,240", None)
+    core.connected(320, 180)
+    Mouse(w).press(320, 120, button=Qt.MiddleButton)             # cut to the window: a region as wide as the picture
+    assert w.zoomer.is_zoom()
+    key(w, Qt.Key_Home); app.processEvents()
+    assert not w.zoomer.is_zoom() and (w.width(), w.height()) == (320, 180)
+    for width in (340, 400, 640):
+        w.resize(width, 180); app.processEvents()
+        assert w._pic_ratio() == pytest.approx(16 / 9), width
+
+
+def test_right_click_cuts_the_bars_and_nothing_of_the_picture(make, app):
+    w, core = make("50,50,400,225", "0.25,0.25,0.5,0.5")
+    core.connected(1920, 1080)
+    m = Mouse(w)
+    w.resize(500, 225); app.processEvents()                       # no bars: the picture around the region fills it
+    m.press(200, 100, button=Qt.RightButton); app.processEvents()
+    assert (w.width(), w.height()) == (500, 225)
+    w.resize(790, 180); app.processEvents()                       # wider than the picture can fill
+    shown = w.zoomer.view_rect().getRect()
+    m.press(200, 100, button=Qt.RightButton); app.processEvents()
+    assert w.height() == 180 and w.width() == round(180 * shown[2] / shown[3]) < 790
+    assert w.zoomer.view_rect().getRect() == pytest.approx(shown, abs=3)
+
+
+def test_words_over_the_picture_leave_it_bright(make, app):
+    w, core = make("50,50,720,400", None)
+    core.connected(1920, 1080)
+    key(w, Qt.Key_Z)
+    said = w.osd_hlp
+    assert not said.isNull() and said.pixelColor(3, 3).alpha() == 0                   # dark behind the words alone
+    assert said.pixelColor(said.width() // 2, said.height() // 2).alpha() > 100
+    w.set_hlp("the help")
+    assert w.osd_hlp.pixelColor(3, 3).alpha() > 100                                   # the help still darkens it all

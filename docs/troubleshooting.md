@@ -98,7 +98,7 @@ Run one camera in the foreground with `-l DEBUG` (`./sara run ID -l DEBUG`) and 
 | Sara's windows have a blank icon on the task bar; the log has Qt's `Failed to register with host portal … App info not found for 'sara'` | a Wayland desktop's task bar (and Qt's portal) look an application up by a desktop entry, and Sara has none until it is asked for | `sara desktop install` (Linux): the entry and the icon go into `~/.local/share`; windows opened after that have the icon |
 | colours slightly off (greenish skin tones) | camera signals no colour space | Sara assumes BT.709 above 576 lines, BT.601 below; cameras that lie cannot be helped without `-vf colorspace=…` |
 | high CPU though `--accel` is given | the camera is decoded on the CPU all the same: `sara status` then has a line that begins with `!` and says why (a codec or profile the GPU does not decode, a driver that is missing); or the window is drawn without `--opengl`, and the CPU converts every picture | what the line names; `--opengl`; `-f 10`; or `--ffmpeg "-skip_frame nokey"` for a cheap preview of a camera you do not record (recordings and streams get the same one frame per key picture) |
-| the window is huge on a 4K camera | windows default to the saved geometry, first run uses 320×180 | **Home** gives 1:1, right-click fits, **PgUp** shrinks |
+| the window is huge on a 4K camera | windows default to the saved geometry, first run uses 320×180 | **Home** gives 1:1, right-click cuts bars off, **PgUp** shrinks |
 | control strip never appears | the mouse must enter the top-left corner of the *video area* (not the letterbox) | press **H** instead, or widen the window |
 
 ## Recording and streaming

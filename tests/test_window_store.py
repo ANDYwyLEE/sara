@@ -16,14 +16,14 @@ def store(tmp_path):
 
 def test_write_read_remove(store, tmp_path):
     assert store.dir == str(tmp_path / "windows")
-    assert store.read("abc") == (None, None)
+    assert store.read("abc") == (None, None, None)
     assert store.write("abc", "1,2,300,200", "0,0,1,1")
-    assert store.read("abc") == ("1,2,300,200", "0,0,1,1")
+    assert store.read("abc") == ("1,2,300,200", "0,0,1,1", None)
     assert os.path.exists(store.path("abc")) and store.hashes() == ["abc"]
     store.write("abc", "5,6,300,200", None)                     # a None removes that value
-    assert store.read("abc") == ("5,6,300,200", None)
+    assert store.read("abc") == ("5,6,300,200", None, None)
     store.remove("abc")
-    assert store.read("abc") == (None, None) and store.hashes() == []
+    assert store.read("abc") == (None, None, None) and store.hashes() == []
 
 
 def test_settings_dir_is_qts_user_settings_folder():

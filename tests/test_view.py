@@ -89,7 +89,7 @@ def test_a_picture_in_lines_longer_than_itself_is_painted_as_the_picture():
     painted = []
     for df in (DisplayFrame.from_rgba_array(exact), DisplayFrame.from_rgba_array(lines, 300)):
         stub = SimpleNamespace(is_running=True, curr_df=df, _widget_wh=lambda: (300, 180), _pic_ratio=lambda: 300 / 180,
-                               zoomer=SimpleNamespace(is_zoom=lambda: False), _draw_osd=lambda p: None)
+                               zoomer=SimpleNamespace(part=lambda: (0, 0, 1, 1)), _draw_osd=lambda p: None)
         img = QImage(300, 180, QImage.Format_RGBA8888)
         img.fill(0)
         p = QPainter(img)

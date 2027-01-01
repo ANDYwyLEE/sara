@@ -2,11 +2,21 @@
 import logging
 from PySide6.QtCore import QRectF, QPointF
 
+# What becomes of a picture that has not the window's shape (key Z): shown whole with bars beside it, cut until
+# there are none, or pulled to the window's shape.
+FITS = ("fit", "fill", "stretch")
+
+
+def _within(v, low, high):
+    return min(max(low, v), high)
+
+
 class Zoomer(QRectF):
     """The zoomed region of the picture, in frame pixels (the rectangle itself). It is what the user chose
     and what is remembered; what the window shows is view_rect(): the region widened to the window's
     shape, so resizing the window keeps the region and reveals the picture around it, and narrowing the
-    window back shows exactly the region again. The wheel and Ctrl-drag act on what is shown."""
+    window back shows exactly the region again. The wheel and Ctrl-drag act on what is shown.
+    `fitting` (one of FITS) says what is done where that leaves bars; the region knows nothing of it."""
     def __init__(self, w_video: int, h_video: int, w_widget: int, h_widget: int):
         super().__init__(0, 0, w_video, h_video)
 
@@ -14,6 +24,8 @@ class Zoomer(QRectF):
         self.h_video = h_video
         self.w_widget = w_widget
         self.h_widget = h_widget
+        self.fitting = FITS[0]
+        self.cut_at = (0.5, 0.5)        # fill: which part of a picture too wide or too tall: 0 one end, 1 the other
         self._scale_cache = 1.0
         self._calc_scale()
         logging.trace(
@@ -41,6 +53,7 @@ class Zoomer(QRectF):
 
     def reset(self):
         self.setRect(0,0, self.w_video, self.h_video)
+        self.cut_at = (0.5, 0.5)
         self._calc_scale()
         logging.debug(
             f"[Zoomer] reset: {self.getRect()}, "
@@ -52,7 +65,19 @@ class Zoomer(QRectF):
         """The window changed size: the region stays, the scale follows (see view_rect)."""
         self.w_widget = w
         self.h_widget = h
-        self.zoom(None, 0)
+        self._calc_scale()
+
+    def next_fit(self):
+        """Z: the next of FITS."""
+        self.fitting = FITS[(FITS.index(self.fitting) + 1) % len(FITS)]
+        self.cut_at = (0.5, 0.5)
+        self._calc_scale()
+
+    def _to_window(self, r, at=(0.5, 0.5)):
+        """The largest part of r that has the window's shape, its middle or the part `at` says."""
+        wr = self.w_widget / self.h_widget
+        w, h = min(r.width(), r.height() * wr), min(r.height(), r.width() / wr)
+        return QRectF(r.x() + (r.width() - w) * at[0], r.y() + (r.height() - h) * at[1], w, h)
 
     def _set(self, r: QRectF):
         self.setRect(r.x(), r.y(), r.width(), r.height())
@@ -60,18 +85,28 @@ class Zoomer(QRectF):
     def view_rect(self) -> QRectF:
         """What the window shows: the region widened about its centre to the window's shape, so the
         space a resize adds shows the picture around the region instead of black bars. It stops at the
-        frame's edges (shifted, not cut) and only the part no picture can fill is letterboxed. The
-        region itself is always shown whole."""
+        frame's edges (shifted, not cut) and only the part no picture can fill is letterboxed, and the
+        region itself is shown whole: "fit". "fill" cuts what would leave bars; "stretch" shows the region
+        as it is, in the window's shape."""
         vw, vh, ww, wh = self.w_video, self.h_video, self.w_widget, self.h_widget
-        if not self.is_zoom() or ww <= 0 or wh <= 0 or vw <= 0 or vh <= 0:
+        if ww <= 0 or wh <= 0 or vw <= 0 or vh <= 0:
             return QRectF(0, 0, vw, vh)
         x, y, w, h = self.x(), self.y(), self.width(), self.height()
+        if self.fitting == "stretch" or not self.is_zoom():
+            whole = QRectF(x, y, w, h)
+            return self._to_window(whole, self.cut_at) if self.fitting == "fill" else whole
         wr = ww / wh
         if w / h < wr: nw, nh = min(vw, h * wr), h      # window wider than the region: more at the sides
         else: nw, nh = w, min(vh, w / wr)                # taller: more above and below
         nx = min(max(0.0, x + (w - nw) / 2), vw - nw)
         ny = min(max(0.0, y + (h - nh) / 2), vh - nh)
-        return QRectF(nx, ny, nw, nh)
+        v = QRectF(nx, ny, nw, nh)
+        return self._to_window(v, self.cut_at) if self.fitting == "fill" else v
+
+    def part(self):
+        """What the window shows, as fractions of the picture: (x, y, width, height)."""
+        v, vw, vh = self.view_rect(), self.w_video or 1, self.h_video or 1
+        return v.x() / vw, v.y() / vh, v.width() / vw, v.height() / vh
 
     def scale(self):
         return self._scale_cache
@@ -96,45 +131,67 @@ class Zoomer(QRectF):
         return x != 0 or y != 0 or w != vw  or h != vh
 
     def ratio(self):
-        """Aspect ratio of what is shown (the region widened to the window: view_rect)."""
+        """Aspect ratio the picture has in the window (the region widened to it: view_rect)."""
         v = self.view_rect()
+        if self.fitting == "stretch" and self.w_widget > 0 and self.h_widget > 0:
+            return self.w_widget / self.h_widget
         return v.width() / v.height() if v.height() > 0 else 1
 
-    def roi_ratio(self):
-        """Aspect ratio of the region itself (right click sizes the window to it)."""
-        w, h = self.width(), self.height()
-        return w / h if h > 0 else 1
+    def movable(self):
+        """Whether there is more of the picture than the window shows: a zoomed region, or a cut ("fill")."""
+        v = self.view_rect()
+        return self.is_zoom() or self.w_video - v.width() > 1 or self.h_video - v.height() > 1
 
     def pan(self, dx, dy):
         """Ctrl-drag: move the region by a pointer movement of (dx, dy) window pixels, the picture
-        following the pointer; it stops at the frame's edges."""
-        if not self.is_zoom(): return
-        self._set(self.view_rect())              # what is shown is what moves
-        self._calc_scale()
-        s = self._scale_cache or 1.0
-        w, h = self.width(), self.height()
-        x = min(max(0.0, self.x() - dx / s), self.w_video - w)
-        y = min(max(0.0, self.y() - dy / s), self.h_video - h)
-        self.setRect(x, y, w, h)
-        self._calc_scale()
+        following the pointer; it stops at the frame's edges. Unzoomed and cut, the cut moves."""
+        if not self.movable(): return
+        v = self.view_rect()                     # what is shown is what moves
+        sx = sy = self._scale_cache or 1.0
+        if self.fitting == "stretch": sx, sy = self.w_widget / v.width(), self.h_widget / v.height()
+        room_x, room_y = self.w_video - v.width(), self.h_video - v.height()
+        x, y = _within(v.x() - dx / sx, 0.0, room_x), _within(v.y() - dy / sy, 0.0, room_y)
+        if self.is_zoom():
+            self.setRect(x, y, v.width(), v.height())
+            self._calc_scale()
+        else: self._cut_from(x, y, room_x, room_y)
+
+    def _cut_from(self, x, y, room_x, room_y):
+        self.cut_at = tuple(_within(p / room, 0.0, 1.0) if room > 0 else 0.5 for p, room in ((x, room_x), (y, room_y)))
 
     def fit_widget(self):
-        """Middle click. Zoomed: the region becomes what is shown, the picture a resize revealed included.
-        Unzoomed: the picture cut to the window's shape (no bars)."""
-        if self.is_zoom():
-            self.set_rect(self.view_rect())
+        """Middle click: the region becomes what is shown, the picture a resize revealed included, cut to the
+        window's shape where there are bars."""
+        v = self.view_rect()
+        if self.fitting == "fit":
+            cut = self._to_window(v)
+            if v.width() - cut.width() >= 1 or v.height() - cut.height() >= 1: v = cut
+        elif not self.is_zoom(): return          # nothing beside the picture, and no region to take over
+        self.set_rect(v)
+
+    def _zoom_without_bars(self, pos, step):
+        """zoom() where the picture fills the window ("fill", "stretch"): what is shown grows or shrinks around
+        the pointer and keeps its shape; it is moved, not cut, at the frame's edges."""
+        v, vw, vh = self.view_rect(), self.w_video, self.h_video
+        k = (10 / 11) ** step
+        w, h = v.width() * k, v.height() * k
+        if step > 0 and (w < 50 or h < 30): return
+        if self.fitting == "fill" and (w >= vw or h >= vh):     # out as far as it goes: no region any more
+            self.reset()
+            full = self.view_rect()
+            room_x, room_y = vw - full.width(), vh - full.height()
+            self._cut_from(v.center().x() - full.width() / 2, v.center().y() - full.height() / 2, room_x, room_y)
             return
-        ww, wh = self.w_widget, self.h_widget
-        x, y, w, h = self.getRect()
-        w_ratio = ww / wh
-        v_ratio = w / h
-        if w_ratio > v_ratio: nw = w; nh = nw / w_ratio
-        else: nh = h; nw = nh * w_ratio
-        x1, y1 = x + (w - nw) // 2, y + (h - nh) // 2
-        self.setRect(x1, y1 , nw, nh)
+        w, h = min(w, vw), min(h, vh)
+        fx = 0.5 if pos is None else _within(pos.x() / self.w_widget, 0.0, 1.0)
+        fy = 0.5 if pos is None else _within(pos.y() / self.h_widget, 0.0, 1.0)
+        self.setRect(_within(v.x() + (v.width() - w) * fx, 0.0, vw - w), _within(v.y() + (v.height() - h) * fy, 0.0, vh - h), w, h)
         self._calc_scale()
 
     def zoom(self, pos, step):
+        if self.fitting != "fit":
+            self._zoom_without_bars(pos, step)
+            return
         if step != 0 and self.is_zoom():
             self._set(self.view_rect())          # zoom from what is shown, not from the region alone
         if pos == None:
