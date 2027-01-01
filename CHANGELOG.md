@@ -9,6 +9,10 @@
 - **Shift+F** (or **Shift+F11**): the camera over all the monitors together, as on a video wall; the same keys, F or Esc return the window to its place. The window manager is told which monitors a fullscreen window covers (`_NET_WM_FULLSCREEN_MONITORS`), so panels are covered too; a desktop that does not know that message, and Windows, macOS and native Wayland windows, keep fullscreen to one monitor and a line over the picture says so.
 - Tried on eight monitors in two rows, of one size and of three: windows over every edge and corner, moved by keys and mouse, resized, fullscreen, closed and opened again.
 
+### Fixed: recordings of a Raspberry Pi 4's encoder with PyAV 19.2
+
+- PyAV 19.2.0 (1 January 2027) no longer takes a header for an encoder that is open. `h264_v4l2m2m` hands its header out as its first packet, so with that version an MP4 of it could not be read and an MKV or FLV was not begun. That encoder is now kept apart from the file, whose stream is given the header (as with `-e copy`). Tried on a Raspberry Pi 4 with PyAV 19.1 and 19.2: MP4, MKV, FLV and MPEG-TS, with and without audio.
+
 ## 2026-12-31 — Orange Pi's own Ubuntu 26.04 image
 
 - Docs: Sara runs on it as on Armbian, with `--accel v4l2request` too (kernel 6.18.49): [the recipe](docs/custom-ffmpeg.md#rockchip-boards-the-rk3588s-decoders) says where its kernel headers are, and why the FFmpeg it brings does not do.

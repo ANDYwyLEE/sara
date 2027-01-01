@@ -79,6 +79,7 @@ BITRATE_NEEDED = ("_mf", "_v4l2m2m")
 # with all of them out the encoder stands ("All capture buffers returned to userspace").  Their packets
 # are copied as they come.
 DEVICE_PACKET_ENCODERS = ("_v4l2m2m",)
+GLOBAL_HEADER = 0x40        # AVFMT_GLOBALHEADER: a file's format wants the codec's header in its own
 
 
 def _default_bitrate(width, height, fps):
@@ -103,8 +104,8 @@ def _only_param_sets(data, hevc):
         i = j + 3
 
 
-def _own_packet(packet):
-    """A copy of an encoder's packet in memory of its own (DEVICE_PACKET_ENCODERS)."""
+def _own_packet(packet, stream=None):
+    """A copy of an encoder's packet in memory of its own (DEVICE_PACKET_ENCODERS), for `stream`."""
     p = av.Packet(bytes(packet))
     p.pts, p.dts = packet.pts, packet.dts
     if packet.duration:
@@ -112,8 +113,8 @@ def _own_packet(packet):
     if packet.time_base is not None:
         p.time_base = packet.time_base
     p.is_keyframe = packet.is_keyframe
-    if packet.stream is not None:
-        p.stream = packet.stream
+    if stream or packet.stream is not None:
+        p.stream = stream or packet.stream
     return p
 
 
@@ -1080,13 +1081,45 @@ class AVWriter:
         self.v_frames += 1
         self._after_video(out_t)
 
+    _apart = None           # the stream that encodes, where it is not the file's own (_encoder_apart)
+
+    def _encoding(self):
+        return self._apart or self.v_stream
+
+    def _encoder_apart(self):
+        """An encoder whose header comes as its first packet (_takes_headers) is kept apart from the file: PyAV
+        takes a header for a stream until its encoder opens (19.2; until the file's header is written before),
+        and this one's is known after that.  So the encoder belongs to a container that is never written, and
+        the file's stream is made from it as from a camera's (_setup_copy): no codec is opened for it."""
+        apart = av.open(io.BytesIO(), "w", format="mp4")
+        self._apart = apart.add_stream(self.v_encoder, rate=self.fps)
+        if not self.container.format.flags & GLOBAL_HEADER:
+            self._apart.codec_context.flags &= ~int(av.codec.context.Flags.global_header)
+        self.v_stream = self.container.add_stream_from_template(self._apart, opaque=True)
+        try: self.v_stream.time_base = self.V_TB
+        except Exception as e: logging.debug(f"[AVWriter] time_base not settable: {e}")
+
+    def _describe(self):
+        """The file's stream says what the encoder that is apart from it was set to."""
+        encodes, writes = self._apart.codec_context, self.v_stream.codec_context
+        for name in ("width", "height", "pix_fmt", "framerate", "bit_rate", "sample_aspect_ratio", "color_range",
+                     "colorspace", "color_primaries", "color_trc", "codec_tag"):
+            try:
+                value = getattr(encodes, name)
+                if value: setattr(writes, name, value)
+            except Exception as e:
+                logging.debug(f"[AVWriter] the stream's {name} not settable: {e}")
+
     def _setup_video(self, v_tag):
         hw = _encoder_hwaccel(self.v_encoder, self._device_gpu)
-        if hw is not None:
+        self._apart = None
+        if self.v_encoder.lower().endswith(DEVICE_PACKET_ENCODERS):
+            self._encoder_apart()
+        elif hw is not None:
             self.v_stream = self.container.add_stream(self.v_encoder, rate=self.fps, hwaccel=hw)
         else:
             self.v_stream = self.container.add_stream(self.v_encoder, rate=self.fps)
-        v_ctx = self.v_stream.codec_context
+        v_ctx = self._encoding().codec_context
         v_ctx.width = self.width
         v_ctx.height = self.height
         v_ctx.pix_fmt = _get_best_pix_fmt(self.v_encoder)
@@ -1264,6 +1297,8 @@ class AVWriter:
                 continue
             if not self._video_started:
                 if self.v_stream is not None and packet.stream is self.v_stream:
+                    if self._apart is not None:
+                        self._describe()
                     if not self.copy and self._takes_headers(packet):
                         continue
                     self._video_started = True
@@ -1281,8 +1316,8 @@ class AVWriter:
         """Is this packet, the encoder's first, the stream's header and not a picture?  FFmpeg's V4L2
         encoders, asked for a global header (MP4, FLV), put the parameter sets into a packet of their own
         and leave the extradata empty: an MP4 written from that has no avcC and its first sample is no
-        picture, so nothing plays it (Raspberry Pi 4, h264_v4l2m2m).  The packet becomes the encoder's
-        extradata, which the muxer is given with the first packet that is written."""
+        picture, so nothing plays it (Raspberry Pi 4, h264_v4l2m2m).  The packet becomes the extradata of
+        the file's stream, which the muxer is given with the first packet that is written."""
         ctx = self.v_stream.codec_context
         try:
             if ctx.extradata:
@@ -1422,15 +1457,15 @@ class AVWriter:
         if self._colour is None:
             self._colour = _frame_colour(frame)
         while True:
-            ctx, f = self.v_stream.codec_context, self._fit(frame, pts)
+            ctx, f = self._encoding().codec_context, self._fit(frame, pts)
             if ctx.is_open and self.v_frames:
-                packets = self.v_stream.encode(f)
+                packets = self._encoding().encode(f)
                 break
             opened = ctx.is_open
             if not opened:
                 self._carry_colour(ctx, f)
             try:
-                packets = self.v_stream.encode(f)        # the first call opens the encoder
+                packets = self._encoding().encode(f)     # the first call opens the encoder
                 break
             except Exception as e:
                 # An encoder that opens and does not take its first picture is one that does not open.  A
@@ -1443,7 +1478,7 @@ class AVWriter:
         self.v_frames += 1
         if not self._v_opts_checked:
             self._v_opts_checked = True
-            self._report_unused(self.v_stream.codec_context, "video encoder", self._applied_v)
+            self._report_unused(self._encoding().codec_context, "video encoder", self._applied_v)
 
     def encoder_note(self):
         """For `sara status`: the encoder in use when it is not the one that was asked for (-e, or the
@@ -1475,7 +1510,7 @@ class AVWriter:
 
     def _owned(self, packets):
         if packets and self.v_encoder.lower().endswith(DEVICE_PACKET_ENCODERS):
-            return [_own_packet(p) for p in packets]
+            return [_own_packet(p, self._apart and self.v_stream) for p in packets]
         return packets
 
     def _carry_colour(self, ctx, frame):
@@ -1555,7 +1590,8 @@ class AVWriter:
             w, h = o.width - o.width % 2, o.height - o.height % 2
             if (w, h) != (self.width, self.height):
                 self.width, self.height = w, h
-                self.v_stream.codec_context.width, self.v_stream.codec_context.height = w, h
+                ctx = self._encoding().codec_context
+                ctx.width, ctx.height = w, h
             logging.info(f"[AVWriter] -vf '{self.vf}' -> {w}x{h} {o.format.name}")
         return out
 
@@ -1675,7 +1711,7 @@ class AVWriter:
             pending, self._pending = self._pending, []
             self._mux(pending)
         if self.v_frames and self.v_stream and not self.copy:
-            self._mux(self._owned(self.v_stream.encode()))
+            self._mux(self._owned(self._encoding().encode()))
         if self.a_frames and self.a_stream:
             self._mux(self.a_stream.encode())
         if self._held_audio:                          # no video packet ever came out
@@ -1706,7 +1742,7 @@ class AVWriter:
         of one thread per core, and a Graph and its filter contexts refer to each other: only the cyclic
         garbage collector frees them, and in a long-running process it may not run a full collection for
         hours.  A stream that reconnected 20 times in a morning kept 315 idle threads and 85 MB."""
-        self.container = self.v_stream = self.a_stream = None
+        self.container = self.v_stream = self.a_stream = self._apart = None
         self._a_conv = self.graph = None
         self._pending, self._held_audio = [], []
         t = time.monotonic()

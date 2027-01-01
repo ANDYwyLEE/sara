@@ -505,39 +505,46 @@ def _split_first(packets):
     return [hdr, pic] + list(packets[1:])
 
 
-@pytest.mark.parametrize("movflags", ["", "+frag_keyframe+empty_moov+default_base_moof"])
-def test_parameter_sets_that_come_as_a_packet_become_the_mp4_header(tmp_path, movflags):
+@pytest.mark.parametrize("name, mux", [("v.mp4", {}), ("v.mp4", {"movflags": "+faststart"}), ("v.mkv", {}),
+                                       ("v.flv", {}), ("v.ts", {})])
+def test_parameter_sets_that_come_as_a_packet_become_the_files_header(tmp_path, monkeypatch, name, mux):
     """FFmpeg's V4L2 encoders, asked for a global header, send SPS/PPS as a first packet of their own and
     leave the extradata empty: the MP4 had no avcC and a first sample that is no picture (Raspberry Pi 4).
-    Here libx264 without its global header plays that encoder; what is written must read as any MP4."""
-    path = str(tmp_path / "v.mp4")
-    out = av.open(path, "w", format="mp4", options={"movflags": movflags} if movflags else {})
-    st = out.add_stream("libx264", rate=10)
-    st.codec_context.width, st.codec_context.height, st.codec_context.pix_fmt = 320, 180, "yuv420p"
-    ctx = st.codec_context
-    ctx.flags &= ~int(av.codec.context.Flags.global_header)      # headers inside the stream, none in the context
-    ctx.options = {"bf": "0", "tune": "zerolatency"}
-    packets = []
-    for i in range(12):
-        f = av.VideoFrame.from_ndarray(np.full((180, 320, 3), 20 * i, np.uint8), format="rgb24").reformat(format="yuv420p")
-        f.pts = i
-        packets += st.encode(f)
-    packets += st.encode(None)
-    assert not ctx.extradata
-    packets = _split_first(packets)
-    assert avwriter._only_param_sets(bytes(packets[0]), False)
+    PyAV 19.2 takes no header for an encoder that is open, so that encoder is kept apart from the file.
+    Here libx264 without its global header plays it; what is written must read as any other file, with the
+    camera's full range said in it."""
+    monkeypatch.setattr(avwriter, "DEVICE_PACKET_ENCODERS", ("libx264",))
+    path = str(tmp_path / name)
+    w = avwriter.AVWriter(None, path=path, width=320, height=180, fps=10, encoder="libx264",
+                          enc_v_opts={"bf": "0", "tune": "zerolatency"}, mux_opts=dict(mux), audio_enable=False)
+    wants = name != "v.ts"                          # (MPEG-TS has its header in front of each key picture)
+    ctx = w._apart.codec_context
+    assert bool(int(ctx.flags) & int(av.codec.context.Flags.global_header)) == wants
+    ctx.flags &= ~int(av.codec.context.Flags.global_header)
+    owned, sent = w._owned, []
 
-    w = avwriter.AVWriter.__new__(avwriter.AVWriter)
-    w.v_stream, w.v_encoder, w._video_started, w._held_audio, w._audio_pending = st, "libx264", False, [], False
-    written = []
-    w._write = lambda p: (written.append(p), out.mux(p))
-    w._mux(packets)
-    out.close()
-    assert len(written) == 12 and bytes(ctx.extradata) == bytes(packets[0])
+    def hands_out(packets):
+        if wants and packets and not sent:
+            packets = _split_first(packets)
+            assert avwriter._only_param_sets(bytes(packets[0]), False)
+        sent.extend(packets)
+        return owned(packets)
+
+    w._owned = hands_out
+    for f in frames(12, rate=10):
+        f.color_range = 2
+        w.write_video(f)
+    assert w._apart is not None and not w.v_stream.codec_context.is_open
+    w.close()
+    assert w._apart is None and len(sent) == 12 + wants
     with av.open(path) as c:
         v = c.streams.video[0]
-        assert bytes(v.codec_context.extradata)[:1] == b"\x01"            # an avcC, as every player expects
-        assert sum(1 for _ in c.decode(v)) == 12
+        head = bytes(v.codec_context.extradata or b"")
+        assert head[:1] == (b"\x01" if wants else b"\0")                   # an avcC, as every player expects
+        assert (v.codec_context.width, v.codec_context.height) == (320, 180)
+        got = list(c.decode(v))
+        assert len(got) == 12 and [round(f.time, 2) for f in got][:3] == [round(got[0].time + i / 10, 2) for i in range(3)]
+        assert int(got[0].color_range) == 2
 
 
 def test_a_first_packet_with_a_picture_is_written_as_it_is():
