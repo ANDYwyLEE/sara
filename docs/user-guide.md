@@ -282,7 +282,7 @@ Where the platform cannot move or resize a window itself (border resize on macOS
 
 **F** makes the window fullscreen on the monitor that holds most of it. **Shift+F** spreads the camera over all the monitors together, as on a video wall: to have one camera large for a moment. The same keys, **F** or **Esc** return the window to its place.
 
-The whole picture is shown, black beside it where the wall has another shape: a 16:9 camera fills a wall of 2x2 or 3x3 monitors of 16:9, and the middle four of 4x2. Zoomed in, the picture around the region fills the rest of the wall too. The wall is the rectangle around all the monitors; what lies between monitors of different sizes is not seen.
+The whole picture is shown, with the desktop faintly beside it where the wall has another shape: a 16:9 camera fills a wall of 2x2 or 3x3 monitors of 16:9, and the middle four of 4x2. Zoomed in, the picture around the region fills the rest of the wall too. The wall is the rectangle around all the monitors; what lies between monitors of different sizes is not seen.
 
 This needs an X11 window and a window manager that knows `_NET_WM_FULLSCREEN_MONITORS` (Cinnamon, GNOME, KDE and Xfce do; under GNOME's Wayland session it works as well). Elsewhere, on Windows and macOS too, the window is fullscreen on one monitor and says so.
 

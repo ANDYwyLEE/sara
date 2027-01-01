@@ -360,15 +360,11 @@ class Sara(QOpenGLWindow):
         self.update()
 
 
-    def beside(self):
-        """How opaque the black beside the picture is, of 255: the desktop shines through faintly, not on a wall."""
-        return 255 if self.wall else 204
-
     def paintGL(self):
         if not self.is_running: return
         p = QPainter(self)
         p.setCompositionMode(QPainter.CompositionMode_Source)
-        p.fillRect(0, 0, self.width(), self.height(), QColor(0, 0, 0, self.beside()))
+        p.fillRect(0, 0, self.width(), self.height(), QColor(0, 0, 0, 204))
         p.setCompositionMode(QPainter.CompositionMode_SourceOver)
         self._render(p)
         p.end()
