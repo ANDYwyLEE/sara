@@ -1309,6 +1309,41 @@ class X11:
         self.libc.free(reply)
         return [(self.atom_name(name), box) for name, box in out]
 
+    def heads(self):
+        """[(x, y, w, h)] of the monitors in the order of the Xinerama extension, by whose numbers window managers go;
+        None where it cannot say.  It is not always RandR's order: with two NVIDIA cards the lower two of four monitors
+        stood the other way round (January 2027).  Asked through libxcb alone: libxcb-xinerama is not everywhere."""
+        C, xcb = self.C, self.xcb
+
+        class Extension(C.Structure):
+            _fields_ = [("name", C.c_char_p), ("id", C.c_int)]
+
+        class Request(C.Structure):
+            _fields_ = [("count", C.c_size_t), ("ext", C.POINTER(Extension)), ("opcode", C.c_uint8), ("isvoid", C.c_uint8)]
+
+        class Part(C.Structure):
+            _fields_ = [("base", C.c_void_p), ("len", C.c_size_t)]
+        self._xinerama = extension = Extension(b"XINERAMA", 0)         # (libxcb keeps its number in it)
+        xcb.xcb_send_request.restype = C.c_uint
+        xcb.xcb_send_request.argtypes = [C.c_void_p, C.c_int, C.c_void_p, C.POINTER(Request)]
+        xcb.xcb_wait_for_reply.restype = C.c_void_p
+        xcb.xcb_wait_for_reply.argtypes = [C.c_void_p, C.c_uint, C.POINTER(C.c_void_p)]
+        head, error = (C.c_uint8 * 4)(), C.c_void_p()
+        parts = (Part * 3)()                # (two before the request are libxcb's own)
+        parts[2].base, parts[2].len = C.addressof(head), 4
+        number = xcb.xcb_send_request(self.conn, 1, C.byref(parts, 2 * C.sizeof(Part)),       # 1: errors come with the reply
+                                      C.byref(Request(1, C.pointer(extension), 5, 0)))         # 5: XineramaQueryScreens
+        reply = xcb.xcb_wait_for_reply(self.conn, number, C.byref(error)) if number else None
+        if error.value:
+            self.libc.free(error)
+        if not reply:
+            return None
+        n = C.cast(reply, C.POINTER(C.c_uint32))[2]                     # (32 bytes, then x, y, width, height of each)
+        out = [(C.cast(reply + 32 + 8 * i, C.POINTER(C.c_int16))[:2], C.cast(reply + 36 + 8 * i, C.POINTER(C.c_uint16))[:2])
+               for i in range(n)]
+        self.libc.free(reply)
+        return [(*at, *size) for at, size in out] or None
+
     def tell_window_manager(self, window, atom, data):
         """A client message about the window (five numbers) to the window manager, there when this returns."""
         C, xcb = self.C, self.xcb
@@ -1362,6 +1397,17 @@ def outermost(boxes):
             min(at, key=lambda i: boxes[i][0]), max(at, key=lambda i: boxes[i][0] + boxes[i][2])]
 
 
+def fullscreen_edges(monitors, heads, name=None):
+    """The four numbers of _NET_WM_FULLSCREEN_MONITORS (top, bottom, left, right) for the monitor of that name, or for all
+    of them together: numbers of `heads` (X11.heads), the monitors [(name, box)] found there by their place.  None where
+    the monitor is not among them."""
+    heads = heads or [box for _, box in monitors]
+    if name is None:
+        return outermost(heads)
+    box = dict(monitors).get(name)
+    return [heads.index(box)] * 4 if box in heads else None
+
+
 def x11_fullscreen_over(window, monitor=None):
     """Tell the X11 window manager which monitors the window (its X id) covers when it is fullscreen: the one named
     `monitor`, or all of them together (_NET_WM_FULLSCREEN_MONITORS).  True when it was told; False where there is
@@ -1369,11 +1415,11 @@ def x11_fullscreen_over(window, monitor=None):
     try:
         with X11() as x:
             atom, monitors = x.atom("_NET_WM_FULLSCREEN_MONITORS"), x.monitors() or []
-            names = [name for name, _ in monitors]
-            if len(monitors) < 2 or not atom or atom not in (x.numbers(x.root, x.atom("_NET_SUPPORTED")) or ()) or \
-                    monitor is not None and monitor not in names:
+            if len(monitors) < 2 or not atom or atom not in (x.numbers(x.root, x.atom("_NET_SUPPORTED")) or ()):
                 return False
-            edges = outermost([box for _, box in monitors]) if monitor is None else [names.index(monitor)] * 4
+            edges = fullscreen_edges(monitors, x.heads(), monitor)
+            if edges is None:
+                return False
             x.tell_window_manager(window, atom, edges + [1])            # 1: an application asks
             return True
     except Exception:

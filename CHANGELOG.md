@@ -14,6 +14,7 @@
 - **Z** goes round three ways to show a picture that has not the window's shape: whole with the desktop beside it (as until now), cut until nothing is left beside it, or stretched. It works in a window, fullscreen and over all the monitors, and is remembered per camera. A cut picture moves with Ctrl-drag and Shift+Arrow.
 - A few words over the picture (Z, a camera that cannot be moved) are dark only behind the words, and larger in a large window. They darkened the whole picture.
 - **Home** shows the whole picture. It left the zoomed region as it was, which was not to be seen at that size: made wider afterwards, the window showed the picture growing with it up to the region's shape, and only then bars.
+- After **Shift+F**, **F** makes the window fullscreen on its own monitor, also where the X server numbers the monitors in two ways (two NVIDIA cards): it went to the one beside it.
 - **Middle-click** takes the bars away whatever was zoomed before. With a region as wide as the picture it did nothing at the sides.
 - **Right-click** cuts the bars off the window and keeps what is shown. Zoomed, it cut the window to the region and took the picture around it along, also where there were no bars.
 

@@ -3,6 +3,7 @@ against the world's camera windows (tests/api_world.py: six windows on two monit
 (view.py) on Qt's offscreen platform, there with two screens in a process of its own."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -350,6 +351,35 @@ def test_the_monitors_at_the_edges_of_a_wall(monkeypatch):
     assert util.outermost([(1920, 200, 2560, 1440), (0, 0, 1920, 1080)]) == [1, 0, 1, 0]
     monkeypatch.delenv("DISPLAY", raising=False)
     assert util.x11_fullscreen_over(1) is False                             # (no display reached: no error)
+
+
+def test_a_monitor_is_named_by_the_window_manager_s_number():
+    """Two NVIDIA cards, 1 January 2027: RandR has the lower left monitor before the lower right one, Xinerama (whose
+    numbers the window manager goes by) after it. Once over all monitors, a window went fullscreen on the wrong one."""
+    a, b, c, d = (0, 0, 3440, 1440), (3440, 0, 3440, 1440), (0, 1440, 3440, 1440), (3440, 1440, 3440, 1440)
+    monitors, heads = [("HDMI-0", a), ("DP-0", b), ("DP-1-0", c), ("HDMI-1-0", d)], [a, b, d, c]
+    assert [util.fullscreen_edges(monitors, heads, name)[0] for name, _ in monitors] == [0, 1, 3, 2]
+    assert util.fullscreen_edges(monitors, heads) == [0, 2, 0, 1]
+    assert util.fullscreen_edges(monitors, None, "DP-1-0") == [2] * 4       # Xinerama cannot say: RandR's order
+    assert util.fullscreen_edges(monitors, heads, "DP-9") is None
+    assert util.fullscreen_edges(monitors, [a, b], "DP-1-0") is None
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or not shutil.which("Xvfb"), reason="needs Linux with Xvfb")
+def test_the_x_server_answers_with_its_monitors_in_both_numberings(monkeypatch):
+    x = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0", "640x480x24", "-nolisten", "tcp", "-noreset"],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        number = x.stdout.readline().strip()
+        if not number:
+            pytest.skip("Xvfb did not start")
+        monkeypatch.setenv("DISPLAY", f":{number}")
+        with util.X11() as server:
+            assert [box for _, box in server.monitors()] == [(0, 0, 640, 480)]
+            assert server.heads() == [(0, 0, 640, 480)] == server.heads()
+    finally:
+        x.terminate()
+        x.wait(timeout=10)
 
 
 def test_the_monitors_are_the_x_server_s_where_qt_has_not_heard_of_a_change(monkeypatch):
