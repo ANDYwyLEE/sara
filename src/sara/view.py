@@ -17,8 +17,8 @@ from .mousehandler import MouseHdlr
 from .keyhandler import KeyHdlr
 from .helper import Helper
 from .fonts import MONO
-from .util import (WSL, MAC, WINDOWS, SWAP_INTERVAL, mask_url, window_title, qt_monitors, parse_geom, parse_zoom, parse_tile, tile_rect,
-                  WindowStore)
+from .util import (WSL, MAC, WINDOWS, SWAP_INTERVAL, mask_url, window_title, qt_monitors, x11_fullscreen_over,
+                  parse_geom, parse_zoom, parse_tile, tile_rect, WindowStore)
 from .wmipc import Placer, FIND_TIMEOUT_S
 
 GS = 20 # default grid size
@@ -110,6 +110,8 @@ class Sara(QOpenGLWindow):
         self.steering = None        # ptz.Steering while the keys move the camera itself (C)
 
         self._fullscrn_flag = False
+        self.wall = False           # fullscreen over all the monitors together
+        self._walled = False        # the window manager was told of monitors once: it remembers them (_cover)
 
         self._m_flag = False # Mouse in button area
         self._m_sz = 15 # Icon size
@@ -358,11 +360,15 @@ class Sara(QOpenGLWindow):
         self.update()
 
 
+    def beside(self):
+        """How opaque the black beside the picture is, of 255: the desktop shines through faintly, not on a wall."""
+        return 255 if self.wall else 204
+
     def paintGL(self):
         if not self.is_running: return
         p = QPainter(self)
         p.setCompositionMode(QPainter.CompositionMode_Source)
-        p.fillRect(0, 0, self.width(), self.height(), QColor(0, 0, 0, 204))
+        p.fillRect(0, 0, self.width(), self.height(), QColor(0, 0, 0, self.beside()))
         p.setCompositionMode(QPainter.CompositionMode_SourceOver)
         self._render(p)
         p.end()
@@ -1139,7 +1145,33 @@ class Sara(QOpenGLWindow):
         return self.windowStates() & Qt.WindowMaximized
 
 
-    def fullscreen(self):
+    def toggle_wall(self):
+        """Shift+F: the picture over all the monitors together, and back to the window's place."""
+        if self.wall: self.show_normal()
+        else: self.fullscreen(wall=True)
+
+    def _cover(self, wall):
+        """Which monitors fullscreen covers: all of them, or the one the window's place is on.  -> whether it can."""
+        if QGuiApplication.platformName() != "xcb":
+            return False
+        monitors, one = qt_monitors(), None
+        if not wall:
+            n = self._nearest([QRect(*whole) for _, _, whole, _ in monitors], self._normal_geometry())
+            one = None if n is None else monitors[n][1]
+            if one is None: return False
+        return x11_fullscreen_over(int(self.winId()), one)
+
+    def fullscreen(self, wall=False):
+        """Fullscreen on the monitor that holds most of the window, or over all the monitors together (wall)."""
+        if wall and not self.wall and len(self._screens()) > 1:
+            if self._cover(True):
+                self.wall = self._walled = True
+                self.update()
+            else:
+                self.say("This desktop keeps a fullscreen window on one monitor.")
+        elif not wall and self._walled and self._cover(False):
+            self.wall = False
+            self.update()
         if self.is_fullscreen(): return
         if not self._isMaximized():
             self._normal_geom = self._normal_geometry()
@@ -1157,7 +1189,7 @@ class Sara(QOpenGLWindow):
                 self.setWindowStates(self._kept_max())
             else:
                 self.showNormal()
-        self._fullscrn_flag = False
+        self._fullscrn_flag = self.wall = False
         self.set_bg(self._border_color())
 
     def max_screen(self):

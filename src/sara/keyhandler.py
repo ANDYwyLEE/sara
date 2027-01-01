@@ -73,6 +73,9 @@ class KeyHdlr:
             if self.p.is_fullscreen(): self.p.show_normal()
             self.p.reset_zoom()
 
+        elif k in (Qt.Key_F, Qt.Key_F11) and self.m.shift:
+            self.p.toggle_wall()
+
         elif k == Qt.Key_F or k == Qt.Key_F11:
             if self.p.is_fullscreen(): self.p.show_normal()
             else: self.p.fullscreen()

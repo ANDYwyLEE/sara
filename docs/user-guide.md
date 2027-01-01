@@ -236,7 +236,8 @@ Status text in the window ("Connecting…", "Failed: …", "Stream error: …") 
 | Key | Action |
 |---|---|
 | `H / F1` | Show or hide the help/controls overlay. |
-| `F / F11` | Toggle fullscreen mode. |
+| `F / F11` | Toggle fullscreen mode, on the monitor that holds most of the window. |
+| `Shift+F / Shift+F11` | The picture over all the monitors together, as on a video wall, and back (X11). |
 | `A / F5` | Enable or disable audio playback. |
 | `R / F7` | Toggle video recording to disk. |
 | `T / F8` | Toggle transmitting live stream (e.g. YouTube, Twitch). |
@@ -276,6 +277,14 @@ Window moves and resizes happen in grid steps (`-g`, default 20 px) and are clam
 <!-- /generated:mouse -->
 
 Where the platform cannot move or resize a window itself (border resize on macOS, X11 without a window manager), Sara follows the mouse.
+
+### Fullscreen, and a wall of monitors
+
+**F** makes the window fullscreen on the monitor that holds most of it. **Shift+F** spreads the camera over all the monitors together, as on a video wall: to have one camera large for a moment. The same keys, **F** or **Esc** return the window to its place.
+
+The whole picture is shown, black beside it where the wall has another shape: a 16:9 camera fills a wall of 2x2 or 3x3 monitors of 16:9, and the middle four of 4x2. Zoomed in, the picture around the region fills the rest of the wall too. The wall is the rectangle around all the monitors; what lies between monitors of different sizes is not seen.
+
+This needs an X11 window and a window manager that knows `_NET_WM_FULLSCREEN_MONITORS` (Cinnamon, GNOME, KDE and Xfce do; under GNOME's Wayland session it works as well). Elsewhere, on Windows and macOS too, the window is fullscreen on one monitor and says so.
 
 ### Zoom
 

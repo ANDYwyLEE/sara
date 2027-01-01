@@ -1382,3 +1382,41 @@ def test_words_over_the_picture_go_by_themselves(make, app):
     while not w.osd_hlp.isNull() and time.monotonic() < end:
         app.processEvents()
     assert w.osd_hlp.isNull()
+
+
+def test_the_picture_over_all_the_monitors_together_and_back(make, app, monkeypatch):
+    """Shift+F11: the X11 window manager is told which monitors fullscreen covers, and remembers it."""
+    from sara import view
+    told, can, said = [], [True], []
+    w, core = make("50,50,160,90", None)
+    monitors = [(None, "A", (0, 0, 400, 300), (0, 0, 400, 300)), (None, "B", (0, 300, 400, 300), (0, 300, 400, 300))]
+    monkeypatch.setattr(view, "qt_monitors", lambda: monitors)
+    monkeypatch.setattr(w, "_screens", lambda: [(QRect(*m[2]), QRect(*m[3])) for m in monitors])
+    monkeypatch.setattr(view.QGuiApplication, "platformName", staticmethod(lambda: "xcb"))
+    monkeypatch.setattr(view, "x11_fullscreen_over", lambda wid, name: can[0] and (told.append(name) or True))
+    monkeypatch.setattr(w, "say", lambda text, *_: said.append(text))
+    w.fullscreen()
+    assert w.is_fullscreen() and not w.wall and told == []              # never spread: nothing to tell
+    w.toggle_wall()
+    assert w.is_fullscreen() and w.wall and told == [None]              # from fullscreen on one monitor
+    assert w.window_state()["geometry"] == "50,50,160,90" and stored(core)[0] == "50,50,160,90"
+    w.toggle_wall()
+    app.processEvents()
+    assert not w.is_fullscreen() and not w.wall
+    w.setGeometry(50, 350, 160, 90)
+    app.processEvents()
+    w.toggle_fullscreen()
+    assert told == [None, "B"] and not w.wall and w.is_fullscreen()     # the monitor its place is on now
+    w.show_normal()
+    w.fullscreen(wall=True)
+    w.fullscreen()                                                      # `sara place ID --fullscreen on`
+    assert told == [None, "B", None, "B"] and not w.wall and w.is_fullscreen()
+    w.show_normal()
+    assert not said
+    can[0] = False                                                      # a window manager without that message
+    w.toggle_wall()
+    assert w.is_fullscreen() and not w.wall and len(said) == 1
+    w.show_normal()
+    del monitors[1]                                                     # one monitor: fullscreen as ever
+    w.toggle_wall()
+    assert w.is_fullscreen() and not w.wall and len(said) == 1

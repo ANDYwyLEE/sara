@@ -273,7 +273,6 @@ class SaraGL(Sara):
                 glDrawBuffer(GL_BACK)
             glEnable(GL_BLEND)
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-            glClearColor(0.0, 0.0, 0.0, 0.8)
 
             # the context the driver gave: 3.3 was asked for, a Raspberry Pi 4's GPU gives 3.1, a Pi 3's 2.1
             version = gl_version()
@@ -439,6 +438,7 @@ class SaraGL(Sara):
 
     def _paint_frame(self):
         self._last_picture_drawn()
+        glClearColor(0.0, 0.0, 0.0, self.beside() / 255)
         glClear(GL_COLOR_BUFFER_BIT)
         glUseProgram(self.shader_program)
         df = self.curr_df
@@ -529,7 +529,7 @@ class SaraGL(Sara):
         try:
             p = QPainter(self)
             p.setCompositionMode(QPainter.CompositionMode_Source)
-            p.fillRect(0, 0, self.width(), self.height(), QColor(0, 0, 0, 204))
+            p.fillRect(0, 0, self.width(), self.height(), QColor(0, 0, 0, self.beside()))
             p.setCompositionMode(QPainter.CompositionMode_SourceOver)
             self._draw_osd(p)
             p.end()

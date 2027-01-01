@@ -344,6 +344,14 @@ def test_the_usable_part_of_each_monitor_from_the_root_window(monkeypatch):
     assert util.x11_monitors() is None
 
 
+def test_the_monitors_at_the_edges_of_a_wall(monkeypatch):
+    wall = [(1920 * n, 0, 1920, 1080) for n in range(4)] + [(1920 * n, 1080, 1920, 1080) for n in range(4)]
+    assert util.outermost(wall) == [0, 4, 0, 3]                             # top, bottom, left, right
+    assert util.outermost([(1920, 200, 2560, 1440), (0, 0, 1920, 1080)]) == [1, 0, 1, 0]
+    monkeypatch.delenv("DISPLAY", raising=False)
+    assert util.x11_fullscreen_over(1) is False                             # (no display reached: no error)
+
+
 def test_the_monitors_are_the_x_server_s_where_qt_has_not_heard_of_a_change(monkeypatch):
     """Qt's list keeps a monitor that was switched off in the middle of a wall (util.qt_monitors)."""
     QtGui = pytest.importorskip("PySide6.QtGui")

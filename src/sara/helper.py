@@ -11,7 +11,8 @@ ARG_DESCRIPTIONS = option_table()       # camera.py's options, as --help describ
 
 CONTROL_DESCRIPTIONS = {
     'H / F1': 'Show or hide the help/controls overlay.',
-    'F / F11': 'Toggle fullscreen mode.',
+    'F / F11': 'Toggle fullscreen mode, on the monitor that holds most of the window.',
+    'Shift+F / Shift+F11': 'The picture over all the monitors together, as on a video wall, and back (X11).',
     'A / F5': 'Enable or disable audio playback.',
     'R / F7': 'Toggle video recording to disk.',
     'T / F8': 'Toggle transmitting live stream (e.g. YouTube, Twitch).',

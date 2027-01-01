@@ -1309,6 +1309,20 @@ class X11:
         self.libc.free(reply)
         return [(self.atom_name(name), box) for name, box in out]
 
+    def tell_window_manager(self, window, atom, data):
+        """A client message about the window (five numbers) to the window manager, there when this returns."""
+        C, xcb = self.C, self.xcb
+
+        class Message(C.Structure):
+            _fields_ = [("type", C.c_uint8), ("format", C.c_uint8), ("sequence", C.c_uint16), ("window", C.c_uint32),
+                        ("atom", C.c_uint32), ("data", C.c_uint32 * 5)]
+        xcb.xcb_send_event.restype = self.Cookie
+        xcb.xcb_send_event.argtypes = [C.c_void_p, C.c_uint8, C.c_uint32, C.c_uint32, C.c_void_p]
+        message = Message(33, 32, 0, window, atom, (C.c_uint32 * 5)(*data))         # 33: ClientMessage
+        # to the root window, for who has SubstructureNotify | SubstructureRedirect there
+        xcb.xcb_send_event(self.conn, 0, self.root, 0x80000 | 0x100000, C.byref(message))
+        self.atom("_NET_SUPPORTED")         # (an answer: what was sent before it has arrived)
+
 
 def x11_properties(names, window=None, atoms=()):
     """32-bit properties (CARDINAL, ATOM, WM_STATE, ...) of the X display's root window ($DISPLAY), or of `window`
@@ -1339,6 +1353,31 @@ def x11_monitors():
             return x.monitors()
     except Exception:
         return None
+
+
+def outermost(boxes):
+    """The numbers of the monitors at the top, bottom, left and right edge of them all together."""
+    at = range(len(boxes))
+    return [min(at, key=lambda i: boxes[i][1]), max(at, key=lambda i: boxes[i][1] + boxes[i][3]),
+            min(at, key=lambda i: boxes[i][0]), max(at, key=lambda i: boxes[i][0] + boxes[i][2])]
+
+
+def x11_fullscreen_over(window, monitor=None):
+    """Tell the X11 window manager which monitors the window (its X id) covers when it is fullscreen: the one named
+    `monitor`, or all of them together (_NET_WM_FULLSCREEN_MONITORS).  True when it was told; False where there is
+    one monitor or no such name, or the window manager does not know that message."""
+    try:
+        with X11() as x:
+            atom, monitors = x.atom("_NET_WM_FULLSCREEN_MONITORS"), x.monitors() or []
+            names = [name for name, _ in monitors]
+            if len(monitors) < 2 or not atom or atom not in (x.numbers(x.root, x.atom("_NET_SUPPORTED")) or ()) or \
+                    monitor is not None and monitor not in names:
+                return False
+            edges = outermost([box for _, box in monitors]) if monitor is None else [names.index(monitor)] * 4
+            x.tell_window_manager(window, atom, edges + [1])            # 1: an application asks
+            return True
+    except Exception:
+        return False
 
 
 def qt_monitors():
