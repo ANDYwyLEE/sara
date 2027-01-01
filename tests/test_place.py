@@ -419,6 +419,9 @@ WINDOW_SCRIPT = textwrap.dedent("""
     out["normal"] = ask(cmd="window")
     out["off"] = ask(cmd="place", fullscreen="off", front=True)
     out["bad"] = ask(cmd="place", geometry="1,2,3")
+    ask(cmd="place", geometry="1800,100,640,360", zoom="0,0,1,1")
+    w.center_orig()                                     # Home
+    out["centred"] = ask(cmd="window")
     print(json.dumps(out))
 """)
 
@@ -453,3 +456,5 @@ def test_the_window_answers_where_it_is_and_takes_its_place(tmp_path):
     assert out["normal"]["state"] == "normal" and out["normal"]["geometry"] == "10,10,320,180"
     assert out["off"] == {"ok": True, "notes": []}
     assert out["bad"]["ok"] is False and out["bad"]["error"] == "bad_parameter"
+    # most of it on the right monitor, its corner on the smaller one: the middle of the right one
+    assert out["centred"]["geometry"] == "2240,180,1920,1080"

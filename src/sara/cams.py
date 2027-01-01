@@ -4083,6 +4083,7 @@ def cmd_layout(defaults, env, cams, args):
                and not pids[c.id].get("mode", "").startswith("headless")]
     chosen = running or [c for c in cams if c.enabled]
     source = "open cameras" if running else "enabled cameras (none open: positions are from their last exit)"
+    _ask_windows({c.id: pids[c.id] for c in running}, {"cmd": "window"})    # a window asked writes its place first
     entries, missing = {}, []
     for c in chosen:
         geom, zoom = qs.read(url_hash(c.url))

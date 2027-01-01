@@ -135,6 +135,27 @@ def test_layouts(cfg, tmp_path, monkeypatch):
     assert argv[-6:] == ["--geometry", "1,2,3,4", "--zoom", "0,0,1,1", "-l", "DEBUG"]
 
 
+def test_layout_save_has_the_open_windows_write_their_places_first(cfg, tmp_path, monkeypatch, capsys):
+    defaults, env, cs = cfg
+    record = {cams.url_hash(cs[0].url): ("0,0,640,360", "0,0,1,1"), cams.url_hash(cs[1].url): ("9,9,90,90", None)}
+
+    class Store:
+        read = staticmethod(lambda h: record.get(h, (None, None)))
+
+    def ask(entries, request):
+        assert request == {"cmd": "window"} and list(entries) == [cs[0].id]         # the open one alone
+        record[cams.url_hash(cs[0].url)] = ("0,1100,640,360", "0,0,1,1")
+        return {}
+    monkeypatch.setattr(cams, "LAYOUTS", str(tmp_path / "layouts"))
+    monkeypatch.setattr(cams, "window_settings", Store)
+    monkeypatch.setattr(cams, "read_pids", lambda: {cs[0].id: {"pid": 1, "mode": "window"}})
+    monkeypatch.setattr(cams, "with_windows", lambda pids: pids)
+    monkeypatch.setattr(cams, "alive", lambda pid: True)
+    monkeypatch.setattr(cams, "_ask_windows", ask)
+    cams.cmd_layout(defaults, env, cs, cams.Args(["save", "work"]))
+    assert cams.load_layout("work")["cameras"] == {cs[0].id: {"geometry": "0,1100,640,360", "zoom": "0,0,1,1"}}
+
+
 def test_window_title_and_export(cfg):
     defaults, env, cs = cfg
     assert cams.window_title(" Camera B ") == "Sara - Camera B" and cams.window_title("") == "Sara"

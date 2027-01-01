@@ -311,7 +311,7 @@ sara layout export NAME FORMAT   window rules that place the layout on a Wayland
                                  (FORMAT: sway, kwin, hyprland = Lua config 0.55+, hyprlang = 0.53-0.54)
 ```
 
-- Arrange the windows, then `sara layout save work`. The cameras can stay open: every window writes its geometry and zoom to Sara's settings within 2 s of a change, and `save` reads them from there. With no camera open, the enabled cameras' last positions are used.
+- Arrange the windows, then `sara layout save work`. The cameras can stay open: `save` takes each window's place and zoom as they are now. With no camera open, the enabled cameras' last positions are used.
 - `sara start --layout away` opens the cameras listed in the layout (`enabled` does not apply) and gives each its saved `--geometry` / `--zoom`. From then on the windows remember their places as usual, so a plain `sara start` afterwards brings the `away` arrangement back; `sara start --layout work` switches again.
 - The file is plain JSON, camera id → `"geometry": "x,y,w,h"` and `"zoom": "rx,ry,rw,rh"` (fractions of the picture; `0,0,1,1` is the whole picture). Edit it by hand if you like: an entry that is not `x,y,w,h` with a positive size, or a zoom that is not inside the picture, is ignored with a warning.
 - `--geometry x,y,w,h` and `--zoom rx,ry,rw,rh` also work directly on `python -m sara.camera`.

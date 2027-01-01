@@ -681,7 +681,9 @@ class Sara(QOpenGLWindow):
         returns to), `shown` the rectangle it covers now (null while minimized or hidden), `zoom` the region it
         shows, `state` normal, fullscreen, maximized, minimized or hidden (not shown and not minimized: on another
         workspace, where the window manager unmaps it, or put away by `sara hide`), `video` the picture's width and height (null before
-        the first picture)."""
+        the first picture).  What is on record is written first: `sara layout save` reads it there, and a window moved
+        less than 2 s ago was saved at its old place."""
+        self._persist_if_changed()
         vis = self.visibility()
         state = ("hidden" if self._away() else
                  "minimized" if vis == QWindow.Visibility.Minimized or self.windowState() & Qt.WindowMinimized else
@@ -1082,11 +1084,6 @@ class Sara(QOpenGLWindow):
 
 
 
-    def _screen_wh(self):
-        s = QGuiApplication.screenAt(self.position()) or QGuiApplication.primaryScreen()
-        g = s.geometry()
-        return g.width(), g.height()
-
     def _virtual_rect(self) -> QRect:
         """Bounding rectangle of all monitors. Its origin is not (0,0) when a monitor sits
         left of / above the primary one."""
@@ -1142,12 +1139,7 @@ class Sara(QOpenGLWindow):
         self._placed_by_user()
         if self.is_fullscreen(): self.show_normal()
 
-        screen = self.screen()
-        top_left = screen.geometry().topLeft()
-        x = top_left.x()
-        y = top_left.y()
-
-        sw, sh = self._screen_wh()
+        x, y, sw, sh = self.screen().geometry().getRect()
         vid_ratio = vw / vh
         sc_ratio = sw / sh
         if sc_ratio > vid_ratio: nh = sh; nw = int(nh * vid_ratio)
@@ -1178,11 +1170,7 @@ class Sara(QOpenGLWindow):
         self._placed_by_user()
         if self.is_fullscreen(): self.show_normal()
 
-        screen = self.screen()
-        top_left = screen.geometry().topLeft()
-        x, y = top_left.x(), top_left.y()
-
-        sw, sh = self._screen_wh()
+        x, y, sw, sh = self.screen().geometry().getRect()     # (its corner may be on a monitor of another size)
         if vw > sw or vh > sh: self.max_screen(); return
         self._geom(x + (sw - vw) // 2, y + (sh - vh) // 2, vw, vh)
 

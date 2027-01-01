@@ -1,5 +1,11 @@
 # Changelog
 
+## 2027-01-01 — windows over monitors above and beside one another
+
+- **Home** puts the window in the middle of the monitor it is on, also where its corner is on a monitor of another size. It took that other monitor's size, and the window landed hundreds of pixels off the middle.
+- `sara layout save` right after a window was moved saves its new place. A window writes its place within 2 seconds, and `save` read what was written before.
+- Tried on eight monitors in two rows, of one size and of three: windows over every edge and corner, moved by keys and mouse, resized, fullscreen, closed and opened again.
+
 ## 2026-12-31 — Orange Pi's own Ubuntu 26.04 image
 
 - Docs: Sara runs on it as on Armbian, with `--accel v4l2request` too (kernel 6.18.49): [the recipe](docs/custom-ffmpeg.md#rockchip-boards-the-rk3588s-decoders) says where its kernel headers are, and why the FFmpeg it brings does not do.

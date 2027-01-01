@@ -218,6 +218,16 @@ def test_exit_while_fullscreen_keeps_the_normal_geometry(make, app):
     assert ratios(zoom) != (0.0, 0.0, 1.0, 1.0)
 
 
+def test_a_window_that_is_asked_has_its_place_on_record(make, app):
+    w, core = make("200,100,320,180", None)
+    core.connected(1920, 1080)
+    w._persist_if_changed()
+    w.place("300,200,320,180")
+    app.processEvents()
+    assert stored(core)[0] == "200,100,320,180"  # the 2 s timer has not come round
+    assert w.window_state()["geometry"] == stored(core)[0] == "300,200,320,180"     # `sara layout save`
+
+
 def test_exit_while_maximized_keeps_the_normal_geometry(make, app):
     w, core = make("200,100,320,180", None)
     w.showMaximized()                            # e.g. the window manager's maximize shortcut
