@@ -1201,84 +1201,162 @@ def pick_workareas(wholes, gtk=None, net=None, desktop=0):
     return out
 
 
+class X11:
+    """A connection of its own to the X server ($DISPLAY) through libxcb with ctypes (Qt's xcb platform loads it
+    anyway), for what Qt does not tell or ask: `with X11() as x:`.  OSError without a server."""
+    def __enter__(self):
+        import ctypes as C
+        import ctypes.util
+
+        class Cookie(C.Structure):
+            _fields_ = [("sequence", C.c_uint)]
+
+        class Iter(C.Structure):
+            _fields_ = [("data", C.c_void_p), ("rem", C.c_int), ("index", C.c_int)]
+
+        self.C, self.Cookie, self.Iter, self.conn = C, Cookie, Iter, None
+        self.xcb = xcb = C.CDLL(ctypes.util.find_library("xcb") or "libxcb.so.1")
+        self.libc = C.CDLL(None)
+        vp, ui, u8 = C.c_void_p, C.c_uint32, C.c_uint8
+        self.libc.free.argtypes = [vp]
+        for name, result, args in (
+                ("connect", vp, [C.c_char_p, C.POINTER(C.c_int)]), ("connection_has_error", C.c_int, [vp]),
+                ("disconnect", None, [vp]), ("get_setup", vp, [vp]), ("setup_roots_iterator", Iter, [vp]),
+                ("screen_next", None, [C.POINTER(Iter)]),
+                ("intern_atom", Cookie, [vp, u8, C.c_uint16, C.c_char_p]), ("intern_atom_reply", vp, [vp, Cookie, vp]),
+                ("get_property", Cookie, [vp, u8, ui, ui, ui, ui, ui]), ("get_property_reply", vp, [vp, Cookie, vp]),
+                ("get_property_value", vp, [vp]), ("get_property_value_length", C.c_int, [vp]),
+                ("get_atom_name", Cookie, [vp, ui]), ("get_atom_name_reply", vp, [vp, Cookie, vp]),
+                ("get_atom_name_name", vp, [vp]), ("get_atom_name_name_length", C.c_int, [vp])):
+            f = getattr(xcb, "xcb_" + name)
+            f.restype, f.argtypes = result, args
+        num = C.c_int(0)
+        self.conn = xcb.xcb_connect(None, C.byref(num))
+        it = Iter() if xcb.xcb_connection_has_error(self.conn) else \
+            xcb.xcb_setup_roots_iterator(xcb.xcb_get_setup(self.conn))
+        for _ in range(max(0, num.value)):
+            xcb.xcb_screen_next(C.byref(it))
+        if not it.data:
+            self.__exit__()
+            raise OSError("no X server")
+        self.root = C.cast(it.data, C.POINTER(ui))[0]       # (xcb_screen_t begins with its root window)
+        return self
+
+    def __exit__(self, *_):
+        if self.conn:
+            self.xcb.xcb_disconnect(self.conn)
+            self.conn = None
+
+    def atom(self, name):
+        """The atom's number, 0 where the server does not know the name."""
+        raw = name.encode()
+        reply = self.xcb.xcb_intern_atom_reply(self.conn, self.xcb.xcb_intern_atom(self.conn, 1, len(raw), raw), None)
+        if not reply:
+            return 0
+        value = self.C.cast(reply, self.C.POINTER(self.C.c_uint32))[2]      # (type, pad, sequence: 4 bytes; length; atom)
+        self.libc.free(reply)
+        return value
+
+    def atom_name(self, atom):
+        xcb = self.xcb
+        reply = xcb.xcb_get_atom_name_reply(self.conn, xcb.xcb_get_atom_name(self.conn, atom), None)
+        if not reply:
+            return ""
+        raw = self.C.string_at(xcb.xcb_get_atom_name_name(reply), xcb.xcb_get_atom_name_name_length(reply))
+        self.libc.free(reply)
+        return raw.decode("utf-8", "replace")
+
+    def numbers(self, window, atom):
+        """A 32-bit property's values, unsigned; None where it is not there."""
+        C, xcb = self.C, self.xcb
+        reply = xcb.xcb_get_property_reply(self.conn, xcb.xcb_get_property(self.conn, 0, window, atom, 0, 0, 4096), None)
+        if not reply:
+            return None
+        try:
+            fmt = C.cast(reply, C.POINTER(C.c_uint8))[1]                    # (response type, format, ...)
+            n = xcb.xcb_get_property_value_length(reply) // 4               # (bytes)
+            if fmt != 32 or n <= 0:
+                return None
+            return C.cast(xcb.xcb_get_property_value(reply), C.POINTER(C.c_uint32))[:n]
+        finally:
+            self.libc.free(reply)
+
+    def monitors(self):
+        """[(name, (x, y, w, h))] of the monitors that show a part of the desktop now (RandR 1.5), in the server's
+        own order; None where it cannot say."""
+        C = self.C
+
+        class Info(C.Structure):
+            _fields_ = [("name", C.c_uint32), ("primary", C.c_uint8), ("automatic", C.c_uint8), ("outputs", C.c_uint16),
+                        ("x", C.c_int16), ("y", C.c_int16), ("w", C.c_uint16), ("h", C.c_uint16),
+                        ("mm_w", C.c_uint32), ("mm_h", C.c_uint32)]
+        import ctypes.util
+        rr, vp = C.CDLL(ctypes.util.find_library("xcb-randr") or "libxcb-randr.so.0"), C.c_void_p
+        ask, answer = rr.xcb_randr_get_monitors, rr.xcb_randr_get_monitors_reply
+        ask.restype, ask.argtypes = self.Cookie, [vp, C.c_uint32, C.c_uint8]
+        answer.restype, answer.argtypes = vp, [vp, self.Cookie, vp]
+        first, after = rr.xcb_randr_get_monitors_monitors_iterator, rr.xcb_randr_monitor_info_next
+        first.restype, first.argtypes = self.Iter, [vp]
+        after.restype, after.argtypes = None, [C.POINTER(self.Iter)]
+        reply = answer(self.conn, ask(self.conn, self.root, 1), None)
+        if not reply:
+            return None
+        out, it = [], first(reply)
+        while it.rem > 0:
+            i = C.cast(it.data, C.POINTER(Info)).contents
+            out.append((i.name, (i.x, i.y, i.w, i.h)))
+            after(C.byref(it))
+        self.libc.free(reply)
+        return [(self.atom_name(name), box) for name, box in out]
+
+
 def x11_properties(names, window=None, atoms=()):
     """32-bit properties (CARDINAL, ATOM, WM_STATE, ...) of the X display's root window ($DISPLAY), or of `window`
-    (an X window id), through libxcb with ctypes (Qt's xcb platform loads it anyway) -> {name: [int, ...]} for
-    those that are there (the work areas' values signed, the others as they are), and {"atom:NAME": number} for
-    each name of `atoms` the server knows; {} on any failure."""
+    (an X window id) -> {name: [int, ...]} for those that are there (the work areas' values signed, the others as
+    they are), and {"atom:NAME": number} for each name of `atoms` the server knows; {} on any failure."""
     import ctypes
-    import ctypes.util
-
-    class Cookie(ctypes.Structure):
-        _fields_ = [("sequence", ctypes.c_uint)]
-
-    class ScreenIter(ctypes.Structure):
-        _fields_ = [("data", ctypes.POINTER(ctypes.c_uint32)), ("rem", ctypes.c_int), ("index", ctypes.c_int)]
-
-    try:
-        xcb = ctypes.CDLL(ctypes.util.find_library("xcb") or "libxcb.so.1")
-        libc = ctypes.CDLL(None)
-    except OSError:
-        return {}
-    vp, ui = ctypes.c_void_p, ctypes.c_uint32
-    xcb.xcb_connect.restype, xcb.xcb_connect.argtypes = vp, [ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)]
-    xcb.xcb_connection_has_error.argtypes = [vp]
-    xcb.xcb_disconnect.argtypes = [vp]
-    xcb.xcb_get_setup.restype, xcb.xcb_get_setup.argtypes = vp, [vp]
-    xcb.xcb_setup_roots_iterator.restype, xcb.xcb_setup_roots_iterator.argtypes = ScreenIter, [vp]
-    xcb.xcb_screen_next.argtypes = [ctypes.POINTER(ScreenIter)]
-    xcb.xcb_intern_atom.restype = Cookie
-    xcb.xcb_intern_atom.argtypes = [vp, ctypes.c_uint8, ctypes.c_uint16, ctypes.c_char_p]
-    xcb.xcb_intern_atom_reply.restype = ctypes.POINTER(ctypes.c_uint32)
-    xcb.xcb_intern_atom_reply.argtypes = [vp, Cookie, vp]
-    xcb.xcb_get_property.restype = Cookie
-    xcb.xcb_get_property.argtypes = [vp, ctypes.c_uint8, ui, ui, ui, ui, ui]
-    xcb.xcb_get_property_reply.restype, xcb.xcb_get_property_reply.argtypes = vp, [vp, Cookie, vp]
-    xcb.xcb_get_property_value.restype, xcb.xcb_get_property_value.argtypes = vp, [vp]
-    xcb.xcb_get_property_value_length.argtypes = [vp]
-    libc.free.argtypes = [vp]
-    num = ctypes.c_int(0)
-    conn = xcb.xcb_connect(None, ctypes.byref(num))
     out = {}
     try:
-        if not conn or xcb.xcb_connection_has_error(conn):
-            return {}
-        it = xcb.xcb_setup_roots_iterator(xcb.xcb_get_setup(conn))
-        for _ in range(max(0, num.value)):
-            xcb.xcb_screen_next(ctypes.byref(it))
-        if not it.data:
-            return {}
-        root = int(window) if window else it.data[0]       # (xcb_screen_t begins with its root window)
-        for name in list(names) + [f"atom:{a}" for a in atoms]:
-            raw = name.split(":", 1)[-1].encode()
-            atom_reply = xcb.xcb_intern_atom_reply(conn, xcb.xcb_intern_atom(conn, 1, len(raw), raw), None)
-            if not atom_reply:
-                continue
-            atom = atom_reply[2]                # (type, pad, sequence: 4 bytes; length; atom)
-            libc.free(atom_reply)
-            if not atom:
-                continue
-            if name.startswith("atom:"):
-                out[name] = atom
-                continue
-            reply = xcb.xcb_get_property_reply(conn, xcb.xcb_get_property(conn, 0, root, atom, 0, 0, 4096), None)
-            if not reply:
-                continue
-            try:
-                fmt = ctypes.cast(reply, ctypes.POINTER(ctypes.c_uint8))[1]     # (response type, format, ...)
-                n = xcb.xcb_get_property_value_length(reply) // 4           # (bytes)
-                if fmt == 32 and n > 0:
-                    values = ctypes.cast(xcb.xcb_get_property_value(reply), ctypes.POINTER(ctypes.c_uint32))
+        with X11() as x:
+            for name in names:
+                atom = x.atom(name)
+                values = x.numbers(int(window) if window else x.root, atom) if atom else None
+                if values:
                     signed = name.startswith(("_NET_WORKAREA", "_GTK_WORKAREAS"))
-                    out[name] = [ctypes.c_int32(values[i]).value if signed else values[i] for i in range(n)]
-            finally:
-                libc.free(reply)
+                    out[name] = [ctypes.c_int32(v).value if signed else v for v in values]
+            for name in atoms:
+                if atom := x.atom(name):
+                    out[f"atom:{name}"] = atom
         return out
     except Exception:                           # (whatever it is, Qt's own value stands)
         return {}
-    finally:
-        if conn:
-            xcb.xcb_disconnect(conn)
+
+
+def x11_monitors():
+    """[(name, (x, y, w, h))] of the monitors as the X server has them now (X11.monitors); None where it cannot say."""
+    try:
+        with X11() as x:
+            return x.monitors()
+    except Exception:
+        return None
+
+
+def qt_monitors():
+    """[(QScreen or None, name, whole, usable)] of the monitors, the rectangles as (x, y, w, h), the primary one first.
+    Qt's own list, but on X11 the X server's where the two differ: Qt 6 reads the monitors anew only when the size
+    of them all together changes, and one that is switched off in the middle of a wall stays in its list."""
+    from PySide6.QtGui import QGuiApplication
+    primary, box = QGuiApplication.primaryScreen(), lambda r: (r.x(), r.y(), r.width(), r.height())
+    screens = sorted(QGuiApplication.screens(), key=lambda s: s is not primary)
+    out = [(s, s.name(), box(s.geometry()), box(s.availableGeometry())) for s in screens]
+    if QGuiApplication.platformName() == "xcb" and len(out) > 1 and all(s.devicePixelRatio() == 1 for s in screens):
+        now = x11_monitors()                # (X's numbers are device pixels: where they are Qt's own, else Qt's list)
+        if now and sorted(now) != sorted((name, whole) for _, name, whole, _ in out):
+            known = {name: s for s, name, _, _ in out}
+            order = list(known)
+            now.sort(key=lambda m: order.index(m[0]) if m[0] in known else len(order))
+            return [(known.get(name), name, whole, whole) for name, whole in now]
+    return out
 
 
 def x11_workareas(wholes):
@@ -1315,24 +1393,19 @@ def x11_other_workspace(window):
 
 
 def qt_screens():
-    """The screens as Qt sees them in this process (a QGuiApplication runs), numbered (number_screens): name,
-    primary, the whole screen (x, y, width, height), the usable part (`area`, "x,y,w,h": without panels, the
+    """The screens as Qt sees them in this process (a QGuiApplication runs; qt_monitors), numbered (number_screens):
+    name, primary, the whole screen (x, y, width, height), the usable part (`area`, "x,y,w,h": without panels, the
     Dock, the menu bar, the task bar) and the scale (device pixels per logical pixel), in Qt's logical pixels."""
     from PySide6.QtGui import QGuiApplication
-    primary = QGuiApplication.primaryScreen()
-    screens = QGuiApplication.screens()
-    areas = [None] * len(screens)
-    if QGuiApplication.platformName() == "xcb" and len(screens) > 1 and \
-            all(s.devicePixelRatio() == 1 for s in screens):     # (X's numbers are device pixels: where they are
-        g = [s.geometry() for s in screens]                       # Qt's own, else Qt's value stands)
-        areas = x11_workareas([(r.x(), r.y(), r.width(), r.height()) for r in g])
+    monitors = qt_monitors()
+    areas = [None] * len(monitors)
+    scale = [1.0 if s is None else float(s.devicePixelRatio()) for s, _, _, _ in monitors]
+    if QGuiApplication.platformName() == "xcb" and len(monitors) > 1 and set(scale) == {1.0}:
+        areas = x11_workareas([whole for _, _, whole, _ in monitors])       # (X's numbers are Qt's own there)
     out = []
-    for s, x_area in zip(screens, areas):
-        g, a = s.geometry(), s.availableGeometry()
-        area = x_area or (a.x(), a.y(), a.width(), a.height())
-        out.append({"name": s.name() or s.model() or "", "primary": s is primary, "x": g.x(), "y": g.y(),
-                    "width": g.width(), "height": g.height(), "area": geom_text(area),
-                    "scale": round(float(s.devicePixelRatio()), 3)})
+    for n, ((s, name, g, a), x_area) in enumerate(zip(monitors, areas)):
+        out.append({"name": name or (s.model() if s else "") or "", "primary": n == 0, "x": g[0], "y": g[1],
+                    "width": g[2], "height": g[3], "area": geom_text(x_area or a), "scale": round(scale[n], 3)})
     return number_screens(out)
 
 

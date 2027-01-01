@@ -4,6 +4,8 @@
 
 - **Home** puts the window in the middle of the monitor it is on, also where its corner is on a monitor of another size. It took that other monitor's size, and the window landed hundreds of pixels off the middle.
 - `sara layout save` right after a window was moved saves its new place. A window writes its place within 2 seconds, and `save` read what was written before.
+- A monitor that is switched off, or drops out, in the middle of a wall no longer takes the places of its windows along (X11). Qt 6 reads the monitors anew only when the size of them all together changes; the window manager pushed the windows to another monitor, and that became their place. Sara now asks the X server before a new place goes on record, and the windows are back where they were within about ten seconds after the monitor is.
+- Two monitors of one size change places in the desktop's settings: a window goes with its monitor.
 - Tried on eight monitors in two rows, of one size and of three: windows over every edge and corner, moved by keys and mouse, resized, fullscreen, closed and opened again.
 
 ## 2026-12-31 — Orange Pi's own Ubuntu 26.04 image

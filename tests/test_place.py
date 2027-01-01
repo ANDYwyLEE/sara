@@ -341,6 +341,48 @@ def test_the_usable_part_of_each_monitor_from_the_root_window(monkeypatch):
     assert util.pick_workareas([left], net=[0, 0, 100, 100], desktop=3) == [None]       # (no such desktop)
     monkeypatch.delenv("DISPLAY", raising=False)                      # (no display reached: nothing, no error)
     assert util.x11_properties(["_NET_WORKAREA"]) == {}
+    assert util.x11_monitors() is None
+
+
+def test_the_monitors_are_the_x_server_s_where_qt_has_not_heard_of_a_change(monkeypatch):
+    """Qt's list keeps a monitor that was switched off in the middle of a wall (util.qt_monitors)."""
+    QtGui = pytest.importorskip("PySide6.QtGui")
+
+    class Rect:
+        def __init__(self, *r): self.r = r
+        def x(self): return self.r[0]
+        def y(self): return self.r[1]
+        def width(self): return self.r[2]
+        def height(self): return self.r[3]
+
+    class Screen:
+        scale = 1.0
+        def __init__(self, name, *r): self.n, self.r = name, Rect(*r)
+        def name(self): return self.n
+        def geometry(self): return self.r
+        def availableGeometry(self): return self.r
+        def devicePixelRatio(self): return self.scale
+    a, b, c = Screen("A", 0, 0, 1920, 1080), Screen("B", 1920, 0, 1920, 1080), Screen("C", 0, 1080, 1920, 1080)
+
+    class App:
+        platformName = staticmethod(lambda: "xcb")
+        primaryScreen = staticmethod(lambda: b)
+        screens = staticmethod(lambda: [a, b, c])
+    monkeypatch.setattr(QtGui, "QGuiApplication", App)
+    A, B, C = [(s.n, s.r.r) for s in (a, b, c)]
+    monkeypatch.setattr(util, "x11_monitors", lambda: [C, A, B])
+    assert [(s, n) for s, n, _, _ in util.qt_monitors()] == [(b, "B"), (a, "A"), (c, "C")]      # the same: Qt's
+    monkeypatch.setattr(util, "x11_monitors", lambda: [A, B, ("D", (0, 1080, 1280, 1024))])     # C went, D came
+    assert util.qt_monitors() == [(b, "B", B[1], B[1]), (a, "A", A[1], A[1]),
+                                  (None, "D", (0, 1080, 1280, 1024), (0, 1080, 1280, 1024))]
+    monkeypatch.setattr(util, "x11_workareas", lambda wholes: [None] * len(wholes))
+    assert [(s["screen"], s["name"], s["primary"]) for s in util.qt_screens()] == [(1, "A", False), (2, "D", False), (3, "B", True)]
+    for now in (None, []):                                                                      # no answer: Qt's
+        monkeypatch.setattr(util, "x11_monitors", lambda: now)
+        assert [n for _, n, _, _ in util.qt_monitors()] == ["B", "A", "C"]
+    monkeypatch.setattr(util, "x11_monitors", lambda: [A, B])
+    monkeypatch.setattr(Screen, "scale", 2.0)                                                   # other numbers than X's
+    assert [n for _, n, _, _ in util.qt_monitors()] == ["B", "A", "C"]
 
 
 def test_a_window_on_another_workspace_told_from_a_minimized_one_by_its_x_properties():

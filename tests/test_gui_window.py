@@ -363,6 +363,7 @@ def screens_are(w, monkeypatch, screens, quiet=False):
     monkeypatch.setattr(w, "_screens", lambda: [(QRect(r), QRect(r)) for _, r in screens])
     if quiet:
         w._on_screens_changed()
+        w._screen_timer.stop()
         w._screens_settled()
         w._placed_by_user()
 
@@ -449,6 +450,19 @@ def test_a_monitor_that_comes_back_at_the_other_side_has_its_windows_back(make, 
     assert stored(core)[0] == "-3240,100,800,450"
 
 
+def test_a_place_goes_with_its_monitor_when_two_of_one_size_change_places(make, app, monkeypatch):
+    above, below = (("DP-1", "", "", ""), QRect(0, 0, 400, 300)), (("DP-2", "", "", ""), QRect(0, 300, 400, 300))
+    w, core = make("50,350,160,90", None)
+    screens_are(w, monkeypatch, [above, below], quiet=True)
+    for now, place in (([(above[0], below[1]), (below[0], above[1])], (50, 50, 160, 90)),
+                       ([above, below], (50, 350, 160, 90))):
+        screens_are(w, monkeypatch, now)
+        w._on_screens_changed()
+        w._screen_timer.stop(); w._screens_settled()
+        app.processEvents()
+        assert w.geometry().getRect() == place and not w._geom_hold
+
+
 def test_monitors_that_cannot_be_told_apart_keep_the_place_until_they_are_as_they_were(make, app, monkeypatch):
     """Two monitors of one make without serial numbers, or a system that names none: whose corner moved is
     not known.  The place stays on record, the window where it is, until the screens are as they were."""
@@ -519,6 +533,47 @@ def test_the_grid_starts_at_the_corner_of_the_windows_own_monitor(make, monkeypa
     monkeypatch.setattr(w, "_screens", lambda: [(QRect(0, 0, 1366, 768),) * 2, (QRect(1366, 0, 1920, 1080),) * 2])
     monkeypatch.setattr(w, "_virtual_rect", lambda: QRect(0, 0, 3286, 1080))
     assert snap(1366 + 47, 55) == (1366 + 40, 60, 498, 280)       # beside a monitor 1366 wide
+
+
+def test_a_monitor_that_goes_without_a_word_from_qt_does_not_take_the_place_along(make, app, monkeypatch):
+    """Qt 6 reads the monitors of an X server anew only when the size of them all together changes.  One in the
+    middle of a wall of 4x2 was switched off: no signal, the window manager moved the window to the first monitor,
+    and that became its place."""
+    A, B, C = (("A",) * 4, (0, 0, 400, 300)), (("B",) * 4, (0, 300, 400, 300)), (("C",) * 4, (400, 300, 400, 300))
+    w, core = make("50,350,160,90", None)
+    core.connected(1920, 1080)
+    wall = [(i, QRect(*r)) for i, r in (A, B, C)]
+    screens_are(w, monkeypatch, wall, quiet=True)
+    w._persist_if_changed()
+    assert stored(core)[0] == "50,350,160,90"
+    screens_are(w, monkeypatch, [wall[0], wall[2]])         # B is off; nobody says so
+    w.setGeometry(50, 50, 160, 90)                          # the window manager
+    app.processEvents()
+    w._persist_if_changed()
+    assert stored(core)[0] == "50,350,160,90" and w._geom_hold and w._screen_timer.isActive()
+    w._screen_timer.stop(); w._screens_settled()
+    assert w._geom_hold and w.geometry().getRect() == (50, 50, 160, 90)         # away: it stays where it can be seen
+    w._persist_if_changed()
+    assert not w._screen_timer.isActive()                   # nothing new
+    screens_are(w, monkeypatch, wall)                       # B is on again; nobody says so
+    w._persist_if_changed()
+    assert w._screen_timer.isActive()
+    w._screen_timer.stop(); w._screens_settled()
+    assert w.geometry().getRect() == (50, 350, 160, 90) and not w._geom_hold
+    w._persist_if_changed()
+    assert stored(core)[0] == "50,350,160,90"
+
+    screens_are(w, monkeypatch, wall[:2])                   # C goes, and the user moves the window before it is noticed
+    w.move_right()
+    app.processEvents()
+    place = w._state_strings()[0]
+    w._persist_if_changed()
+    assert stored(core)[0] == place != "50,350,160,90" and not w._geom_hold
+    screens_are(w, monkeypatch, wall[:1])                   # B goes, and the window is closed at once
+    w.setGeometry(50, 50, 160, 90)
+    app.processEvents()
+    w.cleanup()
+    assert stored(core)[0] == place
 
 
 def test_a_user_move_during_the_hold_wins(make, app):

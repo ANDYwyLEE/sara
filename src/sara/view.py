@@ -17,7 +17,7 @@ from .mousehandler import MouseHdlr
 from .keyhandler import KeyHdlr
 from .helper import Helper
 from .fonts import MONO
-from .util import (WSL, MAC, WINDOWS, SWAP_INTERVAL, mask_url, window_title, parse_geom, parse_zoom, parse_tile, tile_rect,
+from .util import (WSL, MAC, WINDOWS, SWAP_INTERVAL, mask_url, window_title, qt_monitors, parse_geom, parse_zoom, parse_tile, tile_rect,
                   WindowStore)
 from .wmipc import Placer, FIND_TIMEOUT_S
 
@@ -138,6 +138,7 @@ class Sara(QOpenGLWindow):
         self._held_screen = None    # (identity, whole area) of the place's monitor when the hold began
         self._held_among = None     # the screens there were then: [(identity, whole area)]
         self._screens_known = self._arrangement()      # the screens as they were when last quiet
+        self._user_moved = False    # since the last look at the place (_look_at_screens)
         # sway and Hyprland ignore the positions a window asks for; there Sara places it through their IPC
         plat = QGuiApplication.platformName()          # not for offscreen windows (tests, --headless)
         self.wm = Placer.for_session() if plat == "xcb" or plat.startswith("wayland") else None
@@ -872,6 +873,7 @@ class Sara(QOpenGLWindow):
     def cleanup(self):
         """Persist geometry/zoom. Safe to call twice (closeEvent and QGuiApplication.aboutToQuit)."""
         if self.is_running:
+            self._look_at_screens()             # (closed just after a monitor went: the place on record stays)
             self.is_running = False
             if self.helper.is_on(): self.helper.off()
             if self.steering is not None: self.steering.end(wait_s=2.0)     # a camera that still turns is stopped
@@ -905,8 +907,26 @@ class Sara(QOpenGLWindow):
         self._persisted = state
 
     def _persist_if_changed(self):
-        if self.is_running:
-            self._persist()
+        if not self.is_running: return
+        self._look_at_screens()
+        self._persist()
+
+    def _look_at_screens(self):
+        """Before a new place goes on record: did the window manager move the window because the monitors changed?
+        Qt may not have said so (util.qt_monitors), and the place on record would be lost for the one the window
+        was pushed to.  And while a place is held: is its monitor back?"""
+        moved, self._user_moved = self._user_moved, False
+        if self._screen_timer.isActive():
+            return
+        if not self._geom_hold and (self._persisted is None or self._persisted[0] == self._state_strings()[0]):
+            return
+        now = self._arrangement()
+        if now == self._screens_known:
+            return
+        if moved:
+            self._screens_known = now           # the user's own move, on the monitors as they are
+        else:
+            self._hold(_parse_geom(self._persisted[0]) if self._persisted else self._normal_geometry())
 
     def _is_normal_state(self):
         return not self.is_fullscreen() and not self._isMaximized()
@@ -930,9 +950,7 @@ class Sara(QOpenGLWindow):
     # ------------------------------------------------------------------ screens
     def _screens(self):
         """(whole area, usable area) of every screen, the primary one first."""
-        primary = QGuiApplication.primaryScreen()
-        return [(s.geometry(), s.availableGeometry())
-                for s in sorted(QGuiApplication.screens(), key=lambda s: s is not primary)]
+        return [(QRect(*whole), QRect(*usable)) for _, _, whole, usable in qt_monitors()]
 
     def _screen_rects(self):
         return [whole for whole, _ in self._screens()]
@@ -967,15 +985,19 @@ class Sara(QOpenGLWindow):
         n = self._nearest([whole for whole, _ in screens], r)
         return None if n is None else screens[n]
 
+    def _own_screen(self) -> QRect:
+        """The whole area of the screen the window is on, most of it."""
+        s = self._nearest_screen(self.geometry())
+        return s[0] if s is not None else self.screen().geometry()
+
     def _arrangement(self):
         """[(identity, whole area)] of the screens as they are now.  The identity is what Qt knows of the
         monitor (name, maker, model, serial number): the same after its corner has moved among the
         screens; None where nothing is known."""
         known = {}
-        for s in QGuiApplication.screens():
-            g = s.geometry()
-            ident = (s.name(), s.manufacturer(), s.model(), s.serialNumber())
-            known[(g.x(), g.y(), g.width(), g.height())] = ident if any(ident) else None
+        for s, name, whole, _ in qt_monitors():
+            ident = (s.name(), s.manufacturer(), s.model(), s.serialNumber()) if s is not None else (name, "", "", "")
+            known[whole] = ident if any(ident) else None
         return [(known.get((r.x(), r.y(), r.width(), r.height())), QRect(r)) for r in self._screen_rects()]
 
     def _nearest_usable(self, r: QRect) -> QRect:
@@ -1014,8 +1036,11 @@ class Sara(QOpenGLWindow):
         """A monitor was added, removed or changed (also a DisplayPort monitor that drops out while it
         sleeps). The window manager may now move windows; keep the place the user chose on record."""
         if not self.is_running: return
+        self._hold(self._normal_geometry())
+
+    def _hold(self, g: QRect):
+        """Keep the place g on record until the screens are quiet again and its monitor is there."""
         if not self._geom_hold:
-            g = self._normal_geometry()
             self._geom_hold = True
             self._held_place = _geom_str(g)
             # the numbers are those of the screens as they were before this change
@@ -1039,11 +1064,12 @@ class Sara(QOpenGLWindow):
         if self._held_screen is None:
             return QRect(place) if self._on_screen(place) else None
         now = self._arrangement()
-        box = lambda r: (r.x(), r.y(), r.width(), r.height())           # noqa: E731
-        if sorted(box(r) for _, r in now) == sorted(box(r) for _, r in self._held_among):
-            return QRect(place)
         ident, was = self._held_screen
         same = [r for i, r in now if ident is not None and i == ident]
+        box = lambda r: (r.x(), r.y(), r.width(), r.height())           # noqa: E731
+        if same == [was] or len(same) != 1 and sorted(box(r) for _, r in now) == \
+                sorted(box(r) for _, r in self._held_among):
+            return QRect(place)
         if len(same) != 1:
             return None
         there = place.translated(same[0].topLeft() - was.topLeft())
@@ -1080,6 +1106,7 @@ class Sara(QOpenGLWindow):
 
     def _placed_by_user(self):
         """The user moves or resizes the window: from now on its place is where it is."""
+        self._user_moved = True
         self._end_hold()
 
 
@@ -1139,7 +1166,7 @@ class Sara(QOpenGLWindow):
         self._placed_by_user()
         if self.is_fullscreen(): self.show_normal()
 
-        x, y, sw, sh = self.screen().geometry().getRect()
+        x, y, sw, sh = self._own_screen().getRect()
         vid_ratio = vw / vh
         sc_ratio = sw / sh
         if sc_ratio > vid_ratio: nh = sh; nw = int(nh * vid_ratio)
@@ -1170,7 +1197,7 @@ class Sara(QOpenGLWindow):
         self._placed_by_user()
         if self.is_fullscreen(): self.show_normal()
 
-        x, y, sw, sh = self.screen().geometry().getRect()     # (its corner may be on a monitor of another size)
+        x, y, sw, sh = self._own_screen().getRect()
         if vw > sw or vh > sh: self.max_screen(); return
         self._geom(x + (sw - vw) // 2, y + (sh - vh) // 2, vw, vh)
 
